@@ -1,0 +1,15 @@
+# VERIFY against current HOSE/HNX/KRX rules and NEO session fields before relying on it (docs/NEO_FIELDS.md).
+timezone: Asia/Ho_Chi_Minh
+lot_size: 100
+settlement_days: 2
+tick_size:
+  HOSE: [{below: 10000, tick: 10}, {below: 50000, tick: 50}, {below: null, tick: 100}]
+  HNX:  [{below: null, tick: 100}]
+  UPCOM: [{below: null, tick: 100}]
+  FUTURE_INDEX_POINTS: 0.1
+price_band: {HOSE: 0.07, HNX: 0.10, UPCOM: 0.15, FUTURE: 0.07}
+sessions:
+  HOSE:  [[ATO,"09:00","09:15"],[CONT_AM,"09:15","11:30"],[BREAK,"11:30","13:00"],[CONT_PM,"13:00","14:30"],[ATC,"14:30","14:45"],[PT,"14:45","15:00"]]
+  HNX:   [[CONT_AM,"09:00","11:30"],[BREAK,"11:30","13:00"],[CONT_PM,"13:00","14:30"],[ATC,"14:30","14:45"],[PLO,"14:45","15:00"]]
+  FUTURE: [[ATO,"08:45","09:00"],[CONT_AM,"09:00","11:30"],[BREAK,"11:30","13:00"],[CONT_PM,"13:00","14:30"],[ATC,"14:30","14:45"]]
+continuous_phases: [CONT_AM, CONT_PM]

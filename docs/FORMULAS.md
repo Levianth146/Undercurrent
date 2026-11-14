@@ -1,0 +1,141 @@
+# FORMULAS — Canonical specification
+
+Single source of truth for every metric. Code in `analytics/`, `execution/`, `risk/` MUST match this file; each function docstring cites the section (e.g. `"""FORMULAS §B3"""`). If code and this file disagree, fix one of them in the same commit.
+
+Conventions
+- Prices in VND (integer đồng, stored NUMERIC(18,2)); quantities in shares; values in VND.
+- `t` = snapshot event time (exchange_ts); `b` = bar index; `d` = session date (Asia/Ho_Chi_Minh).
+- `ε = 1e-12` guards denominators; any metric whose denominator is 0 or input is missing returns `None` (never 0) and sets a quality flag.
+- Point-in-time: a value at `t` uses only data with `exchange_ts ≤ t`. Baselines use **only prior sessions** (`d' < d`).
+- Microstructure stats exclude phases ATO, ATC, PLO/put-through, lunch break (see §0.2).
+
+---
+
+## §0 Foundations
+
+### §0.1 Tick size (equities, VND) — verify against current HOSE/HNX rules (docs/NEO_FIELDS.md)
+- HOSE: P < 10,000 → 10; 10,000 ≤ P < 50,000 → 50; P ≥ 50,000 → 100.
+- HNX, UPCoM: 100.
+- Futures VN30F: 0.1 index point.
+`spread_ticks = (ask1 − bid1) / tick(mid)`; must be an integer ≥ 1 in continuous trading, otherwise DQ `CROSSED_OR_LOCKED_BOOK` (≤0) or `OFF_TICK` (non-integer).
+
+### §0.2 Session phases (HOSE equities, local time)
+ATO 09:00–09:15 · CONT_AM 09:15–11:30 · BREAK 11:30–13:00 · CONT_PM 13:00–14:30 · ATC 14:30–14:45 · PT 14:45–15:00.
+HNX: CONT_AM 09:00–11:30 · BREAK · CONT_PM 13:00–14:30 · ATC 14:30–14:45 · PLO 14:45–15:00.
+Futures: ATO 08:45–09:00 · CONT 09:00–11:30, 13:00–14:30 · ATC 14:30–14:45.
+Configured in `configs/market_rules.yaml`; prefer session status from NEO when available.
+
+### §0.3 Price band
+`ceil = round_down_to_tick(ref × (1 + band))`, `floor = round_up_to_tick(ref × (1 − band))`, band: HOSE 7%, HNX 10%, UPCoM 15%. Prefer ceil/floor fields from NEO; computed values used only for validation (DQ `BAND_MISMATCH`).
+
+### §0.4 Bars
+Bars on a fixed grid of length Δ ∈ {15 s, 60 s}, aligned to the local clock, only inside CONT phases. A bar `b` covers `(start_b, end_b]`.
+- `last_b` = last trade price in bar (carry forward if none, flag `no_trade`).
+- `mid_b` = mid of the last valid book in bar.
+- `vol_b = cumvol(end_b) − cumvol(end_{b−1})`; `val_b` analogous. Negative ⇒ DQ `CUM_RESET`, bar value = None.
+- Book stats in bar: time-weighted mean of `spread_ticks`, `depth_bid_vnd`, `depth_ask_vnd`, `obi` (weights = seconds the snapshot was in force inside the bar).
+- `slot(b)` = minutes since session open of CONT phase (AM slots 0–134, PM slots 135–224 for HOSE).
+
+### §0.5 Robust statistics (pure functions in `analytics/stats.py`)
+- `median`, `MAD(x) = median(|x − median(x)|)`.
+- **Robust z**: `rz(x | S) = (x − median(S)) / (1.4826 · MAD(S) + ε)`. (Equivalent to the 0.6745 form.)
+- Fallback when `MAD(S) = 0`: `rz = (x − median(S)) / (IQR(S)/1.349 + ε)`; if IQR also 0 → None + flag `DEGENERATE_BASELINE`.
+- Minimum baseline size `n_min = 30` points, else None + flag `INSUFFICIENT_BASELINE`.
+- **Empirical percentile**: `pct(x | S) = (#{s < x} + 0.5·#{s = x}) / |S|`.
+- **CUSUM** on standardized `z_b` (reset at session start): `S⁺_b = max(0, S⁺_{b−1} + z_b − k)`, `S⁻_b = max(0, S⁻_{b−1} − z_b − k)`; defaults `k = 0.5`, `h = 4.0`. A run starts when S goes from 0 to >0.
+- **EWMA** (display only): `μ_b = λx_b + (1−λ)μ_{b−1}`.
+
+### §0.6 Time-of-day baseline
+`Baseline(metric, symbol, slot s, d) = { metric(symbol, d', s') : d' in previous N sessions, |s' − s| ≤ w }`, defaults `N = 10` (min 5), `w = 2` slots (1-minute bars). Before 5 prior sessions exist, use pooled all-slot baseline and flag `WARMUP_BASELINE`.
+
+---
+
+## §A Foreign Flow Radar
+
+Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VND), `room_remaining`, `room_total` (if available).
+
+- §A1 Per-bar flows: `ΔFB_b = FBVal(end_b) − FBVal(end_{b−1})`, `ΔFS_b` analogous; `ΔNFV_b = ΔFB_b − ΔFS_b`. Negative increments of cumulative fields ⇒ DQ `CUM_RESET`.
+- §A2 Foreign share of trading: `FShare_b = (ΔFB_b + ΔFS_b) / (val_b + ε)`; None if `val_b = 0`.
+- §A3 Flow surprise: `zA_b = rz(ΔNFV_b | Baseline(ΔNFV, slot))`.
+- §A4 Persistence: CUSUM on `zA_b` → `S⁺, S⁻`. Accumulation run when `S⁺ > h`; distribution when `S⁻ > h`.
+- §A5 Price response over the run `[b0, b]` (n bars): `R_run = ln(mid_b / mid_{b0−1})`, `σ_run = σ_1m(slot) · √n`, with `σ_1m` = robust scale `1.4826·MAD` of 1-minute log mid returns in the same baseline.
+- §A6 Classification at bar b:
+  - `STEALTH_ACCUMULATION`: `S⁺ > h` AND `|R_run| ≤ c·σ_run` (c = 1.0) AND `pct(FShare_b) ≥ 0.6`.
+  - `AGGRESSIVE_ACCUMULATION`: `S⁺ > h` AND `R_run > c·σ_run`.
+  - `STEALTH_DISTRIBUTION` / `AGGRESSIVE_DISTRIBUTION`: mirrored with `S⁻`, `R_run < 0`.
+  - `FLOW_SPIKE` (info): `|zA_b| ≥ 3.5` without CUSUM run.
+- §A7 Room utilization: `RU = 1 − room_remaining / room_total` (None if total ≤ 0). Context flag `ROOM_TIGHT` if `RU ≥ 0.95` (buy-side constrained; accumulation signal less meaningful).
+- §A8 Session-level: `NFV_d = FBVal_close − FSVal_close`; `zA_day = rz(NFV_d | prior 60 daily NFV from SSI history)`.
+Alert cooldown per symbol & type: 10 minutes. Severity: INFO (spike), WARN (classification), HIGH (classification AND zA_day ≥ 2).
+
+Rationale to cite: foreign investor flows carry information/price pressure in emerging markets (Froot, O'Connell & Seasholes 2001; Richards 2005); CUSUM (Page 1954); robust z (Iglewicz & Hoaglin 1993).
+
+---
+
+## §B Book Integrity / Liquidity Trap
+
+Per snapshot t (continuous phases only), levels k = 1..3.
+- §B1 `mid = (bid1 + ask1)/2`; `spread_ticks` per §0.1; `spread_bps = (ask1 − bid1)/mid · 1e4` (display).
+- §B2 Depth: `Dbid = Σ_k qb_k`, `Dask = Σ_k qa_k` (shares); `Dbid_vnd = Σ_k pb_k·qb_k`, `Dask_vnd` analogous.
+- §B3 Imbalance: `OBI = (Dbid − Dask)/(Dbid + Dask + ε)`; `WOBI` with weights `w_k = 1/k`. Both ∈ [−1, 1].
+- §B4 Order flow imbalance (Cont, Kukanov & Stoikov 2014), level 1, between t−1 and t:
+  `e_b = 1[b1_t ≥ b1_{t−1}]·qb1_t − 1[b1_t ≤ b1_{t−1}]·qb1_{t−1}`;
+  `e_a = 1[a1_t ≤ a1_{t−1}]·qa1_t − 1[a1_t ≥ a1_{t−1}]·qa1_{t−1}`; `OFI_t = e_b − e_a`. Bar OFI = sum.
+- §B5 Trade side attribution between t−1 and t: `ΔV = cumvol_t − cumvol_{t−1}` at `last_t`. Ask-side (buyer-initiated) if `last_t ≥ a1_{t−1}`; bid-side if `last_t ≤ b1_{t−1}`; else split by tick rule vs previous last (Lee & Ready 1991). → `Exec_ask_t`, `Exec_bid_t`.
+- §B6 Removed depth (ask side; bid mirrored). Let `L_{t−1}` = ask price levels at t−1, `amax_t` = highest visible ask at t. For each p ∈ L_{t−1} with `p ≤ amax_t` (still inside the visible window): `Rem_p = max(0, q_{t−1}(p) − q_t(p))`, with `q_t(p) = 0` if p absent. `Removed_ask_t = Σ_p Rem_p`.
+- §B7 Cancellations: `Cancel_ask_t = max(0, Removed_ask_t − Exec_ask_t)`. Bar cancel ratio: `CR_ask_b = Σ Cancel_ask / Σ Dask_{t−1}` over the bar. `zCR = rz(CR | Baseline(CR, slot))`.
+- §B8 Pull event (phantom wall) on ask side: a level p with `q_{t0}(p) ≥ pct90` of that symbol's level sizes (baseline), later at t1 (t1 − t0 ≤ 60 s) `Cancel attributed to p ≥ 0.8·q_{t0}(p)`, while distance `(p − a1)/tick` decreased between t0 and t1 (price approached). Record `{t0, t1, side, price, qty, qty_vnd, distance_ticks_t0, distance_ticks_t1}`.
+- §B9 Resilience: after a sweep event (L1 fully consumed by trades), `τ_rec` = seconds until `D_side ≥ 0.8 · D_side(pre)`; censored at 120 s. Bar metric = median τ_rec.
+- §B10 Fragility flag `THIN_BOOK`: `pct(D_vnd_total | baseline) ≤ 0.10` AND `spread_ticks ≥ 2`.
+- §B11 **LIQUIDITY_TRAP** (rule, no weights): within a rolling 5-minute window on one side, `≥ 2` pull events on that side AND `zCR ≥ 3`; severity HIGH if also `THIN_BOOK` on the opposite side or `τ_rec` > pct90. Explanation lists the events.
+Limitations to state: 3 visible levels only; snapshots, not order-by-order; removal outside the visible window is unobservable; attribution of trades to levels is approximate.
+
+---
+
+## §C Pre-trade Impact & Limit Gate
+
+Inputs: symbol, side s ∈ {+1 BUY, −1 SELL}, target notional `N` (VND) or quantity, `as_of` (default latest data time), participation cap `ρ` (default 0.10), limit price (optional).
+Reference data: latest book at `as_of`; `ADV20` (shares) and `σ_d` (daily log-return robust std, 60 sessions) from SSI history up to d−1; intraday expected volume per slot `EV(slot) = median(vol_b | Baseline)`.
+
+- §C1 Quantity: `Q = floor(N / (P_ref · lot)) · lot`, `lot = 100`, `P_ref = a1` for BUY / `b1` for SELL.
+- §C2 Visible walk (BUY uses asks): fill `x_k = min(Q_rem, qa_k)` at `pa_k` for k = 1..3 (stop at limit price / ceiling). `Q_vis = Σx_k`, `VWAP_vis = Σx_k·pa_k / Q_vis`, `cost_vis_bps = s·(VWAP_vis − mid)/mid·1e4`.
+- §C3 Total impact model (square-root law; Almgren et al. 2005, Tóth et al. 2011): `I_bps(Q; κ) = 0.5·spread_bps + κ · σ_d · √(Q / ADV20) · 1e4`, report κ ∈ {0.5, 1.0} as a range `[I_lo, I_hi]`. Cost VND = `I_bps/1e4 · Q · mid`.
+- §C4 Band feasibility: expected average price `P̂ = mid·(1 + s·I_hi/1e4)`; if BUY and `P̂ > ceil` (SELL and `< floor`) → flag `BAND_BREACH_LIKELY`; the fraction fillable inside band reported.
+- §C5 Schedule: from `as_of` slot s0, cumulative capacity `Cap(m) = Σ_{j=0}^{m−1} ρ·EV(s0+j)`; `minutes = min m: Cap(m) ≥ Q`; if remaining session capacity < Q → `days ≈ Q / (ρ·ADV20)` and flag `MULTI_DAY`.
+- §C6 Limit gate (configs/limits.yaml), each check returns PASS/WARN/REJECT + measured value + threshold:
+  `ORDER_NOTIONAL_MAX`, `PARTICIPATION_ADV` (Q/ADV20), `POST_TRADE_WEIGHT` (single name), `POST_TRADE_HHI`, `POST_TRADE_TOP3`, `LIQUIDITY_DAYS` (post-trade position / (ρ·ADV20)), `BAND`, `LOT`, `CASH` (BUY: cash ≥ Q·P̂·(1+fee)), `SELLABLE` (SELL: settled qty — T+2), `RESTRICTED`. Overall = worst result.
+- §C7 Output contract: `{Q, Q_vis, pct_vis, VWAP_vis, cost_vis_bps, impact_bps:[lo,hi], cost_vnd:[lo,hi], minutes|days, flags[], checks[], inputs_echo, data_as_of, source:"NEO"}`.
+
+## §S Simulation & TCA
+- §S1 Sim fills (taker, no queue model): for each subsequent snapshot interval (t−1, t] after `arrival_ts`: `fill_t = min(Q_rem, ρ·ΔV_market_t, visible qty at prices within limit)`, priced by walking the book at t−1. Stop at session end or Q filled.
+- §S2 Fees: `fee = rate_side · notional` (configs/fees.yaml; sell tax 0.1% applied to SELL notional). Values configurable; cite source in README.
+- §S3 TCA: `P_dec` = mid at decision; `P_arr` = mid at arrival; `P_exec` = fill VWAP.
+  `IS_bps = s·(P_exec − P_dec)/P_dec·1e4`; `Delay_bps = s·(P_arr − P_dec)/P_dec·1e4`; `Arrival_bps = s·(P_exec − P_arr)/P_arr·1e4`; `Fee_bps = fee/notional·1e4`; `Opp_bps = s·(P_end − P_dec)/P_dec · Q_unfilled/Q · 1e4` (Perold 1988).
+- §S4 Forecast accuracy: `err = IS_bps_realized − mid(I_lo, I_hi)`; report MAE, bias, coverage `P(I_lo ≤ IS ≤ I_hi)`.
+
+## §R Portfolio risk
+- `NAV = cash + Σ q_i·P_i`; `w_i = q_i·P_i/NAV`; `HHI = Σ w_i²`; `TopK = sum of K largest w_i`.
+- `LD_i = |q_i| / (ρ·ADV20_i)`; portfolio `max LD`, `Σ|w_i|·LD_i`.
+- `β_i` = OLS slope of daily log returns on VN30 (or VNINDEX), 120 sessions from SSI; stress `ΔNAV = Σ q_i·P_i·β_i·shock`, shocks −5/−10/−15%; liquidity stress: spread ×2 → extra exit cost `Σ |q_i|·P_i·spread_bps_i/2/1e4`.
+
+## §Q Reconciliation NEO ↔ SSI
+Per symbol per session: close, total volume, total value, foreign buy/sell value. `dev_rel = |x_NEO − x_SSI| / max(|x_SSI|, ε)`. Tolerances (configs): price 0 ticks, volume 0.5%, value 0.5%, foreign 2%. Per-minute: cumulative volume at minute end, tolerance 1% (timestamp alignment ±1 bar). Results to `ops.recon_result`; NEO always kept as primary.
+
+## Threshold provenance (for the report)
+| Threshold | Value | Basis |
+|---|---|---|
+| robust z spike | 3.5 | Iglewicz & Hoaglin modified-z convention |
+| CUSUM k, h | 0.5, 4 | standard ARL design for 1σ shift detection |
+| stealth c | 1.0 σ_run | price move within one standard deviation of normal |
+| pull: wall size | pct90, 0.8 removed, 60 s | rule-of-thumb; sensitivity analysis reported |
+| ρ | 10% | common institutional participation cap |
+| κ | 0.5–1.0 | empirical square-root-law range in literature |
+All thresholds live in `configs/analytics.yaml`; the event study reports sensitivity over a grid.
+
+## §D Basis monitor (VN30F1M − VN30)
+- §D1 Alignment: on each bar grid point, `F_b` = last futures trade (or mid if no trade in bar, flagged), `I_b` = last VN30 index value at or before bar end. Either leg older than 30 s → None + `STALE_LEG`.
+- §D2 `basis_pts = F_b − I_b`; `basis_bps = basis_pts / I_b · 1e4`.
+- §D3 Days to expiry `T` (calendar days, expiry = contract last trading day from NEO instrument data); `carry_ann = (basis_pts / I_b) · 365 / max(T, 1)`.
+- §D4 `pct_D = pct(basis_bps | Baseline(basis_bps, slot))` using prior sessions with the same contract-relative position (T bucket: ≤3, 4–10, >10 days) when ≥ 5 such sessions exist, else all prior sessions (flag).
+- §D5 Alert `BASIS_EXTREME` when `pct_D ≥ 0.975` or `≤ 0.025` for ≥ 3 consecutive 1-minute bars AND futures 1-minute volume ≥ its slot median; cooldown 15 min; explanation: basis, percentile, T, carry, volume confirmation.
+Rationale: basis reflects cost of carry, expectations and arbitrage frictions (cost-of-carry model; for VN30F context cite local studies if used).

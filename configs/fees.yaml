@@ -1,0 +1,4 @@
+# Placeholder rates — replace with the VPBankS fee schedule and cite the source in README.
+buy_fee_rate: 0.0015
+sell_fee_rate: 0.0015
+sell_tax_rate: 0.001

@@ -1,0 +1,11 @@
+# Universe — constituents are resolved at startup (SSI IndexComponents / NEO) and stored in ref.instrument.
+# Do not hardcode VN30 members here; only list extras and indices.
+indices: [VNINDEX, VN30]
+equity_sets:
+  - index_constituents: VN30
+extra_equities: []          # optional: 5–10 less liquid mid-caps for harder Module B/C cases
+futures:
+  front_month_alias: VN30F1M  # resolved to the real contract code each day
+providers:
+  primary: NEO
+  supplementary: SSI          # history backfill, reference, reconciliation only

@@ -1,0 +1,9 @@
+# Limitations (kept next to each metric; summarized in report chapter 8)
+
+- Data window: N recorded sessions (state the exact date range and count in the report); baselines and event-study samples are small; results are indicative, not statistically conclusive.
+- Order book: only 3 visible levels as snapshots; order-by-order events, hidden/iceberg orders and removals outside the visible window are unobservable (affects §B6–B11).
+- Trade side attribution is approximate (Lee-Ready on snapshots).
+- Foreign flow: provider definitions/latency may differ; if polled via REST it is near-real-time (~15 s).
+- Impact model: square-root law with literature κ range, not calibrated on own executions; visible-book walk only covers 3 levels.
+- Simulation: taker-only fills, no queue position, no market reaction to our own simulated orders.
+- Not investment advice; no real orders are ever placed.

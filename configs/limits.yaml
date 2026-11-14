@@ -1,0 +1,10 @@
+# Pre-trade limit gate — FORMULAS §C6. warn < reject.
+participation_rate: 0.10
+order_notional_max_vnd: {warn: 5_000_000_000, reject: 20_000_000_000}
+participation_adv:      {warn: 0.05, reject: 0.10}
+post_trade_weight:      {warn: 0.20, reject: 0.30}
+post_trade_hhi:         {warn: 0.25, reject: 0.35}
+post_trade_top3:        {warn: 0.60, reject: 0.75}
+liquidity_days:         {warn: 1.0,  reject: 3.0}
+impact_kappa: [0.5, 1.0]
+restricted_symbols: []

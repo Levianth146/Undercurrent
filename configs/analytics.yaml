@@ -1,0 +1,35 @@
+# Every threshold referenced in docs/FORMULAS.md. Changing a value here must not require code changes.
+bars: {seconds: [15, 60]}
+baseline: {sessions: 10, min_sessions: 5, slot_halfwidth: 2, min_points: 30}
+robust: {mad_scale: 1.4826, iqr_scale: 1.349}
+foreign_flow:            # FORMULAS §A
+  spike_z: 3.5
+  cusum: {k: 0.5, h: 4.0}
+  stealth_c: 1.0
+  fshare_min_pct: 0.6
+  room_tight: 0.95
+  day_z_high: 2.0
+  cooldown_min: 10
+book:                    # FORMULAS §B
+  wall_size_pct: 0.90
+  pull_removed_frac: 0.8
+  pull_max_seconds: 60
+  trap_window_min: 5
+  trap_min_pulls: 2
+  trap_cancel_z: 3.0
+  thin_book_depth_pct: 0.10
+  thin_book_spread_ticks: 2
+  resilience_recovery_frac: 0.8
+  resilience_censor_sec: 120
+  cooldown_min: 10
+basis:                   # FORMULAS §D
+  stale_leg_sec: 30
+  extreme_pct: 0.975
+  min_consecutive_bars: 3
+  t_buckets: [3, 10]
+  cooldown_min: 15
+split:                   # train/validation by session order (PLAN §9). Never tune thresholds on validation.
+  train_sessions: 10      # first N clean sessions; the rest are validation
+sensitivity_grid:        # used by notebooks/validation
+  spike_z: [2.5, 3.0, 3.5]
+  baseline_sessions: [5, 10]
