@@ -22,12 +22,20 @@ class AuthError(Exception):
         self.reason = reason
 
 
+@dataclass(frozen=True)
+class AuthResult:
+    """Backend outcome — success is ``ok``, not a particular dict key casing."""
+
+    ok: bool
+    token_dict: dict[str, Any]
+
+
 class AuthBackend(Protocol):
-    def try_cached(self) -> dict[str, Any] | None: ...
+    def try_cached(self) -> AuthResult | None: ...
 
-    def refresh(self) -> dict[str, Any]: ...
+    def refresh(self) -> AuthResult: ...
 
-    def request_otp(self, *, timeout_s: float) -> dict[str, Any]: ...
+    def request_otp(self, *, timeout_s: float) -> AuthResult: ...
 
 
 @dataclass
@@ -73,6 +81,14 @@ def map_sdk_auth_error(exc: BaseException) -> AuthError | None:
     return None
 
 
+def access_token_from(data: dict[str, Any]) -> str | None:
+    """Read access token from ssi-sdk camelCase (or snake_case fallback). Never log it."""
+    tok = data.get("accessToken") or data.get("access_token")
+    if tok is None or tok == "":
+        return None
+    return str(tok)
+
+
 def _token_dict(token: Any) -> dict[str, Any]:
     if isinstance(token, dict):
         return token
@@ -82,6 +98,19 @@ def _token_dict(token: Any) -> dict[str, Any]:
         if isinstance(data, dict):
             return data
     raise AuthError("AUTH")
+
+
+def _auth_ok(auth: Any) -> bool:
+    """True when token_manager has a live (non-expired) token."""
+    tm = getattr(auth, "token_manager", None)
+    if tm is None:
+        return False
+    token = getattr(tm, "token", None) or getattr(auth, "token", None)
+    if token is None:
+        return False
+    if bool(getattr(auth, "is_token_expired", True)):
+        return False
+    return True
 
 
 class SdkAuthBackend:
@@ -102,7 +131,7 @@ class SdkAuthBackend:
         )
         self.auth = Auth(cfg)
 
-    def try_cached(self) -> dict[str, Any] | None:
+    def try_cached(self) -> AuthResult | None:
         cached = self._cache.load()
         if not cached:
             return None
@@ -113,10 +142,10 @@ class SdkAuthBackend:
         try:
             token = Token.from_dict(cached)
             self.auth.token_manager.set_token(token)
-            if self.auth.is_token_expired:
+            if not _auth_ok(self.auth):
                 log.info("ssi_auth_cache_expired")
                 return None
-            return _token_dict(token)
+            return AuthResult(ok=True, token_dict=_token_dict(token))
         except Exception as exc:
             mapped = map_sdk_auth_error(exc)
             if mapped:
@@ -124,19 +153,20 @@ class SdkAuthBackend:
             log.info("ssi_auth_cache_invalid")
             return None
 
-    def refresh(self) -> dict[str, Any]:
+    def refresh(self) -> AuthResult:
         try:
             token = self.auth.refresh()
             data = _token_dict(token)
             self._cache.save(data)
-            return data
+            ok = _auth_ok(self.auth)
+            return AuthResult(ok=ok, token_dict=data)
         except Exception as exc:
             mapped = map_sdk_auth_error(exc)
             if mapped:
                 raise mapped from exc
             raise
 
-    def request_otp(self, *, timeout_s: float) -> dict[str, Any]:
+    def request_otp(self, *, timeout_s: float) -> AuthResult:
         """Push approval via request_otp + ensure_authenticated (no interactive OTP)."""
         try:
             res = self.auth.request_otp()
@@ -165,7 +195,8 @@ class SdkAuthBackend:
             raise AuthError("AUTH")
         data = _token_dict(token)
         self._cache.save(data)
-        return data
+        ok = _auth_ok(self.auth)
+        return AuthResult(ok=ok, token_dict=data)
 
 
 class SsiAuth:
@@ -193,29 +224,37 @@ class SsiAuth:
             return self._backend.auth
         raise AuthError("USAGE")
 
+    def _session_from(self, result: AuthResult) -> SsiSession:
+        tok = access_token_from(result.token_dict)
+        if not tok:
+            raise AuthError("AUTH")
+        return SsiSession(access_token=tok, raw=result.token_dict)
+
     def ensure_session(self) -> SsiSession:
         cached = self._backend.try_cached()
-        if cached and cached.get("access_token"):
+        if cached is not None and cached.ok:
             log.info("ssi_auth_cache_hit")
-            return SsiSession(access_token=str(cached["access_token"]), raw=cached)
+            return self._session_from(cached)
+
         try:
-            data = self._backend.refresh()
-            tok = data.get("access_token")
-            if tok:
-                log.info("ssi_auth_refresh_ok")
-                return SsiSession(access_token=str(tok), raw=data)
-        except AuthError:
-            raise
+            result = self._backend.refresh()
         except Exception:
             log.info("ssi_auth_refresh_failed")
+        else:
+            if result.ok:
+                log.info("ssi_auth_refresh_ok")
+                return self._session_from(result)
+            # Refresh returned without raising but not ok — do not OTP.
+            raise AuthError("AUTH")
+
+        # OTP only when refresh actually raised.
         try:
-            data = self._backend.request_otp(timeout_s=self.otp_timeout_s)
+            otp = self._backend.request_otp(timeout_s=self.otp_timeout_s)
         except AuthError:
             raise
         except Exception as exc:
             raise AuthError("AUTH") from exc
-        tok = data.get("access_token")
-        if not tok:
+        if not otp.ok:
             raise AuthError("AUTH")
         log.info("ssi_auth_otp_ok")
-        return SsiSession(access_token=str(tok), raw=data)
+        return self._session_from(otp)

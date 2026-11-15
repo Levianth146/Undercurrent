@@ -109,3 +109,32 @@ async def test_index_auth_error_mapped(
     md.get_index_summary_historical = boom  # type: ignore[method-assign]
     with pytest.raises(AuthError):
         await tr.index_summary_historical("VN30", date(2026, 1, 2), date(2026, 1, 2))
+
+
+@pytest.mark.asyncio
+async def test_index_retries_per_day_not_whole_window(
+    transport: tuple[SdkTransport, _FakeMd], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Transient failure on day N retries that day only — prior days stay fetched once."""
+    tr, md = transport
+    monkeypatch.setattr("undercurrent.providers.ssi.rest.time.sleep", lambda _s: None)
+    fails_left = {"2026/01/02": 2}
+
+    def flaky(index: str, trading_date: str) -> dict[str, Any] | None:
+        md.index_calls.append((index, trading_date))
+        left = fails_left.get(trading_date, 0)
+        if left > 0:
+            fails_left[trading_date] = left - 1
+            raise RuntimeError("transient")
+        return {"trading_date": trading_date, "index_value": 1.0}
+
+    md.get_index_summary_historical = flaky  # type: ignore[method-assign]
+    # Thu 1st + Fri 2nd only
+    out = await tr.index_summary_historical(
+        "VNINDEX", date(2026, 1, 1), date(2026, 1, 2), day_retries=3
+    )
+    # day1 once; day2 three attempts (2 fail + 1 ok)
+    days = [d for _, d in md.index_calls]
+    assert days.count("2026/01/01") == 1
+    assert days.count("2026/01/02") == 3
+    assert len(out["data"]) == 2

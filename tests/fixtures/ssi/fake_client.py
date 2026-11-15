@@ -5,6 +5,19 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from undercurrent.providers.ssi.auth import AuthError, AuthResult
+
+
+def _camel_token(access: str) -> dict[str, Any]:
+    """ssi-sdk 3 Token.to_dict() shape."""
+    return {
+        "accessToken": access,
+        "tokenType": "Bearer",
+        "expiresAt": 9999999999,
+        "refreshToken": "refresh",
+        "refreshExpiresAt": 9999999999,
+    }
+
 
 def _bars(
     symbol: str, start: date, end: date, *, close: float = 100.0, empty: bool = False
@@ -71,8 +84,6 @@ class FakeSsiClient:
     ) -> dict[str, Any]:
         self.calls.append(("equity", symbol, from_d, to_d))
         if symbol in self.auth_error_on:
-            from undercurrent.providers.ssi.auth import AuthError
-
             raise AuthError("AUTH")
         if symbol in self.fail_symbols:
             raise RuntimeError(f"fail:{symbol}")
@@ -112,18 +123,23 @@ class FakeAuthBackend:
         self.cached = cached
         self.refresh_ok = refresh_ok
         self.otp_ok = otp_ok
+        self.refresh_calls = 0
+        self.otp_calls = 0
 
-    def try_cached(self) -> dict[str, Any] | None:
-        return self.cached
+    def try_cached(self) -> AuthResult | None:
+        if not self.cached:
+            return None
+        return AuthResult(ok=True, token_dict=dict(self.cached))
 
-    def refresh(self) -> dict[str, Any]:
+    def refresh(self) -> AuthResult:
+        self.refresh_calls += 1
         if not self.refresh_ok:
             raise RuntimeError("refresh failed")
-        return {"access_token": "refreshed-token"}
+        return AuthResult(ok=True, token_dict=_camel_token("refreshed-token"))
 
-    def request_otp(self, *, timeout_s: float) -> dict[str, Any]:
-        from undercurrent.providers.ssi.auth import AuthError
-
+    def request_otp(self, *, timeout_s: float) -> AuthResult:
+        self.otp_calls += 1
+        _ = timeout_s
         if not self.otp_ok:
             raise AuthError("AUTH")
-        return {"access_token": "otp-token"}
+        return AuthResult(ok=True, token_dict=_camel_token("otp-token"))

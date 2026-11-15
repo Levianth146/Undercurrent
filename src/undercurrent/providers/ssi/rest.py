@@ -72,13 +72,37 @@ class SdkTransport:
         return normalize_market_payload(raw)
 
     async def index_summary_historical(
-        self, index: str, from_d: date, to_d: date
+        self, index: str, from_d: date, to_d: date, *, day_retries: int = 3
     ) -> dict[str, Any]:
         """ssi-sdk exposes only single-day get_index_summary_historical(index, trading_date).
 
-        Expand [from_d, to_d] to weekday calls at ≤1 rps and return {\"data\": [...]}.
+        Expand [from_d, to_d] to weekday calls at ≤1 rps. Transient failures retry
+        **per day** (never re-fetch already completed days).
         """
         md = self._market_data()
+
+        def _one_day(trading_date: str) -> Any:
+            delay = 0.25
+            last_exc: Exception | None = None
+            for attempt in range(day_retries + 1):
+                try:
+                    return _sdk_call(
+                        md.get_index_summary_historical, index, trading_date
+                    )
+                except AuthError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt >= day_retries:
+                        break
+                    time.sleep(delay)
+                    delay *= 2
+                    log.info(
+                        "ssi_index_day_retry",
+                        extra={"index": index, "day": trading_date, "attempt": attempt},
+                    )
+            assert last_exc is not None
+            raise last_exc
 
         def _call() -> list[dict[str, Any]]:
             rows: list[dict[str, Any]] = []
@@ -89,9 +113,7 @@ class SdkTransport:
                     if not first:
                         time.sleep(1.0)
                     first = False
-                    res = _sdk_call(
-                        md.get_index_summary_historical, index, _fmt_ssi_date(cur)
-                    )
+                    res = _one_day(_fmt_ssi_date(cur))
                     if res is None:
                         cur += timedelta(days=1)
                         continue
@@ -143,9 +165,11 @@ class SsiRestClient:
     async def get_index_summary_historical(
         self, index: str, from_d: date, to_d: date
     ) -> dict[str, Any]:
+        # Outer window retries disabled — SdkTransport retries per day.
         return await self._call(
             "get_index_summary_historical",
             lambda: self._transport.index_summary_historical(index, from_d, to_d),
+            max_retries=0,
         )
 
     async def get_securities_info_by_index(self, index: str = "VN30") -> dict[str, Any]:
@@ -154,10 +178,14 @@ class SsiRestClient:
             lambda: self._transport.securities_info_by_index(index),
         )
 
-    async def _call(self, name: str, fn: Any) -> dict[str, Any]:
+    async def _call(
+        self, name: str, fn: Any, *, max_retries: int | None = None
+    ) -> dict[str, Any]:
+        retries = self.max_retries if max_retries is None else max_retries
         delay = 0.25
+        attempt = 0
         last_exc: Exception | None = None
-        for attempt in range(self.max_retries + 1):
+        while True:
             await self._bucket.acquire()
             try:
                 result = await fn()
@@ -168,7 +196,7 @@ class SsiRestClient:
                 if self._auth is not None and not self._reauth_used:
                     self._reauth_used = True
                     self._auth.ensure_session()
-                    continue
+                    continue  # reauth does not consume a transient retry
                 raise
             except NotImplementedError:
                 raise
@@ -181,10 +209,11 @@ class SsiRestClient:
                         continue
                     raise mapped from exc
                 last_exc = exc
-                if attempt >= self.max_retries:
+                if attempt >= retries:
                     break
                 await asyncio.sleep(delay)
                 delay *= 2
                 log.info("ssi_retry", extra={"call": name, "attempt": attempt})
+                attempt += 1
         assert last_exc is not None
         raise last_exc
