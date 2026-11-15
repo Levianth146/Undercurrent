@@ -16,6 +16,7 @@ async def test_second_run_only_overlap(tmp_path: Path) -> None:
     settings.bronze_dir = str(tmp_path / "bronze")
     settings.universe_config = str(tmp_path / "u.yaml")
     settings.market_rules_config = "configs/market_rules.yaml"
+    settings.ssi_report_dir = str(tmp_path / "reports" / "ssi")
     Path(settings.universe_config).write_text(  # noqa: ASYNC240
         "indices: [VN30]\nextra_equities: []\n", encoding="utf-8"
     )

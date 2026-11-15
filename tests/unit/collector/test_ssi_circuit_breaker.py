@@ -21,6 +21,7 @@ def _settings(tmp_path: Path) -> Settings:
     settings.bronze_dir = str(tmp_path / "bronze")
     settings.universe_config = str(tmp_path / "u.yaml")
     settings.market_rules_config = "configs/market_rules.yaml"
+    settings.ssi_report_dir = str(tmp_path / "reports" / "ssi")
     Path(settings.universe_config).write_text(  # noqa: ASYNC240
         "indices: []\nextra_equities: []\n", encoding="utf-8"
     )

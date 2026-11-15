@@ -16,6 +16,7 @@ async def test_report_only(tmp_path: Path) -> None:
     settings.bronze_dir = str(tmp_path / "bronze")
     settings.universe_config = str(tmp_path / "u.yaml")
     settings.market_rules_config = "configs/market_rules.yaml"
+    settings.ssi_report_dir = str(tmp_path / "reports" / "ssi")
     Path(settings.universe_config).write_text(  # noqa: ASYNC240
         "indices: [VN30]\nextra_equities: []\n", encoding="utf-8"
     )
@@ -27,4 +28,6 @@ async def test_report_only(tmp_path: Path) -> None:
         report_only=True,
     )
     assert code == EXIT_OK
-    assert (Path("reports/ssi") / "backfill-2026-02-01.md").is_file()
+    report = Path(settings.ssi_report_dir) / "backfill-2026-02-01.md"
+    assert report.is_file()
+    assert not (Path("reports/ssi") / "backfill-2026-02-01.md").exists()
