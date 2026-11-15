@@ -212,14 +212,21 @@ def render_report(
     suspicious: list[str],
     failures: list[str],
     empty_windows: list[str] | None = None,
+    run_symbols: list[str] | None = None,
 ) -> str:
     lines = [
         f"# SSI backfill report — {run_date.isoformat()}",
         "",
         f"Generated: {now_hcm().isoformat()}",
         "",
-        "## Universe",
+        "## Scope",
     ]
+    scope = run_symbols or []
+    if scope:
+        lines.append(f"- This run: {', '.join(scope)}")
+    else:
+        lines.append("- This run: (none)")
+    lines.extend(["", "## Universe"])
     if neo_message:
         lines.append(f"- {neo_message}")
     lines.append("- Origins:")

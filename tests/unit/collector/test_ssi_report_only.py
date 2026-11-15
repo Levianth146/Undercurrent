@@ -28,6 +28,10 @@ async def test_report_only(tmp_path: Path) -> None:
         report_only=True,
     )
     assert code == EXIT_OK
-    report = Path(settings.ssi_report_dir) / "backfill-2026-02-01.md"
-    assert report.is_file()
-    assert not (Path("reports/ssi") / "backfill-2026-02-01.md").exists()
+    report_dir = Path(settings.ssi_report_dir)
+    reports = list(report_dir.glob("backfill-*-*-*.md"))  # noqa: ASYNC240
+    assert len(reports) == 1
+    assert reports[0].name.startswith("backfill-")
+    body = reports[0].read_text(encoding="utf-8")
+    assert "## Scope" in body
+    assert not list(Path("reports/ssi").glob("backfill-2026-02-*.md"))  # noqa: ASYNC240

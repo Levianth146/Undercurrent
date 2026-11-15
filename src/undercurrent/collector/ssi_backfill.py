@@ -181,22 +181,32 @@ def _write_quality_report(
     universe: Any,
     prior_rows_list: list[dict[str, Any]],
     state: RunState,
+    *,
+    run_symbols: list[str],
 ) -> Path:
+    """Quality report scoped to symbols planned in this run; universe origins stay full."""
+    scope = list(dict.fromkeys(run_symbols))  # stable unique
+    scope_set = set(scope)
     rules = load_market_rules(Path(settings.market_rules_config))
     holidays = {date.fromisoformat(str(h)) for h in (rules.get("holidays") or [])}
     cal = weekday_calendar(start_d, until_d, holidays)
     all_rows = _load_all_ssi_bronze(bronze_dir)
     sessions = session_map_from_bronze_rows(all_rows)
     prior_map = session_map_from_bronze_rows(prior_rows_list)
-    overlap_keys = {k: v for k, v in sessions.items() if k in prior_map}
+    overlap_keys = {
+        k: v for k, v in sessions.items() if k in prior_map and k[0] in scope_set
+    }
     overlaps = classify_overlap(prior_map, overlap_keys) if prior_map else []
-    equity_set = set(universe.equities)
+    equity_in_scope = {s for s in universe.equities if s in scope_set}
     jumps = find_jumps(
-        sessions, rules=rules, exchange="HOSE", equity_symbols=equity_set
+        {k: v for k, v in sessions.items() if k[0] in scope_set},
+        rules=rules,
+        exchange="HOSE",
+        equity_symbols=equity_in_scope,
     )
     sessions_per: dict[str, int] = {}
     missing: dict[str, list[date]] = {}
-    for sym in list(universe.equities) + list(universe.indexes):
+    for sym in scope:
         dates = sorted(d for (s, d) in sessions if s == sym)
         sessions_per[sym] = len(dates)
         have = set(dates)
@@ -205,7 +215,7 @@ def _write_quality_report(
     # OHLC / zero-volume checks are equity-shaped (SecuritiesSummary).
     # Index rows (MarketIndexSummary) use index_value — skip here.
     for (sym, d), row in sessions.items():
-        if sym not in equity_set:
+        if sym not in equity_in_scope:
             continue
         o = row.get("open_price")
         h = row.get("high_price")
@@ -237,11 +247,13 @@ def _write_quality_report(
         suspicious=suspicious,
         failures=state.failures,
         empty_windows=list(state.empty_windows),
+        run_symbols=scope,
     )
     report_dir = Path(settings.ssi_report_dir)
     if not report_dir.is_absolute():
         report_dir = _REPO_ROOT / report_dir
-    path = report_dir / f"backfill-{until_d.isoformat()}.md"
+    stamp = now_hcm().strftime("%Y-%m-%d-%H%M")
+    path = report_dir / f"backfill-{stamp}.md"
     return write_report(path, body)
 
 
@@ -269,7 +281,18 @@ async def run_backfill(
             universe_config=Path(settings.universe_config),
             ssi_constituents={"data": []},
         )
-        _write_quality_report(settings, bronze_dir, start_d, until_d, universe, [], state)
+        equity_list = symbols if symbols else list(universe.equities)
+        index_list: list[str] = [] if skip_indexes else list(universe.indexes)
+        _write_quality_report(
+            settings,
+            bronze_dir,
+            start_d,
+            until_d,
+            universe,
+            [],
+            state,
+            run_symbols=equity_list + index_list,
+        )
         print("reason=OK")
         return EXIT_OK
 
@@ -285,7 +308,7 @@ async def run_backfill(
         ssi_constituents=constituents,
     )
     equity_list = symbols if symbols else list(universe.equities)
-    index_list: list[str] = [] if skip_indexes else list(universe.indexes)
+    index_list = [] if skip_indexes else list(universe.indexes)
 
     manifest = CoverageManifest.load(manifest_path)
     windows: list[FetchWindow] = []
@@ -379,6 +402,7 @@ async def run_backfill(
         universe,
         prior_bronze_rows,
         state,
+        run_symbols=equity_list + index_list,
     )
     print(f"reason={state.reason}")
     return state.exit_code

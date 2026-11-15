@@ -35,8 +35,12 @@ async def test_empty_window_still_covered_and_reported(tmp_path: Path) -> None:
     manifest = CoverageManifest.load(default_manifest_path(Path(settings.bronze_dir)))
     assert "EMPTY" in manifest.symbols
     assert manifest.covered_ranges("EMPTY")
-    report = Path(settings.ssi_report_dir) / f"backfill-{until.isoformat()}.md"
-    assert report.is_file()
-    body = report.read_text(encoding="utf-8")
-    assert "EMPTY_WINDOW" in body
+    report_dir = Path(settings.ssi_report_dir)
+    reports = list(report_dir.glob("backfill-*-*-*.md"))  # noqa: ASYNC240
+    assert len(reports) == 1
+    body = reports[0].read_text(encoding="utf-8")
+    assert "## Scope" in body
     assert "EMPTY" in body
+    assert "EMPTY_WINDOW" in body
+    repo_reports = Path("reports/ssi")
+    assert not list(repo_reports.glob(f"backfill-{until.isoformat()}*.md"))  # noqa: ASYNC240
