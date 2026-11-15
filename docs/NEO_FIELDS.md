@@ -160,8 +160,18 @@ Source: https://guide.ssi.com.vn/ssi-products/fastconnect-data/api-specs — rea
 | `TotalBuyTrade(Vol)` / `TotalSellTrade(Vol)` | `meta` | | |
 | `AveragePrice` | `meta` | VND | |
 
-### 6.3 `DailyIndex` → index history
+### 6.3 `DailyIndex` / ssi-sdk `MarketIndexSummary` → index history
 `IndexId`, `TradingDate`, `IndexValue`, `Change`, `RatioChange`, `TotalMatchVol`, `TotalMatchVal`, `TotalDealVol/Val`, `TotalVol/Val`, `Advances`, `Declines`, `NoChanges`, `Ceilings`, `Floors`, `TradingSession`.
+
+ssi-sdk 3 `get_index_summary_historical` returns `MarketIndexSummary` (no OHLC). Do **not** run equity OHLC or JUMP_EXCEEDS_BAND checks on index rows.
+
+| Field | Notes |
+|---|---|
+| `index_value` / `index_change` / `index_change_percent` | primary index series |
+| `total_match` / `total_match_value` | matched volume/value |
+| `total_buy_foreign` / `total_sell_foreign` (+ `_value`) | often **0** on index summaries — not usable for daily foreign NFV |
+| `net_purchases_foreign_value` / `net_purchases_foreign_volume` | **usable** foreign net on the index |
+| `total_prop_buy` / `total_prop_sell` (+ `_value`) | proprietary trading; present on index summary |
 
 ### 6.4 Reconciliation fields (FORMULAS §Q)
 | Check | NEO (last snapshot of session) | SSI `DailyStockPrice` |

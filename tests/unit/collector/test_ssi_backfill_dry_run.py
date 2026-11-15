@@ -30,6 +30,7 @@ async def test_dry_run_writes_nothing(tmp_path: Path, capsys: pytest.CaptureFixt
     )
     assert code == EXIT_OK
     out = capsys.readouterr().out
+    assert "equities unknown offline; using config/bronze universe" in out
     assert "get_securities_summary_historical" in out
     assert "reason=OK" in out
     bronze = tmp_path / "bronze"

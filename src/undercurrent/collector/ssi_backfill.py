@@ -20,15 +20,20 @@ from undercurrent.collector.ssi_manifest import CoverageManifest, default_manife
 from undercurrent.collector.ssi_planner import FetchWindow, plan_windows
 from undercurrent.collector.ssi_report import (
     classify_overlap,
+    exchanges_from_bronze_rows,
     find_jumps,
     load_market_rules,
     render_report,
     rows_from_payload,
     session_map_from_bronze_rows,
+    split_missing_pre_listing,
     weekday_calendar,
     write_report,
 )
-from undercurrent.collector.ssi_universe import resolve_pull_universe
+from undercurrent.collector.ssi_universe import (
+    equities_from_ssi_bronze_and_manifest,
+    resolve_pull_universe,
+)
 from undercurrent.common.clock import now_hcm, session_date_of
 from undercurrent.common.settings import Settings, get_settings
 from undercurrent.providers.ssi.auth import AuthError, SsiAuth
@@ -197,23 +202,28 @@ def _write_quality_report(
         k: v for k, v in sessions.items() if k in prior_map and k[0] in scope_set
     }
     overlaps = classify_overlap(prior_map, overlap_keys) if prior_map else []
-    equity_in_scope = {s for s in universe.equities if s in scope_set}
+    index_set = set(universe.indexes)
+    equity_in_scope = {s for s in scope if s not in index_set}
+    symbol_exchange = exchanges_from_bronze_rows(all_rows)
     jumps = find_jumps(
-        {k: v for k, v in sessions.items() if k[0] in scope_set},
+        {k: v for k, v in sessions.items() if k[0] in equity_in_scope},
         rules=rules,
         exchange="HOSE",
         equity_symbols=equity_in_scope,
+        symbol_exchange=symbol_exchange,
     )
     sessions_per: dict[str, int] = {}
     missing: dict[str, list[date]] = {}
+    pre_listing: dict[str, list[date]] = {}
     for sym in scope:
         dates = sorted(d for (s, d) in sessions if s == sym)
         sessions_per[sym] = len(dates)
         have = set(dates)
-        missing[sym] = [d for d in cal if d not in have]
+        miss, pre = split_missing_pre_listing(cal, have)
+        missing[sym] = miss
+        pre_listing[sym] = pre
     suspicious: list[str] = []
-    # OHLC / zero-volume checks are equity-shaped (SecuritiesSummary).
-    # Index rows (MarketIndexSummary) use index_value — skip here.
+    # OHLC / zero-volume: equities only (SecuritiesSummary). Indexes have no OHLC.
     for (sym, d), row in sessions.items():
         if sym not in equity_in_scope:
             continue
@@ -248,6 +258,7 @@ def _write_quality_report(
         failures=state.failures,
         empty_windows=list(state.empty_windows),
         run_symbols=scope,
+        pre_listing=pre_listing,
     )
     report_dir = Path(settings.ssi_report_dir)
     if not report_dir.is_absolute():
@@ -275,14 +286,24 @@ async def run_backfill(
     start_d = until_d - timedelta(days=max(1, days) - 1)
     state = RunState()
 
+    def _offline_equities(universe: Any, index_list: list[str]) -> list[str]:
+        """Config extras + last SSI universe from manifest/bronze."""
+        idx = set(index_list)
+        offline = equities_from_ssi_bronze_and_manifest(bronze_dir, indexes=idx)
+        merged = sorted(set(universe.equities) | set(offline))
+        return [s for s in merged if s not in idx]
+
     if report_only:
         universe = resolve_pull_universe(
             bronze_dir=bronze_dir,
             universe_config=Path(settings.universe_config),
             ssi_constituents={"data": []},
         )
-        equity_list = symbols if symbols else list(universe.equities)
         index_list: list[str] = [] if skip_indexes else list(universe.indexes)
+        if symbols is not None:
+            equity_list = symbols
+        else:
+            equity_list = _offline_equities(universe, index_list)
         _write_quality_report(
             settings,
             bronze_dir,
@@ -307,8 +328,14 @@ async def run_backfill(
         universe_config=Path(settings.universe_config),
         ssi_constituents=constituents,
     )
-    equity_list = symbols if symbols else list(universe.equities)
     index_list = [] if skip_indexes else list(universe.indexes)
+    if symbols is not None:
+        equity_list = symbols
+    elif dry_run:
+        print("equities unknown offline; using config/bronze universe")
+        equity_list = _offline_equities(universe, index_list)
+    else:
+        equity_list = list(universe.equities) or _offline_equities(universe, index_list)
 
     manifest = CoverageManifest.load(manifest_path)
     windows: list[FetchWindow] = []

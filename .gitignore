@@ -6,10 +6,12 @@ __pycache__/
 dist/
 build/
 bronze/
+bronze_ssi_test/
 data/
 var/
 reports/dq/*.json
 reports/ssi/
+reports/ssi/*.md
 node_modules/
 web/.next/
 .pytest_cache/

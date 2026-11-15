@@ -50,6 +50,33 @@ def price_band(rules: dict[str, Any], exchange: str = "HOSE") -> float:
     return float(val)
 
 
+def exchange_at(
+    symbol: str,
+    session_date: date,
+    *,
+    rules: dict[str, Any],
+    symbol_exchange: dict[str, str] | None = None,
+) -> str:
+    """Board for jump band at ``session_date``.
+
+    Prefer ``exchange_history`` for that date; else securities-info board; else HOSE.
+    """
+    hist = (rules.get("exchange_history") or {}).get(symbol) or []
+    for entry in hist:
+        if not isinstance(entry, dict):
+            continue
+        until_raw = entry.get("until")
+        ex = entry.get("exchange")
+        if until_raw is None or ex is None:
+            continue
+        until = date.fromisoformat(str(until_raw)[:10])
+        if session_date <= until:
+            return str(ex).upper()
+    if symbol_exchange and symbol in symbol_exchange:
+        return str(symbol_exchange[symbol]).upper()
+    return "HOSE"
+
+
 def parse_trading_date(raw: str) -> date | None:
     s = raw.strip().replace("-", "/")
     parts = s.split("/")
@@ -121,6 +148,27 @@ def session_map_from_bronze_rows(
     return {k: v[1] for k, v in best.items()}
 
 
+def exchanges_from_bronze_rows(bronze_rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Latest board/exchange from securities-info shaped bronze rows."""
+    out: dict[str, str] = {}
+    for rec in bronze_rows:
+        payload = rec.get("payload_json") or {}
+        if not isinstance(payload, dict):
+            continue
+        for row in rows_from_payload(payload):
+            sym = row.get("symbol") or row.get("Symbol")
+            board = row.get("board") or row.get("exchange") or row.get("Board")
+            if not sym or board is None:
+                continue
+            # Enum value or string
+            if hasattr(board, "value"):
+                board = board.value
+            b = str(board).upper()
+            if b in {"HOSE", "HNX", "UPCOM"}:
+                out[str(sym)] = b
+    return out
+
+
 def classify_overlap(
     prior_rows: dict[tuple[str, date], dict[str, Any]],
     new_rows: dict[tuple[str, date], dict[str, Any]],
@@ -161,9 +209,10 @@ def find_jumps(
     rules: dict[str, Any],
     exchange: str = "HOSE",
     equity_symbols: set[str] | None = None,
+    symbol_exchange: dict[str, str] | None = None,
 ) -> list[JumpAnomaly]:
-    """Band jumps for equities only (indexes excluded)."""
-    band = price_band(rules, exchange) + 0.005
+    """Band jumps for equities only (indexes excluded). Band is per exchange at date."""
+    _ = exchange  # default when history/info missing
     symbols = sorted({s for s, _ in rows})
     if equity_symbols is not None:
         symbols = [s for s in symbols if s in equity_symbols]
@@ -175,6 +224,10 @@ def find_jumps(
             d1, p1 = series[i]
             if p0 <= 0:
                 continue
+            ex = exchange_at(
+                sym, d1, rules=rules, symbol_exchange=symbol_exchange
+            )
+            band = price_band(rules, ex) + 0.005
             ret = (p1 - p0) / p0
             if abs(ret) > band:
                 anomalies.append(
@@ -183,7 +236,7 @@ def find_jumps(
                         session_date=d1,
                         ret=ret,
                         band=band,
-                        exchange=exchange.upper() if exchange.upper() != "UPCOM" else "UPCOM",
+                        exchange=ex,
                     )
                 )
     return anomalies
@@ -197,6 +250,25 @@ def weekday_calendar(start: date, end: date, holidays: set[date]) -> list[date]:
             out.append(cur)
         cur += timedelta(days=1)
     return out
+
+
+def split_missing_pre_listing(
+    calendar: list[date], have: set[date]
+) -> tuple[list[date], list[date]]:
+    """Return (missing, pre_listing). Gaps before first session → PRE_LISTING."""
+    if not have:
+        return [d for d in calendar if d not in have], []
+    first = min(have)
+    missing: list[date] = []
+    pre: list[date] = []
+    for d in calendar:
+        if d in have:
+            continue
+        if d < first:
+            pre.append(d)
+        else:
+            missing.append(d)
+    return missing, pre
 
 
 def render_report(
@@ -213,6 +285,7 @@ def render_report(
     failures: list[str],
     empty_windows: list[str] | None = None,
     run_symbols: list[str] | None = None,
+    pre_listing: dict[str, list[date]] | None = None,
 ) -> str:
     lines = [
         f"# SSI backfill report — {run_date.isoformat()}",
@@ -242,10 +315,24 @@ def render_report(
     lines.extend(["", "## Missing vs calendar"])
     for sym, dates in sorted(missing.items()):
         if dates:
-            lines.append(f"- {sym}: {', '.join(d.isoformat() for d in dates[:20])}"
-                         + ("…" if len(dates) > 20 else ""))
+            lines.append(
+                f"- {sym}: {', '.join(d.isoformat() for d in dates[:20])}"
+                + ("…" if len(dates) > 20 else "")
+            )
         else:
             lines.append(f"- {sym}: (none)")
+    lines.extend(["", "## PRE_LISTING"])
+    pre = pre_listing or {}
+    if not any(pre.values()):
+        lines.append("- (none)")
+    else:
+        for sym, dates in sorted(pre.items()):
+            if not dates:
+                continue
+            lines.append(
+                f"- {sym}: {', '.join(d.isoformat() for d in dates[:20])}"
+                + ("…" if len(dates) > 20 else "")
+            )
     lines.extend(["", "## Overlap classification"])
     if not overlaps:
         lines.append("- (none)")

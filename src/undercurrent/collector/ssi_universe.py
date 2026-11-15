@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,36 @@ def equities_from_ssi_constituents(payload: dict[str, Any]) -> list[str]:
         if sym:
             out.append(str(sym))
     return out
+
+
+def equities_from_ssi_bronze_and_manifest(
+    bronze_dir: Path, *, indexes: set[str]
+) -> list[str]:
+    """Offline universe: symbols covered in SSI bronze / daily manifest (not indexes)."""
+    found: set[str] = set()
+    manifest_path = bronze_dir / "_manifests" / "ssi_daily.json"
+    if manifest_path.is_file():
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw = {}
+        if isinstance(raw, dict):
+            for sym in raw.get("symbols") or {}:
+                if sym not in indexes:
+                    found.add(str(sym))
+    if bronze_dir.is_dir():
+        for path in bronze_dir.rglob("ssi_daily-*.jsonl.zst"):
+            try:
+                rows = read_bronze_file(path)
+            except OSError:
+                continue
+            for row in rows:
+                req_raw = row.get("request")
+                req = req_raw if isinstance(req_raw, dict) else {}
+                sym = req.get("symbol") or row.get("key")
+                if sym and str(sym) not in indexes:
+                    found.add(str(sym))
+    return sorted(found)
 
 
 def resolve_pull_universe(

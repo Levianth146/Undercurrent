@@ -30,9 +30,11 @@ def test_report_sections(tmp_path: Path) -> None:
         failures=[],
         empty_windows=["XYZ 2026-01-01:2026-01-30"],
         run_symbols=["AAA"],
+        pre_listing={"AAA": []},
     )
     assert "## Scope" in body
     assert "This run: AAA" in body
+    assert "## PRE_LISTING" in body
     assert "NEO universe list unavailable in bronze" in body
     assert "IDENTICAL" in body
     assert "JUMP_EXCEEDS_BAND" in body

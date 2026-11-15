@@ -3,7 +3,12 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from undercurrent.collector.ssi_report import find_jumps, load_market_rules, price_band
+from undercurrent.collector.ssi_report import (
+    exchange_at,
+    find_jumps,
+    load_market_rules,
+    price_band,
+)
 
 
 def test_jump_uses_config_band_not_hardcoded_8pct() -> None:
@@ -40,3 +45,18 @@ def test_jump_skips_indexes_when_equity_filter_set() -> None:
     )
     assert len(jumps) == 1
     assert jumps[0].symbol == "AAA"
+
+
+def test_mch_upcom_history_clears_2025_11_03_jump() -> None:
+    """MCH was UPCOM until 2025-12-17 — ~9.7% move is within UPCOM band."""
+    rules = load_market_rules(Path("configs/market_rules.yaml"))
+    assert exchange_at("MCH", date(2025, 11, 3), rules=rules) == "UPCOM"
+    assert exchange_at("MCH", date(2025, 12, 18), rules=rules) == "HOSE"
+    rows = {
+        ("MCH", date(2025, 10, 31)): {"close_price": 100.0},
+        ("MCH", date(2025, 11, 3)): {"close_price": 109.66},
+    }
+    jumps = find_jumps(
+        rows, rules=rules, equity_symbols={"MCH"}
+    )
+    assert jumps == []
