@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo
+.PHONY: lint test collector health demo ssi-backfill
 
 lint:
 	uv run ruff check src tests
@@ -12,3 +12,6 @@ collector:
 
 health:
 	uv run python -m undercurrent.collector.health_cli
+
+ssi-backfill:
+	uv run python -m undercurrent.collector.ssi_backfill

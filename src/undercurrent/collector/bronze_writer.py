@@ -29,7 +29,11 @@ class BronzeWriter:
     def _path_for(self, record: BronzeFrameRecord) -> Path:
         hour = record.recv_ts.astimezone(HCM).strftime("%H")
         day = record.session_date.isoformat()
-        return self.root / day / "NEO" / f"{record.topic}-{hour}.jsonl.zst"
+        return self.root / day / record.provider / f"{record.topic}-{hour}.jsonl.zst"
+
+    def flush(self) -> None:
+        """Close is a no-op for per-line appends; provided for FR-012 flush semantics."""
+        return
 
     def write(self, record: BronzeFrameRecord) -> Path:
         path = self._path_for(record)

@@ -19,14 +19,19 @@ dependencies = [
 dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
+  "hypothesis>=6.0",
   "ruff>=0.8",
   "mypy>=1.13",
   "types-PyYAML>=6.0",
+]
+ssi = [
+  "ssi-sdk==3.3.2",
 ]
 
 [project.scripts]
 undercurrent-collector = "undercurrent.collector.main:main"
 undercurrent-health = "undercurrent.collector.health_cli:main"
+undercurrent-ssi-backfill = "undercurrent.collector.ssi_backfill:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -39,7 +44,7 @@ packages = ["src/undercurrent"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 
 [tool.ruff]
 line-length = 100
@@ -56,5 +61,5 @@ mypy_path = "src"
 packages = ["undercurrent"]
 
 [[tool.mypy.overrides]]
-module = ["zstandard", "jsonschema"]
+module = ["zstandard", "jsonschema", "ssi_sdk", "ssi_sdk.*"]
 ignore_missing_imports = true

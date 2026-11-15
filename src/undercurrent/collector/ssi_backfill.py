@@ -1,0 +1,419 @@
+"""SSI history backfill CLI — laptop only, fake-client injectable for tests.
+
+F013: no eager ssi_sdk import; bronze append-only; manifest-gated incremental.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from undercurrent.collector.bronze_models import BronzeFrameRecord
+from undercurrent.collector.bronze_writer import BronzeWriter, read_bronze_file
+from undercurrent.collector.ssi_manifest import CoverageManifest, default_manifest_path
+from undercurrent.collector.ssi_planner import FetchWindow, plan_windows
+from undercurrent.collector.ssi_report import (
+    classify_overlap,
+    find_jumps,
+    load_market_rules,
+    render_report,
+    session_map_from_bronze_rows,
+    weekday_calendar,
+    write_report,
+)
+from undercurrent.collector.ssi_universe import resolve_pull_universe
+from undercurrent.common.clock import now_hcm, session_date_of
+from undercurrent.common.settings import Settings, get_settings
+from undercurrent.providers.ssi.auth import AuthError, SsiAuth
+
+EXIT_OK = 0
+EXIT_USAGE = 1
+EXIT_PARTIAL = 2
+EXIT_AUTH = 3
+EXIT_SYSTEMIC = 4
+
+
+@dataclass
+class RunState:
+    failures: list[str] = field(default_factory=list)
+    consecutive_symbol_fails: int = 0
+    exit_code: int = EXIT_OK
+    reason: str = "OK"
+    bronze_snapshots: dict[Path, bytes] = field(default_factory=dict)
+
+
+def _snapshot_bronze_files(bronze_dir: Path) -> dict[Path, bytes]:
+    out: dict[Path, bytes] = {}
+    if not bronze_dir.is_dir():
+        return out
+    for p in bronze_dir.rglob("*.jsonl.zst"):
+        out[p] = p.read_bytes()
+    return out
+
+
+def assert_bronze_unchanged(before: dict[Path, bytes], bronze_dir: Path) -> None:
+    """FR-012: existing bronze bytes must not be rewritten or truncated."""
+    for path, data in before.items():
+        if not path.is_file():
+            raise AssertionError(f"bronze file removed: {path}")
+        cur = path.read_bytes()
+        if not cur.startswith(data):
+            raise AssertionError(f"bronze rewritten/truncated: {path}")
+
+
+async def fetch_window(client: Any, window: FetchWindow) -> dict[str, Any]:
+    if window.kind == "index":
+        result = await client.get_index_summary_historical(
+            window.symbol, window.start, window.end
+        )
+    else:
+        result = await client.get_securities_summary_historical(
+            window.symbol, window.start, window.end
+        )
+    if not isinstance(result, dict):
+        raise TypeError("SSI response must be a dict")
+    return result
+
+
+def append_bronze(
+    writer: BronzeWriter,
+    *,
+    conn_id: str,
+    window: FetchWindow,
+    payload: dict[str, Any],
+) -> Path:
+    ts = now_hcm()
+    topic = "ssi_index_daily" if window.kind == "index" else "ssi_daily"
+    call = (
+        "get_index_summary_historical"
+        if window.kind == "index"
+        else "get_securities_summary_historical"
+    )
+    rec = BronzeFrameRecord(
+        provider="SSI",
+        topic=topic,
+        recv_ts=ts,
+        session_date=session_date_of(ts),
+        conn_id=conn_id,
+        seq=writer.next_seq(conn_id),
+        encoding="json",
+        payload_json=payload,
+        key=window.symbol,
+        request={
+            "call": call,
+            "symbol": window.symbol,
+            "from": window.start.isoformat(),
+            "to": window.end.isoformat(),
+        },
+        v=1,
+    )
+    return writer.write(rec)
+
+
+def _flush(
+    writer: BronzeWriter,
+    manifest: CoverageManifest,
+    manifest_path: Path,
+    state: RunState,
+    bronze_dir: Path,
+) -> None:
+    writer.flush()
+    writer.close()
+    manifest.save(manifest_path)
+    assert_bronze_unchanged(state.bronze_snapshots, bronze_dir)
+
+
+def _load_all_ssi_bronze(bronze_dir: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    if not bronze_dir.is_dir():
+        return rows
+    for p in bronze_dir.rglob("ssi_*.jsonl.zst"):
+        rows.extend(read_bronze_file(p))
+    return rows
+
+
+def _write_quality_report(
+    settings: Settings,
+    bronze_dir: Path,
+    start_d: date,
+    until_d: date,
+    universe: Any,
+    prior_rows_list: list[dict[str, Any]],
+    state: RunState,
+) -> Path:
+    rules = load_market_rules(Path(settings.market_rules_config))
+    holidays = {date.fromisoformat(str(h)) for h in (rules.get("holidays") or [])}
+    cal = weekday_calendar(start_d, until_d, holidays)
+    all_rows = _load_all_ssi_bronze(bronze_dir)
+    sessions = session_map_from_bronze_rows(all_rows)
+    prior_map = session_map_from_bronze_rows(prior_rows_list)
+    overlap_keys = {k: v for k, v in sessions.items() if k in prior_map}
+    overlaps = classify_overlap(prior_map, overlap_keys) if prior_map else []
+    jumps = find_jumps(sessions, rules=rules, exchange="HOSE")
+    sessions_per: dict[str, int] = {}
+    missing: dict[str, list[date]] = {}
+    for sym in list(universe.equities) + list(universe.indexes):
+        dates = sorted(d for (s, d) in sessions if s == sym)
+        sessions_per[sym] = len(dates)
+        have = set(dates)
+        missing[sym] = [d for d in cal if d not in have]
+    suspicious: list[str] = []
+    for (sym, d), row in sessions.items():
+        o = row.get("OpenPrice") or row.get("open_price")
+        h = row.get("HighestPrice") or row.get("high_price")
+        low = row.get("LowestPrice") or row.get("low_price")
+        c = row.get("ClosePrice") or row.get("close_price")
+        vol = row.get("TotalMatchVol") or row.get("volume")
+        try:
+            fo, fh, fl, fc = float(o or 0), float(h or 0), float(low or 0), float(c or 0)
+            if min(fo, fh, fl, fc) <= 0:
+                suspicious.append(f"{sym} {d}: non-positive price")
+            if not (fl <= fo <= fh and fl <= fc <= fh):
+                suspicious.append(f"{sym} {d}: OHLC inconsistency")
+        except (TypeError, ValueError):
+            pass
+        try:
+            if float(vol or -1) == 0:
+                suspicious.append(f"{sym} {d}: zero volume")
+        except (TypeError, ValueError):
+            pass
+    body = render_report(
+        run_date=until_d,
+        universe_origins=universe.origins,
+        neo_message=universe.neo_unavailable_message,
+        diffs=universe.diffs,
+        sessions_per_symbol=sessions_per,
+        missing=missing,
+        overlaps=overlaps,
+        jumps=jumps,
+        suspicious=suspicious,
+        failures=state.failures,
+    )
+    path = Path("reports/ssi") / f"backfill-{until_d.isoformat()}.md"
+    return write_report(path, body)
+
+
+async def run_backfill(
+    *,
+    settings: Settings,
+    client: Any,
+    days: int = 400,
+    until: date | None = None,
+    symbols: list[str] | None = None,
+    skip_indexes: bool = False,
+    dry_run: bool = False,
+    report_only: bool = False,
+    auth: SsiAuth | None = None,
+) -> int:
+    bronze_dir = Path(settings.bronze_dir)
+    manifest_path = default_manifest_path(bronze_dir)
+    until_d = until or now_hcm().date()
+    start_d = until_d - timedelta(days=max(1, days) - 1)
+    state = RunState()
+
+    if report_only:
+        universe = resolve_pull_universe(
+            bronze_dir=bronze_dir,
+            universe_config=Path(settings.universe_config),
+            ssi_constituents={"data": []},
+        )
+        _write_quality_report(settings, bronze_dir, start_d, until_d, universe, [], state)
+        print("reason=OK")
+        return EXIT_OK
+
+    try:
+        constituents = await client.get_securities_info_by_index("VN30")
+    except Exception as exc:  # noqa: BLE001
+        constituents = {"data": []}
+        state.failures.append(f"constituents: {type(exc).__name__}")
+
+    universe = resolve_pull_universe(
+        bronze_dir=bronze_dir,
+        universe_config=Path(settings.universe_config),
+        ssi_constituents=constituents,
+    )
+    equity_list = symbols if symbols else list(universe.equities)
+    index_list: list[str] = [] if skip_indexes else list(universe.indexes)
+
+    manifest = CoverageManifest.load(manifest_path)
+    windows: list[FetchWindow] = []
+    for sym in equity_list:
+        windows.extend(
+            plan_windows(
+                symbol=sym,
+                kind="equity",
+                target_start=start_d,
+                target_end=until_d,
+                manifest=manifest,
+            )
+        )
+    for idx in index_list:
+        windows.extend(
+            plan_windows(
+                symbol=idx,
+                kind="index",
+                target_start=start_d,
+                target_end=until_d,
+                manifest=manifest,
+            )
+        )
+
+    if dry_run:
+        for w in windows:
+            call = (
+                "get_index_summary_historical"
+                if w.kind == "index"
+                else "get_securities_summary_historical"
+            )
+            print(
+                f"{call} symbol={w.symbol} from={w.start} to={w.end} reason={w.reason.value}"
+            )
+        print(f"reason=OK windows={len(windows)}")
+        return EXIT_OK
+
+    if auth is not None:
+        try:
+            auth.ensure_session()
+        except AuthError as exc:
+            print(f"reason={exc.reason}")
+            return EXIT_AUTH if exc.reason == "AUTH" else EXIT_USAGE
+
+    conn_id = uuid.uuid4().hex[:12]
+    writer = BronzeWriter(bronze_dir)
+    state.bronze_snapshots = _snapshot_bronze_files(bronze_dir)
+    prior_bronze_rows = _load_all_ssi_bronze(bronze_dir)
+
+    by_symbol: dict[str, list[FetchWindow]] = {}
+    for w in windows:
+        by_symbol.setdefault(w.symbol, []).append(w)
+
+    for sym, sym_windows in by_symbol.items():
+        sym_failed = False
+        for w in sym_windows:
+            try:
+                payload = await fetch_window(client, w)
+                append_bronze(writer, conn_id=conn_id, window=w, payload=payload)
+                manifest.add_coverage(sym, w.start, w.end)
+            except AuthError:
+                _flush(writer, manifest, manifest_path, state, bronze_dir)
+                print("reason=AUTH")
+                return EXIT_AUTH
+            except Exception as exc:  # noqa: BLE001
+                sym_failed = True
+                state.failures.append(f"{sym} {w.start}:{w.end} {type(exc).__name__}")
+                state.exit_code = EXIT_PARTIAL
+                state.reason = "PARTIAL"
+                break
+        if sym_failed:
+            state.consecutive_symbol_fails += 1
+            if state.consecutive_symbol_fails >= 3:
+                _flush(writer, manifest, manifest_path, state, bronze_dir)
+                print("reason=SYSTEMIC")
+                return EXIT_SYSTEMIC
+        else:
+            state.consecutive_symbol_fails = 0
+
+    _flush(writer, manifest, manifest_path, state, bronze_dir)
+    _write_quality_report(
+        settings,
+        bronze_dir,
+        start_d,
+        until_d,
+        universe,
+        prior_bronze_rows,
+        state,
+    )
+    print(f"reason={state.reason}")
+    return state.exit_code
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="SSI daily history backfill (laptop)")
+    p.add_argument("--days", type=int, default=400)
+    p.add_argument("--until", type=str, default=None, help="YYYY-MM-DD")
+    p.add_argument("--symbols", type=str, default=None, help="comma-separated")
+    p.add_argument("--skip-indexes", action="store_true")
+    p.add_argument("--bronze-dir", type=str, default=None)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--report-only", action="store_true")
+    return p
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    settings = get_settings()
+    if args.bronze_dir:
+        settings.bronze_dir = args.bronze_dir
+    until = date.fromisoformat(args.until) if args.until else None
+    symbols = (
+        [s.strip() for s in args.symbols.split(",") if s.strip()] if args.symbols else None
+    )
+
+    if args.dry_run or args.report_only:
+
+        class _EmptyClient:
+            async def get_securities_info_by_index(self, index: str = "VN30") -> dict[str, Any]:
+                return {"data": []}
+
+            async def get_securities_summary_historical(
+                self, symbol: str, from_d: date, to_d: date
+            ) -> dict[str, Any]:
+                return {"data": []}
+
+            async def get_index_summary_historical(
+                self, index: str, from_d: date, to_d: date
+            ) -> dict[str, Any]:
+                return {"data": []}
+
+        code = asyncio.run(
+            run_backfill(
+                settings=settings,
+                client=_EmptyClient(),
+                days=args.days,
+                until=until,
+                symbols=symbols,
+                skip_indexes=args.skip_indexes,
+                dry_run=args.dry_run,
+                report_only=args.report_only,
+            )
+        )
+        raise SystemExit(code)
+
+    try:
+        import ssi_sdk  # noqa: F401
+    except ImportError:
+        print("reason=USAGE missing optional extra [ssi]")
+        raise SystemExit(EXIT_USAGE) from None
+
+    from undercurrent.providers.ssi.auth import SsiAuth
+    from undercurrent.providers.ssi.rest import SdkTransport, SsiRestClient
+
+    auth = SsiAuth(settings)
+    try:
+        session = auth.ensure_session()
+    except AuthError as exc:
+        print(f"reason={exc.reason}")
+        raise SystemExit(EXIT_AUTH if exc.reason == "AUTH" else EXIT_USAGE) from None
+    transport = SdkTransport(session)
+    client = SsiRestClient(transport=transport, auth=auth, rate=1.0)
+    code = asyncio.run(
+        run_backfill(
+            settings=settings,
+            client=client,
+            days=args.days,
+            until=until,
+            symbols=symbols,
+            skip_indexes=args.skip_indexes,
+            auth=None,  # already authenticated
+        )
+    )
+    raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    main()

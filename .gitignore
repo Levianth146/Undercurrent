@@ -9,6 +9,7 @@ bronze/
 data/
 var/
 reports/dq/*.json
+reports/ssi/
 node_modules/
 web/.next/
 .pytest_cache/

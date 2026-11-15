@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     stall_threshold_sec: int = Field(default=60, alias="STALL_THRESHOLD_SEC")
     futures_rest_poll_sec: float = Field(default=5.0, alias="FUTURES_REST_POLL_SEC")
 
+    ssi_client_id: str = Field(default="", alias="SSI_CLIENT_ID")
+    ssi_api_key: str = Field(default="", alias="SSI_API_KEY")
+    ssi_api_secret: str = Field(default="", alias="SSI_API_SECRET")
+    ssi_private_key: str = Field(default="", alias="SSI_PRIVATE_KEY")
+    ssi_token_cache: str = Field(
+        default="~/.undercurrent/ssi_token.json", alias="SSI_TOKEN_CACHE"
+    )
+
 
 def get_settings() -> Settings:
     return Settings()

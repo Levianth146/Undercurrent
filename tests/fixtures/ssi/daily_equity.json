@@ -1,0 +1,15 @@
+{
+  "data": [
+    {
+      "Symbol": "AAA",
+      "TradingDate": "2026/01/02",
+      "OpenPrice": 100,
+      "HighestPrice": 101,
+      "LowestPrice": 99,
+      "ClosePrice": 100.5,
+      "ClosePriceAdjusted": 100.5,
+      "TotalMatchVol": 1000,
+      "TotalMatchVal": 100500
+    }
+  ]
+}
