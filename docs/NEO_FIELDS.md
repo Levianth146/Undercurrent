@@ -1,6 +1,6 @@
 # NEO_FIELDS — provider facts
 
-Source: NeoAPI Docs v1.0.0, https://neoinvest.vpbanks.com.vn/neo-openapi/docs/… — read 2026-11-15.
+Source: NeoAPI Docs v1.0.0, https://neoinvest.vpbanks.com.vn/neo-openapi/docs/… — read 2026-11-15; live probe from EC2 2026-11-15 (Sunday, market closed).
 Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_probe.py` (docs silent/ambiguous) · ⚠ design impact.
 
 ## 1. Connection & limits
@@ -17,10 +17,11 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 | Response envelope | `status` (1 ok / 0 fail), `code`, `message`, `timestamp` (`"YYYY-MM-DD HH:mm:ss"`, local), `data` (paged: `data.content[]`, `totalPages`, `last`…) | overview ✅ |
 | Rate limit | 5 requests/second per client | overview ✅ |
 | IP whitelist | account is bound to registered IP(s); other IPs rejected | overview ✅ (error code 🔎) |
-| WS market data | `ws://neoapi.vpbanks.com.vn/stock-stream/broker` | 6.1 ✅ — try `wss://` first 🔎 ⚠ (token over plaintext if only ws) |
+| WS market data | **`wss://neoapi.vpbanks.com.vn/stock-stream/broker`** (docs say ws://, but ws:// redirects to https → only wss works) | probe 2026-11-15 ✅ |
 | WS trading stream | `/trading-stream/broker` — **NOT USED** (orders/assets; out of scope) | 6.1 ✅ |
-| WS auth message | `{"action":"auth","data":"<jwt>"}` → `{"type":"auth","status":"success",…}` / `"error"` | 6.1 ✅ |
-| WS subscribe | `{"type":"sub","channel":"<ch>","listId":[…]}` ; unsub: `"type":"unsub"` | 6.2 ✅ |
+| WS auth | ⚠ **differs from docs**: send JWT in the **handshake header** `Authorization: Bearer <jwt>` (+ `x-device`, `x-devicetype`, `Origin: https://neoinvest.vpbanks.com.vn`). The documented `{"action":"auth"}` message gets **no reply**. | probe 2026-11-15 ✅ (variant D) |
+| WS subscribe | `{"type":"sub","channel":"<ch>","listId":[…]}` sent as **JSON text**; unsub: `"type":"unsub"` | 6.2 ✅ probe ✅ |
+| WS payload format | ⚠ **binary Apache Avro records, not JSON**. Frame = zigzag-varint `type_id`, then fields in documented order; nullable fields are unions (`0x00` = null, `0x02` = value); strings = zigzag length + UTF-8. `type_id 13` = `marketSession`. Other type ids and numeric field types (long vs double) 🔎 from weekday frames | probe 2026-11-15 ✅ |
 | Max symbols per `listId` / per connection | not documented (error `NEOINP000021` "max 10 stock codes" exists for some API) | 🔎 ⚠ test 30 at once vs batches of 10 |
 | Heartbeat / ping | not documented | 🔎 (rely on WS ping/pong; detect silence > 60 s in CONT) |
 | Error codes | `NEOINP000000` ok, `…401` unauthorized, `…403` forbidden, `…404`, `…500`, `…111` timeout, `…004` empty; auth fail `IABNOT001` | 7.2 ✅ |
@@ -33,7 +34,7 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 | `marketInfo` | VNINDEX, VN30, HNXINDEX, UPCOMINDEX, VNXALL, HNX30 | index value, breadth, `marketStatus`, `indexTime` |
 | `marketSession` | HOSE, HNX, UPCOM, FU, BOND | session phase + `time` (ISO) → `phase` column |
 | `marketVolume` | same as marketInfo | index cumulative + delta volume |
-| (futures) | `stockInfo` with `VN30F…` symbol? | 🔎 not documented; fallback REST `fuStockDetail` |
+| (futures) | `stockInfo` with KRX futures code (e.g. `41I1GB000`)? | 🔎 test on a weekday; fallback REST `fuStockDetail` |
 
 ### 2.1 `stockInfo` → canonical (`mkt.quote_snapshot`, `flow.foreign_snapshot`)
 
@@ -100,6 +101,8 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 - Prices in VND confirmed by examples (HPG 29,800; tick 50 for 10,000–49,950 consistent). Tick/band table still to confirm against HOSE rules: 🔎
 - Session codes from NEO: `PRE, ATO, LO, ATC, PLO, PT, C`.
 - Futures: `lastTradingDate` (e.g. 18/09/2025, Thursday) = expiry for basis §D3; `maturityDate` = next day.
+- ⚠ **Futures use KRX-format codes**, not `VN30F2512`: `41I1GB000` (VN30 11/2026, last trading 19/11/2026), `41I1GC000` (12/2026, 17/12/2026), `41I1H3000` (03/2027), `41I1H6000` (06/2027). Front month = contract with the smallest `lastTradingDate` ≥ today; roll the day after `lastTradingDate`. Never parse the month from the code.
+- Universe VN30 (2026-11-15): ACB, BID, BSR, CTG, FPT, GAS, GVR, HDB, HPG, LPB, MBB, MCH, MSN, MWG, SAB, SHB, SSB, SSI, STB, TCB, TCX, VCB, VHM, VIB, VIC, VJC, VNM, VPB, VPL, VRE (resolve daily from REST; do not hardcode).
 
 ## 5. ⚠ Design implications (update specs/plans accordingly)
 1. **Event time.** `stockInfo` has no exchange timestamp. Use `recv_ts` (EC2 clock, chrony-synced) as `exchange_ts` for quotes/foreign, and record `ts_source='RECV'` in `quality_flags`/`meta`. Index/session channels have exchange times (`indexTime`, `time`) → `ts_source='EXCHANGE'`. Consequences: the `LATE` DQ check applies only to index/session; replay ordering uses `recv_ts` + `seq`; latency report measures index lag only.
@@ -107,15 +110,67 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 3. **Partial vs full messages** (🔎): if partial, add a per-symbol state merger in the mapper; snapshots written only from merged full state.
 4. **String prices** `bidPrice1/askPrice1` (`"29750.0"`, `"ATO"`, `"ATC"`): parse to Decimal; non-numeric → None + phase-aware flag (expected in ATO/ATC, `MALFORMED` otherwise).
 5. **Foreign flow is in the stream** → no REST polling needed for Module A; REST `stockDetail` only for gap fill after reconnect.
-6. **Token**: 3 h lifetime → at least 2 re-logins per trading day; collector re-authenticates the WS too (send new `auth` or reconnect) 🔎.
+6. **Token**: 3 h lifetime → at least 2 re-logins per trading day. Because WS auth is in the handshake header, a new token requires a **reconnect** (plan: reconnect at token refresh, outside burst periods, e.g. during lunch break).
 7. **Universe** from `stockDetailByIndex?indexCode=VN30` (NEO) at startup; SSI only for history + reconciliation.
-8. **Transport**: prefer `wss://`; if NEO only offers `ws://`, document the risk in LIMITATIONS and never log the token.
+8. **Transport**: `wss://` only (confirmed). Never log the token or handshake headers.
+9. **Binary Avro decoding**: `providers/neo/avro.py` = schema-less decoder driven by per-`type_id` field lists taken from the docs (field order) + types confirmed from recorded frames. Bronze stores the **raw bytes base64-encoded** (`"b64"`) so decoding can be fixed and replayed later. Unknown `type_id` → keep raw, DQ `MALFORMED` (info), never drop.
+10. **Subscribe snapshot**: right after `sub`, the server pushes the current state (marketSession for HOSE/HNX/UPCOM/FU arrived immediately, even on Sunday). Treat the first frame per key after (re)connect as a snapshot.
 
-## 6. SSI FastConnect Data
-| Endpoint | Purpose | Fields used | Units | Notes |
-|---|---|---|---|---|
-| DailyOhlc / DailyStockPrice | history (≥120 sessions), ADV20, σ_d, beta, daily foreign | fill from SSI docs | | |
-| intraday (optional) | reconciliation per minute | | | |
+## 6. SSI FastConnect Data (supplementary: history, reference, reconciliation)
+
+Source: https://guide.ssi.com.vn/ssi-products/fastconnect-data/api-specs — read 2026-11-15. Base: `https://fc-data.ssi.com.vn/api/v2/Market/`.
+
+| Item | Value | Status |
+|---|---|---|
+| Auth | `POST AccessToken` body `{consumerID, consumerSecret}` → `accessToken` (sample nests it under `data`; field table says top level → parse both) | docs ✅ / 🔎 shape |
+| Auth header | `Authorization: Bearer <accessToken>` | 🔎 (SDK convention) |
+| Token lifetime | not documented | 🔎 |
+| Paging | `pageIndex` 1–10, `pageSize` ∈ {10, 20, 50, 100, 1000} → max 10,000 rows per query | docs ✅ |
+| Dates | `fromDate`, `toDate` as `dd/mm/yyyy`; responses `TradingDate` as `dd/mm/yyyy` | docs ✅ |
+| Max date range per request | not documented → fetch in 30-day chunks per symbol | 🔎 |
+| Rate limit | not documented → client limit 1 req/s, exponential backoff on errors | 🔎 |
+| IP restriction | not documented (works from laptop?) | 🔎 |
+| Numbers | samples show numbers; older help pages show strings (`"1"`) → mapper accepts both | 🔎 |
+| Streaming | not documented on this page (token "can connect streaming"); SDK `ssi-fc-data` uses a SignalR stream — **not needed** for Undercurrent (NEO is the real-time source) | — |
+
+### 6.1 Endpoints used
+| Endpoint | Purpose in Undercurrent | Params |
+|---|---|---|
+| `GET IndexComponents` | cross-check VN30 universe vs NEO | `indexCode=VN30`, `pageIndex=1`, `pageSize=100` |
+| `GET DailyStockPrice` | **main history source** → `ref.daily_bar` (ADV20, σ_d, β, daily foreign NFV) and EOD reconciliation | `Symbol`, `fromDate`, `toDate`, `market=HOSE`, paging |
+| `GET DailyIndex` | VN30 / VNINDEX daily history → β and stress (§R) | `indexId=VN30`, dates, paging |
+| `GET IntradayOhlc` | optional per-minute reconciliation (cum volume at minute end) | `symbol`, dates, `resollution` (sic), paging |
+| `GET DailyOhlc` | fallback only (has fewer fields than DailyStockPrice) | |
+
+### 6.2 `DailyStockPrice` → `ref.daily_bar` (provider = SSI)
+| SSI field | Canonical | Unit | Notes |
+|---|---|---|---|
+| `Symbol` | `symbol` | | |
+| `TradingDate` | `session_date` | `dd/mm/yyyy` | |
+| `OpenPrice` / `HighestPrice` / `LowestPrice` / `ClosePrice` | `open_px` / `high_px` / `low_px` / `close_px` | VND | raw (unadjusted) |
+| `ClosePriceAdjusted` | `meta.close_adj` → **use for returns (σ_d, β)** | VND | adjusted for corporate actions; ⚠ never compute returns on raw close |
+| `RefPrice` / `CeilingPrice` / `FloorPrice` | `meta` | VND | band validation |
+| `TotalMatchVol` / `TotalMatchVal` | `volume` / `value_vnd` | shares / VND | **normal matched only → use for ADV20** (consistent with NEO continuous trading) |
+| `TotalDealVol` / `TotalDealVal` | `meta` | | put-through, excluded from ADV |
+| `TotalTradedVol` / `TotalTradedValue` | `meta` | | includes odd lots |
+| `ForeignBuyValTotal` / `ForeignSellValTotal` | `foreign_buy_val` / `foreign_sell_val` | VND | daily NFV context (§A8), recon vs NEO close |
+| `ForeignBuyVolTotal` / `ForeignSellVolTotal` | `meta` | shares | |
+| `ForeignCurrentRoom` | `meta` | shares | recon vs NEO `foreignRemain` |
+| `NetBuySellVol` / `NetBuySellVal` | `meta` | | ⚠ docs table names it `Netforeivol` — check whether this is foreign net or total buy−sell 🔎 |
+| `TotalBuyTrade(Vol)` / `TotalSellTrade(Vol)` | `meta` | | |
+| `AveragePrice` | `meta` | VND | |
+
+### 6.3 `DailyIndex` → index history
+`IndexId`, `TradingDate`, `IndexValue`, `Change`, `RatioChange`, `TotalMatchVol`, `TotalMatchVal`, `TotalDealVol/Val`, `TotalVol/Val`, `Advances`, `Declines`, `NoChanges`, `Ceilings`, `Floors`, `TradingSession`.
+
+### 6.4 Reconciliation fields (FORMULAS §Q)
+| Check | NEO (last snapshot of session) | SSI `DailyStockPrice` |
+|---|---|---|
+| close | `closePrice` | `ClosePrice` |
+| volume | `totalTradingVolume` | `TotalMatchVol` (🔎 NEO total may include put-through/odd lot → compare both) |
+| value | `totalTradingValue` | `TotalMatchVal` |
+| foreign buy/sell value | `foreignBuyValue` / `foreignSellValue` | `ForeignBuyValTotal` / `ForeignSellValTotal` |
+| room | `foreignRemain` | `ForeignCurrentRoom` |
 
 ## 7. Fixtures to record on EC2 (`scripts/neo_probe.py`)
 `tests/fixtures/neo/auth_ok.json` (token redacted) · `stock_detail_by_index_vn30.json` · `fu_stock_detail.json` · `market_status.json` · `ws_auth_ok.json` · `ws_stockInfo_*.jsonl` (≥ 60 s, 3 symbols) · `ws_marketInfo.jsonl` · `ws_marketSession.jsonl` · `ws_marketVolume.jsonl` · `probe_report.md` (answers to every 🔎 above).
