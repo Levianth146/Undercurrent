@@ -1,0 +1,60 @@
+[project]
+name = "undercurrent"
+version = "0.1.0"
+description = "Vietnam market-structure & execution-risk platform (Undercurrent)"
+readme = "AGENTS.md"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.27",
+  "websockets>=13.0",
+  "zstandard>=0.23",
+  "pydantic>=2.0",
+  "pydantic-settings>=2.0",
+  "structlog>=24.0",
+  "pyyaml>=6.0",
+  "jsonschema>=4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "types-PyYAML>=6.0",
+]
+
+[project.scripts]
+undercurrent-collector = "undercurrent.collector.main:main"
+undercurrent-health = "undercurrent.collector.health_cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/undercurrent"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "DTZ", "ASYNC"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["undercurrent"]
+
+[[tool.mypy.overrides]]
+module = ["zstandard", "jsonschema"]
+ignore_missing_imports = true

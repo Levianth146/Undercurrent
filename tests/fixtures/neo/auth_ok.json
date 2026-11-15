@@ -1,0 +1,16 @@
+{
+  "status": 1,
+  "code": "IABNOT000",
+  "message": "Thành công",
+  "data": {
+    "access_token": "<REDACTED>",
+    "token_type": "Bearer",
+    "refresh_token": "<REDACTED>",
+    "expires_in": 28800,
+    "scope": "profile email",
+    "is_first_login": false,
+    "onboarded": null,
+    "custType": null,
+    "investorType": null
+  }
+}

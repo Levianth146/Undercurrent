@@ -1,0 +1,2119 @@
+{
+  "status": 1,
+  "code": "NEOINP000000",
+  "message": "Successfully retrieved market",
+  "timestamp": "2026-11-15 15:36:56",
+  "data": {
+    "indexCode": "VN30",
+    "indexValue": 1844.91,
+    "prevIndexValue": 1839.43,
+    "indexColor": "up",
+    "indexChange": 5.48,
+    "indexPercentChange": 0.3,
+    "sumVolume": 279250849,
+    "sumValue": 8845533656240,
+    "totalTrading": 0,
+    "totalVolume": 279250849,
+    "totalValue": 8845533656240,
+    "marketStatus": "PRE",
+    "marketCode": "HOSE",
+    "advances": 6.0,
+    "declines": 15.0,
+    "noChange": 9.0,
+    "numberOfCe": 0.0,
+    "numberOfFl": 0.0,
+    "indexTime": "15:05:05",
+    "oddLotTotalValue": 0.0,
+    "oddLotTotalVolume": 0.0,
+    "index": [
+      {
+        "indexValue": 1838.87,
+        "indexTime": "09:00:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.68,
+        "indexTime": "09:01:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.6,
+        "indexTime": "09:02:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.47,
+        "indexTime": "09:03:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.46,
+        "indexTime": "09:04:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.61,
+        "indexTime": "09:05:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.62,
+        "indexTime": "09:06:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.51,
+        "indexTime": "09:07:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.18,
+        "indexTime": "09:08:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.19,
+        "indexTime": "09:09:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.13,
+        "indexTime": "09:10:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.36,
+        "indexTime": "09:11:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.43,
+        "indexTime": "09:12:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.12,
+        "indexTime": "09:13:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1833.17,
+        "indexTime": "09:14:55",
+        "totalVolume": 0,
+        "volume": 0
+      },
+      {
+        "indexValue": 1834.11,
+        "indexTime": "09:15:55",
+        "totalVolume": 1949307,
+        "volume": 1949307
+      },
+      {
+        "indexValue": 1834.65,
+        "indexTime": "09:16:55",
+        "totalVolume": 14089430,
+        "volume": 12140123
+      },
+      {
+        "indexValue": 1835.0,
+        "indexTime": "09:17:55",
+        "totalVolume": 26273355,
+        "volume": 12183925
+      },
+      {
+        "indexValue": 1834.26,
+        "indexTime": "09:18:55",
+        "totalVolume": 30307879,
+        "volume": 4034524
+      },
+      {
+        "indexValue": 1833.5,
+        "indexTime": "09:19:55",
+        "totalVolume": 34202406,
+        "volume": 3894527
+      },
+      {
+        "indexValue": 1833.97,
+        "indexTime": "09:20:55",
+        "totalVolume": 34464706,
+        "volume": 262300
+      },
+      {
+        "indexValue": 1833.27,
+        "indexTime": "09:21:55",
+        "totalVolume": 35107118,
+        "volume": 642412
+      },
+      {
+        "indexValue": 1833.67,
+        "indexTime": "09:22:55",
+        "totalVolume": 35318737,
+        "volume": 211619
+      },
+      {
+        "indexValue": 1834.72,
+        "indexTime": "09:23:55",
+        "totalVolume": 35642383,
+        "volume": 323646
+      },
+      {
+        "indexValue": 1834.89,
+        "indexTime": "09:24:55",
+        "totalVolume": 36107166,
+        "volume": 464783
+      },
+      {
+        "indexValue": 1833.22,
+        "indexTime": "09:25:55",
+        "totalVolume": 37014936,
+        "volume": 907770
+      },
+      {
+        "indexValue": 1833.51,
+        "indexTime": "09:26:55",
+        "totalVolume": 37215633,
+        "volume": 200697
+      },
+      {
+        "indexValue": 1833.95,
+        "indexTime": "09:27:55",
+        "totalVolume": 37532397,
+        "volume": 316764
+      },
+      {
+        "indexValue": 1835.13,
+        "indexTime": "09:28:55",
+        "totalVolume": 37889569,
+        "volume": 357172
+      },
+      {
+        "indexValue": 1834.19,
+        "indexTime": "09:29:55",
+        "totalVolume": 38088605,
+        "volume": 199036
+      },
+      {
+        "indexValue": 1835.35,
+        "indexTime": "09:30:55",
+        "totalVolume": 38386239,
+        "volume": 297634
+      },
+      {
+        "indexValue": 1836.49,
+        "indexTime": "09:31:55",
+        "totalVolume": 38842217,
+        "volume": 455978
+      },
+      {
+        "indexValue": 1835.48,
+        "indexTime": "09:32:55",
+        "totalVolume": 39175082,
+        "volume": 332865
+      },
+      {
+        "indexValue": 1834.41,
+        "indexTime": "09:33:55",
+        "totalVolume": 39322185,
+        "volume": 147103
+      },
+      {
+        "indexValue": 1833.84,
+        "indexTime": "09:34:55",
+        "totalVolume": 39890992,
+        "volume": 568807
+      },
+      {
+        "indexValue": 1833.43,
+        "indexTime": "09:35:55",
+        "totalVolume": 40252977,
+        "volume": 361985
+      },
+      {
+        "indexValue": 1833.83,
+        "indexTime": "09:36:55",
+        "totalVolume": 40477848,
+        "volume": 224871
+      },
+      {
+        "indexValue": 1834.48,
+        "indexTime": "09:37:55",
+        "totalVolume": 40817187,
+        "volume": 339339
+      },
+      {
+        "indexValue": 1832.7,
+        "indexTime": "09:38:55",
+        "totalVolume": 41280056,
+        "volume": 462869
+      },
+      {
+        "indexValue": 1832.98,
+        "indexTime": "09:39:55",
+        "totalVolume": 41785897,
+        "volume": 505841
+      },
+      {
+        "indexValue": 1832.92,
+        "indexTime": "09:40:55",
+        "totalVolume": 42050451,
+        "volume": 264554
+      },
+      {
+        "indexValue": 1832.56,
+        "indexTime": "09:41:55",
+        "totalVolume": 42283303,
+        "volume": 232852
+      },
+      {
+        "indexValue": 1833.21,
+        "indexTime": "09:42:55",
+        "totalVolume": 42561882,
+        "volume": 278579
+      },
+      {
+        "indexValue": 1832.27,
+        "indexTime": "09:43:55",
+        "totalVolume": 43526920,
+        "volume": 965038
+      },
+      {
+        "indexValue": 1831.9,
+        "indexTime": "09:44:55",
+        "totalVolume": 43880796,
+        "volume": 353876
+      },
+      {
+        "indexValue": 1832.14,
+        "indexTime": "09:45:55",
+        "totalVolume": 44837911,
+        "volume": 957115
+      },
+      {
+        "indexValue": 1832.13,
+        "indexTime": "09:46:55",
+        "totalVolume": 45073752,
+        "volume": 235841
+      },
+      {
+        "indexValue": 1831.72,
+        "indexTime": "09:47:55",
+        "totalVolume": 45886099,
+        "volume": 812347
+      },
+      {
+        "indexValue": 1832.17,
+        "indexTime": "09:48:55",
+        "totalVolume": 46986440,
+        "volume": 1100341
+      },
+      {
+        "indexValue": 1833.64,
+        "indexTime": "09:49:55",
+        "totalVolume": 47621040,
+        "volume": 634600
+      },
+      {
+        "indexValue": 1833.63,
+        "indexTime": "09:50:55",
+        "totalVolume": 48021011,
+        "volume": 399971
+      },
+      {
+        "indexValue": 1833.52,
+        "indexTime": "09:51:55",
+        "totalVolume": 48363196,
+        "volume": 342185
+      },
+      {
+        "indexValue": 1832.37,
+        "indexTime": "09:52:55",
+        "totalVolume": 48589478,
+        "volume": 226282
+      },
+      {
+        "indexValue": 1832.63,
+        "indexTime": "09:53:55",
+        "totalVolume": 48794955,
+        "volume": 205477
+      },
+      {
+        "indexValue": 1833.97,
+        "indexTime": "09:54:55",
+        "totalVolume": 49160655,
+        "volume": 365700
+      },
+      {
+        "indexValue": 1832.99,
+        "indexTime": "09:55:55",
+        "totalVolume": 49363269,
+        "volume": 202614
+      },
+      {
+        "indexValue": 1832.7,
+        "indexTime": "09:56:55",
+        "totalVolume": 49589329,
+        "volume": 226060
+      },
+      {
+        "indexValue": 1833.05,
+        "indexTime": "09:57:55",
+        "totalVolume": 49863247,
+        "volume": 273918
+      },
+      {
+        "indexValue": 1832.05,
+        "indexTime": "09:58:55",
+        "totalVolume": 50179640,
+        "volume": 316393
+      },
+      {
+        "indexValue": 1832.7,
+        "indexTime": "09:59:55",
+        "totalVolume": 50420923,
+        "volume": 241283
+      },
+      {
+        "indexValue": 1833.56,
+        "indexTime": "10:00:55",
+        "totalVolume": 50625470,
+        "volume": 204547
+      },
+      {
+        "indexValue": 1833.33,
+        "indexTime": "10:01:55",
+        "totalVolume": 50854018,
+        "volume": 228548
+      },
+      {
+        "indexValue": 1834.07,
+        "indexTime": "10:02:55",
+        "totalVolume": 51406699,
+        "volume": 552681
+      },
+      {
+        "indexValue": 1836.83,
+        "indexTime": "10:03:55",
+        "totalVolume": 54772632,
+        "volume": 3365933
+      },
+      {
+        "indexValue": 1835.92,
+        "indexTime": "10:04:55",
+        "totalVolume": 55234376,
+        "volume": 461744
+      },
+      {
+        "indexValue": 1837.89,
+        "indexTime": "10:05:55",
+        "totalVolume": 55699804,
+        "volume": 465428
+      },
+      {
+        "indexValue": 1840.21,
+        "indexTime": "10:06:55",
+        "totalVolume": 56424971,
+        "volume": 725167
+      },
+      {
+        "indexValue": 1840.52,
+        "indexTime": "10:07:55",
+        "totalVolume": 56920579,
+        "volume": 495608
+      },
+      {
+        "indexValue": 1839.9,
+        "indexTime": "10:08:55",
+        "totalVolume": 57212557,
+        "volume": 291978
+      },
+      {
+        "indexValue": 1838.64,
+        "indexTime": "10:09:55",
+        "totalVolume": 57460228,
+        "volume": 247671
+      },
+      {
+        "indexValue": 1839.0,
+        "indexTime": "10:10:55",
+        "totalVolume": 57664660,
+        "volume": 204432
+      },
+      {
+        "indexValue": 1838.74,
+        "indexTime": "10:11:55",
+        "totalVolume": 57892524,
+        "volume": 227864
+      },
+      {
+        "indexValue": 1838.01,
+        "indexTime": "10:12:55",
+        "totalVolume": 58109223,
+        "volume": 216699
+      },
+      {
+        "indexValue": 1838.39,
+        "indexTime": "10:13:55",
+        "totalVolume": 58238354,
+        "volume": 129131
+      },
+      {
+        "indexValue": 1840.07,
+        "indexTime": "10:14:55",
+        "totalVolume": 58712397,
+        "volume": 474043
+      },
+      {
+        "indexValue": 1839.46,
+        "indexTime": "10:15:55",
+        "totalVolume": 59067072,
+        "volume": 354675
+      },
+      {
+        "indexValue": 1839.66,
+        "indexTime": "10:16:55",
+        "totalVolume": 59516875,
+        "volume": 449803
+      },
+      {
+        "indexValue": 1839.6,
+        "indexTime": "10:17:55",
+        "totalVolume": 59653093,
+        "volume": 136218
+      },
+      {
+        "indexValue": 1840.18,
+        "indexTime": "10:18:55",
+        "totalVolume": 60052391,
+        "volume": 399298
+      },
+      {
+        "indexValue": 1840.67,
+        "indexTime": "10:19:55",
+        "totalVolume": 60429814,
+        "volume": 377423
+      },
+      {
+        "indexValue": 1840.48,
+        "indexTime": "10:20:55",
+        "totalVolume": 60586419,
+        "volume": 156605
+      },
+      {
+        "indexValue": 1839.69,
+        "indexTime": "10:21:55",
+        "totalVolume": 60819153,
+        "volume": 232734
+      },
+      {
+        "indexValue": 1839.99,
+        "indexTime": "10:22:55",
+        "totalVolume": 60986324,
+        "volume": 167171
+      },
+      {
+        "indexValue": 1840.46,
+        "indexTime": "10:23:55",
+        "totalVolume": 61313583,
+        "volume": 327259
+      },
+      {
+        "indexValue": 1840.45,
+        "indexTime": "10:24:55",
+        "totalVolume": 61506320,
+        "volume": 192737
+      },
+      {
+        "indexValue": 1839.66,
+        "indexTime": "10:25:55",
+        "totalVolume": 61776621,
+        "volume": 270301
+      },
+      {
+        "indexValue": 1839.5,
+        "indexTime": "10:26:55",
+        "totalVolume": 61904526,
+        "volume": 127905
+      },
+      {
+        "indexValue": 1840.19,
+        "indexTime": "10:27:55",
+        "totalVolume": 62138568,
+        "volume": 234042
+      },
+      {
+        "indexValue": 1839.5,
+        "indexTime": "10:28:55",
+        "totalVolume": 62335804,
+        "volume": 197236
+      },
+      {
+        "indexValue": 1839.22,
+        "indexTime": "10:29:55",
+        "totalVolume": 62447440,
+        "volume": 111636
+      },
+      {
+        "indexValue": 1839.38,
+        "indexTime": "10:30:55",
+        "totalVolume": 62638466,
+        "volume": 191026
+      },
+      {
+        "indexValue": 1839.65,
+        "indexTime": "10:31:55",
+        "totalVolume": 62905533,
+        "volume": 267067
+      },
+      {
+        "indexValue": 1839.27,
+        "indexTime": "10:32:55",
+        "totalVolume": 63156215,
+        "volume": 250682
+      },
+      {
+        "indexValue": 1839.31,
+        "indexTime": "10:33:55",
+        "totalVolume": 63496616,
+        "volume": 340401
+      },
+      {
+        "indexValue": 1839.47,
+        "indexTime": "10:34:55",
+        "totalVolume": 63737930,
+        "volume": 241314
+      },
+      {
+        "indexValue": 1839.34,
+        "indexTime": "10:35:55",
+        "totalVolume": 63896922,
+        "volume": 158992
+      },
+      {
+        "indexValue": 1839.64,
+        "indexTime": "10:36:55",
+        "totalVolume": 64207088,
+        "volume": 310166
+      },
+      {
+        "indexValue": 1839.39,
+        "indexTime": "10:37:55",
+        "totalVolume": 64397370,
+        "volume": 190282
+      },
+      {
+        "indexValue": 1839.54,
+        "indexTime": "10:38:55",
+        "totalVolume": 64645096,
+        "volume": 247726
+      },
+      {
+        "indexValue": 1839.05,
+        "indexTime": "10:39:55",
+        "totalVolume": 64759995,
+        "volume": 114899
+      },
+      {
+        "indexValue": 1839.1,
+        "indexTime": "10:40:55",
+        "totalVolume": 65123211,
+        "volume": 363216
+      },
+      {
+        "indexValue": 1839.14,
+        "indexTime": "10:41:55",
+        "totalVolume": 65527658,
+        "volume": 404447
+      },
+      {
+        "indexValue": 1838.73,
+        "indexTime": "10:42:55",
+        "totalVolume": 65857818,
+        "volume": 330160
+      },
+      {
+        "indexValue": 1838.27,
+        "indexTime": "10:43:55",
+        "totalVolume": 66342645,
+        "volume": 484827
+      },
+      {
+        "indexValue": 1838.59,
+        "indexTime": "10:44:55",
+        "totalVolume": 66647122,
+        "volume": 304477
+      },
+      {
+        "indexValue": 1837.52,
+        "indexTime": "10:45:55",
+        "totalVolume": 66809458,
+        "volume": 162336
+      },
+      {
+        "indexValue": 1838.35,
+        "indexTime": "10:46:55",
+        "totalVolume": 67078713,
+        "volume": 269255
+      },
+      {
+        "indexValue": 1839.08,
+        "indexTime": "10:47:55",
+        "totalVolume": 67579442,
+        "volume": 500729
+      },
+      {
+        "indexValue": 1838.9,
+        "indexTime": "10:48:55",
+        "totalVolume": 67978591,
+        "volume": 399149
+      },
+      {
+        "indexValue": 1839.92,
+        "indexTime": "10:49:55",
+        "totalVolume": 68218566,
+        "volume": 239975
+      },
+      {
+        "indexValue": 1839.62,
+        "indexTime": "10:50:55",
+        "totalVolume": 68435597,
+        "volume": 217031
+      },
+      {
+        "indexValue": 1839.53,
+        "indexTime": "10:51:55",
+        "totalVolume": 68695039,
+        "volume": 259442
+      },
+      {
+        "indexValue": 1842.84,
+        "indexTime": "10:52:55",
+        "totalVolume": 69315621,
+        "volume": 620582
+      },
+      {
+        "indexValue": 1842.79,
+        "indexTime": "10:53:55",
+        "totalVolume": 69484087,
+        "volume": 168466
+      },
+      {
+        "indexValue": 1842.7,
+        "indexTime": "10:54:55",
+        "totalVolume": 70052811,
+        "volume": 568724
+      },
+      {
+        "indexValue": 1842.4,
+        "indexTime": "10:55:55",
+        "totalVolume": 70306580,
+        "volume": 253769
+      },
+      {
+        "indexValue": 1843.05,
+        "indexTime": "10:56:55",
+        "totalVolume": 70498786,
+        "volume": 192206
+      },
+      {
+        "indexValue": 1843.4,
+        "indexTime": "10:57:55",
+        "totalVolume": 70737306,
+        "volume": 238520
+      },
+      {
+        "indexValue": 1842.66,
+        "indexTime": "10:58:55",
+        "totalVolume": 71000486,
+        "volume": 263180
+      },
+      {
+        "indexValue": 1842.35,
+        "indexTime": "10:59:55",
+        "totalVolume": 71499670,
+        "volume": 499184
+      },
+      {
+        "indexValue": 1841.98,
+        "indexTime": "11:00:55",
+        "totalVolume": 72040927,
+        "volume": 541257
+      },
+      {
+        "indexValue": 1841.22,
+        "indexTime": "11:01:55",
+        "totalVolume": 72352971,
+        "volume": 312044
+      },
+      {
+        "indexValue": 1841.23,
+        "indexTime": "11:02:55",
+        "totalVolume": 72797002,
+        "volume": 444031
+      },
+      {
+        "indexValue": 1840.96,
+        "indexTime": "11:03:55",
+        "totalVolume": 73090461,
+        "volume": 293459
+      },
+      {
+        "indexValue": 1840.54,
+        "indexTime": "11:04:55",
+        "totalVolume": 73546171,
+        "volume": 455710
+      },
+      {
+        "indexValue": 1840.03,
+        "indexTime": "11:05:55",
+        "totalVolume": 73810078,
+        "volume": 263907
+      },
+      {
+        "indexValue": 1839.62,
+        "indexTime": "11:06:55",
+        "totalVolume": 74042593,
+        "volume": 232515
+      },
+      {
+        "indexValue": 1839.82,
+        "indexTime": "11:07:55",
+        "totalVolume": 74394115,
+        "volume": 351522
+      },
+      {
+        "indexValue": 1838.95,
+        "indexTime": "11:08:55",
+        "totalVolume": 74906814,
+        "volume": 512699
+      },
+      {
+        "indexValue": 1838.06,
+        "indexTime": "11:09:55",
+        "totalVolume": 75522643,
+        "volume": 615829
+      },
+      {
+        "indexValue": 1838.47,
+        "indexTime": "11:10:55",
+        "totalVolume": 76073604,
+        "volume": 550961
+      },
+      {
+        "indexValue": 1838.95,
+        "indexTime": "11:11:55",
+        "totalVolume": 76269748,
+        "volume": 196144
+      },
+      {
+        "indexValue": 1837.05,
+        "indexTime": "11:12:55",
+        "totalVolume": 76890642,
+        "volume": 620894
+      },
+      {
+        "indexValue": 1837.79,
+        "indexTime": "11:13:55",
+        "totalVolume": 77230081,
+        "volume": 339439
+      },
+      {
+        "indexValue": 1837.82,
+        "indexTime": "11:14:55",
+        "totalVolume": 77379911,
+        "volume": 149830
+      },
+      {
+        "indexValue": 1837.14,
+        "indexTime": "11:15:55",
+        "totalVolume": 77810877,
+        "volume": 430966
+      },
+      {
+        "indexValue": 1838.69,
+        "indexTime": "11:16:55",
+        "totalVolume": 78235476,
+        "volume": 424599
+      },
+      {
+        "indexValue": 1838.4,
+        "indexTime": "11:17:55",
+        "totalVolume": 78418798,
+        "volume": 183322
+      },
+      {
+        "indexValue": 1838.91,
+        "indexTime": "11:18:55",
+        "totalVolume": 78625896,
+        "volume": 207098
+      },
+      {
+        "indexValue": 1838.57,
+        "indexTime": "11:19:55",
+        "totalVolume": 78850284,
+        "volume": 224388
+      },
+      {
+        "indexValue": 1838.1,
+        "indexTime": "11:20:55",
+        "totalVolume": 80302960,
+        "volume": 1452676
+      },
+      {
+        "indexValue": 1837.98,
+        "indexTime": "11:21:55",
+        "totalVolume": 80585014,
+        "volume": 282054
+      },
+      {
+        "indexValue": 1838.3,
+        "indexTime": "11:22:55",
+        "totalVolume": 80731521,
+        "volume": 146507
+      },
+      {
+        "indexValue": 1838.16,
+        "indexTime": "11:23:55",
+        "totalVolume": 81078403,
+        "volume": 346882
+      },
+      {
+        "indexValue": 1837.42,
+        "indexTime": "11:24:55",
+        "totalVolume": 81313593,
+        "volume": 235190
+      },
+      {
+        "indexValue": 1836.9,
+        "indexTime": "11:25:55",
+        "totalVolume": 81582173,
+        "volume": 268580
+      },
+      {
+        "indexValue": 1837.42,
+        "indexTime": "11:26:55",
+        "totalVolume": 81976112,
+        "volume": 393939
+      },
+      {
+        "indexValue": 1837.27,
+        "indexTime": "11:27:55",
+        "totalVolume": 82202409,
+        "volume": 226297
+      },
+      {
+        "indexValue": 1836.8,
+        "indexTime": "11:28:55",
+        "totalVolume": 82890972,
+        "volume": 688563
+      },
+      {
+        "indexValue": 1837.73,
+        "indexTime": "11:29:55",
+        "totalVolume": 83434999,
+        "volume": 544027
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:30:55",
+        "totalVolume": 83534599,
+        "volume": 99600
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:31:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:32:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:33:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:34:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:35:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:36:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:37:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:38:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:39:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:40:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:41:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:42:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:43:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:44:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:45:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:46:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:47:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:48:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:49:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:50:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:51:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:52:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:53:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:54:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:55:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:56:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:57:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:58:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "11:59:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:00:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:01:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:02:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:03:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:04:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:05:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:06:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:07:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:08:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:09:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:10:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:11:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:12:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:13:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:14:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:15:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:16:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:17:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:18:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:19:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:20:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:21:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:22:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:23:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:24:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:25:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:26:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:27:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:28:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:29:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:30:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:31:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:32:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:33:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:34:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:35:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:36:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:37:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:38:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:39:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:40:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:41:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:42:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:43:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:44:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:45:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:46:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:47:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:48:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:49:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:50:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:51:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:52:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:53:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:54:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:55:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:56:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:57:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:58:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1837.94,
+        "indexTime": "12:59:55",
+        "totalVolume": 83534599,
+        "volume": 0
+      },
+      {
+        "indexValue": 1836.71,
+        "indexTime": "13:00:55",
+        "totalVolume": 84943095,
+        "volume": 1408496
+      },
+      {
+        "indexValue": 1837.0,
+        "indexTime": "13:01:55",
+        "totalVolume": 85245002,
+        "volume": 301907
+      },
+      {
+        "indexValue": 1836.96,
+        "indexTime": "13:02:55",
+        "totalVolume": 85495734,
+        "volume": 250732
+      },
+      {
+        "indexValue": 1835.56,
+        "indexTime": "13:03:55",
+        "totalVolume": 85771382,
+        "volume": 275648
+      },
+      {
+        "indexValue": 1835.1,
+        "indexTime": "13:04:55",
+        "totalVolume": 86367667,
+        "volume": 596285
+      },
+      {
+        "indexValue": 1836.31,
+        "indexTime": "13:05:55",
+        "totalVolume": 86751195,
+        "volume": 383528
+      },
+      {
+        "indexValue": 1836.1,
+        "indexTime": "13:06:55",
+        "totalVolume": 93869180,
+        "volume": 7117985
+      },
+      {
+        "indexValue": 1835.93,
+        "indexTime": "13:07:55",
+        "totalVolume": 94272507,
+        "volume": 403327
+      },
+      {
+        "indexValue": 1834.7,
+        "indexTime": "13:08:55",
+        "totalVolume": 94925125,
+        "volume": 652618
+      },
+      {
+        "indexValue": 1835.63,
+        "indexTime": "13:09:55",
+        "totalVolume": 95474371,
+        "volume": 549246
+      },
+      {
+        "indexValue": 1835.77,
+        "indexTime": "13:10:55",
+        "totalVolume": 100149865,
+        "volume": 4675494
+      },
+      {
+        "indexValue": 1836.45,
+        "indexTime": "13:11:55",
+        "totalVolume": 102745240,
+        "volume": 2595375
+      },
+      {
+        "indexValue": 1837.03,
+        "indexTime": "13:12:55",
+        "totalVolume": 106889244,
+        "volume": 4144004
+      },
+      {
+        "indexValue": 1840.31,
+        "indexTime": "13:13:55",
+        "totalVolume": 107884661,
+        "volume": 995417
+      },
+      {
+        "indexValue": 1840.53,
+        "indexTime": "13:14:55",
+        "totalVolume": 113149658,
+        "volume": 5264997
+      },
+      {
+        "indexValue": 1839.05,
+        "indexTime": "13:15:55",
+        "totalVolume": 114008620,
+        "volume": 858962
+      },
+      {
+        "indexValue": 1839.84,
+        "indexTime": "13:16:55",
+        "totalVolume": 114469602,
+        "volume": 460982
+      },
+      {
+        "indexValue": 1841.03,
+        "indexTime": "13:17:55",
+        "totalVolume": 115011051,
+        "volume": 541449
+      },
+      {
+        "indexValue": 1839.6,
+        "indexTime": "13:18:55",
+        "totalVolume": 118865284,
+        "volume": 3854233
+      },
+      {
+        "indexValue": 1840.76,
+        "indexTime": "13:19:55",
+        "totalVolume": 126261810,
+        "volume": 7396526
+      },
+      {
+        "indexValue": 1841.27,
+        "indexTime": "13:20:55",
+        "totalVolume": 129365149,
+        "volume": 3103339
+      },
+      {
+        "indexValue": 1842.36,
+        "indexTime": "13:21:55",
+        "totalVolume": 129966375,
+        "volume": 601226
+      },
+      {
+        "indexValue": 1841.47,
+        "indexTime": "13:22:55",
+        "totalVolume": 130911517,
+        "volume": 945142
+      },
+      {
+        "indexValue": 1841.06,
+        "indexTime": "13:23:55",
+        "totalVolume": 131374011,
+        "volume": 462494
+      },
+      {
+        "indexValue": 1841.24,
+        "indexTime": "13:24:55",
+        "totalVolume": 132241131,
+        "volume": 867120
+      },
+      {
+        "indexValue": 1840.93,
+        "indexTime": "13:25:55",
+        "totalVolume": 133436138,
+        "volume": 1195007
+      },
+      {
+        "indexValue": 1839.71,
+        "indexTime": "13:26:55",
+        "totalVolume": 134027933,
+        "volume": 591795
+      },
+      {
+        "indexValue": 1842.1,
+        "indexTime": "13:27:55",
+        "totalVolume": 134762943,
+        "volume": 735010
+      },
+      {
+        "indexValue": 1842.1,
+        "indexTime": "13:28:55",
+        "totalVolume": 135261454,
+        "volume": 498511
+      },
+      {
+        "indexValue": 1841.74,
+        "indexTime": "13:29:55",
+        "totalVolume": 136277479,
+        "volume": 1016025
+      },
+      {
+        "indexValue": 1841.46,
+        "indexTime": "13:30:55",
+        "totalVolume": 137340218,
+        "volume": 1062739
+      },
+      {
+        "indexValue": 1842.25,
+        "indexTime": "13:31:55",
+        "totalVolume": 137754060,
+        "volume": 413842
+      },
+      {
+        "indexValue": 1841.3,
+        "indexTime": "13:32:55",
+        "totalVolume": 138098580,
+        "volume": 344520
+      },
+      {
+        "indexValue": 1842.69,
+        "indexTime": "13:33:55",
+        "totalVolume": 143673404,
+        "volume": 5574824
+      },
+      {
+        "indexValue": 1843.22,
+        "indexTime": "13:34:55",
+        "totalVolume": 144357193,
+        "volume": 683789
+      },
+      {
+        "indexValue": 1842.81,
+        "indexTime": "13:35:55",
+        "totalVolume": 145028477,
+        "volume": 671284
+      },
+      {
+        "indexValue": 1842.68,
+        "indexTime": "13:36:55",
+        "totalVolume": 145778827,
+        "volume": 750350
+      },
+      {
+        "indexValue": 1841.2,
+        "indexTime": "13:37:55",
+        "totalVolume": 146583247,
+        "volume": 804420
+      },
+      {
+        "indexValue": 1841.16,
+        "indexTime": "13:38:55",
+        "totalVolume": 151712901,
+        "volume": 5129654
+      },
+      {
+        "indexValue": 1840.43,
+        "indexTime": "13:39:55",
+        "totalVolume": 152359683,
+        "volume": 646782
+      },
+      {
+        "indexValue": 1840.91,
+        "indexTime": "13:40:55",
+        "totalVolume": 152899056,
+        "volume": 539373
+      },
+      {
+        "indexValue": 1840.77,
+        "indexTime": "13:41:55",
+        "totalVolume": 153775351,
+        "volume": 876295
+      },
+      {
+        "indexValue": 1840.1,
+        "indexTime": "13:42:55",
+        "totalVolume": 154343667,
+        "volume": 568316
+      },
+      {
+        "indexValue": 1841.52,
+        "indexTime": "13:43:55",
+        "totalVolume": 155415275,
+        "volume": 1071608
+      },
+      {
+        "indexValue": 1840.8,
+        "indexTime": "13:44:55",
+        "totalVolume": 156637198,
+        "volume": 1221923
+      },
+      {
+        "indexValue": 1839.99,
+        "indexTime": "13:45:55",
+        "totalVolume": 157283324,
+        "volume": 646126
+      },
+      {
+        "indexValue": 1841.29,
+        "indexTime": "13:46:55",
+        "totalVolume": 157792462,
+        "volume": 509138
+      },
+      {
+        "indexValue": 1840.8,
+        "indexTime": "13:47:55",
+        "totalVolume": 158933987,
+        "volume": 1141525
+      },
+      {
+        "indexValue": 1839.72,
+        "indexTime": "13:48:55",
+        "totalVolume": 159494331,
+        "volume": 560344
+      },
+      {
+        "indexValue": 1841.44,
+        "indexTime": "13:49:55",
+        "totalVolume": 160004330,
+        "volume": 509999
+      },
+      {
+        "indexValue": 1842.25,
+        "indexTime": "13:50:55",
+        "totalVolume": 163701450,
+        "volume": 3697120
+      },
+      {
+        "indexValue": 1841.66,
+        "indexTime": "13:51:55",
+        "totalVolume": 167073175,
+        "volume": 3371725
+      },
+      {
+        "indexValue": 1842.62,
+        "indexTime": "13:52:55",
+        "totalVolume": 173754961,
+        "volume": 6681786
+      },
+      {
+        "indexValue": 1843.52,
+        "indexTime": "13:53:55",
+        "totalVolume": 174866454,
+        "volume": 1111493
+      },
+      {
+        "indexValue": 1843.58,
+        "indexTime": "13:54:55",
+        "totalVolume": 175322974,
+        "volume": 456520
+      },
+      {
+        "indexValue": 1844.09,
+        "indexTime": "13:55:55",
+        "totalVolume": 175863231,
+        "volume": 540257
+      },
+      {
+        "indexValue": 1843.06,
+        "indexTime": "13:56:55",
+        "totalVolume": 176974104,
+        "volume": 1110873
+      },
+      {
+        "indexValue": 1841.94,
+        "indexTime": "13:57:55",
+        "totalVolume": 177888731,
+        "volume": 914627
+      },
+      {
+        "indexValue": 1841.89,
+        "indexTime": "13:58:55",
+        "totalVolume": 178439159,
+        "volume": 550428
+      },
+      {
+        "indexValue": 1842.56,
+        "indexTime": "13:59:55",
+        "totalVolume": 182018340,
+        "volume": 3579181
+      },
+      {
+        "indexValue": 1843.01,
+        "indexTime": "14:00:55",
+        "totalVolume": 183216438,
+        "volume": 1198098
+      },
+      {
+        "indexValue": 1842.51,
+        "indexTime": "14:01:55",
+        "totalVolume": 183755050,
+        "volume": 538612
+      },
+      {
+        "indexValue": 1844.12,
+        "indexTime": "14:02:55",
+        "totalVolume": 184389330,
+        "volume": 634280
+      },
+      {
+        "indexValue": 1842.63,
+        "indexTime": "14:03:55",
+        "totalVolume": 184840672,
+        "volume": 451342
+      },
+      {
+        "indexValue": 1841.87,
+        "indexTime": "14:04:55",
+        "totalVolume": 185526845,
+        "volume": 686173
+      },
+      {
+        "indexValue": 1842.96,
+        "indexTime": "14:05:55",
+        "totalVolume": 188812107,
+        "volume": 3285262
+      },
+      {
+        "indexValue": 1842.91,
+        "indexTime": "14:06:55",
+        "totalVolume": 190349475,
+        "volume": 1537368
+      },
+      {
+        "indexValue": 1842.5,
+        "indexTime": "14:07:55",
+        "totalVolume": 191210755,
+        "volume": 861280
+      },
+      {
+        "indexValue": 1843.57,
+        "indexTime": "14:08:55",
+        "totalVolume": 191967278,
+        "volume": 756523
+      },
+      {
+        "indexValue": 1843.69,
+        "indexTime": "14:09:55",
+        "totalVolume": 193756243,
+        "volume": 1788965
+      },
+      {
+        "indexValue": 1842.92,
+        "indexTime": "14:10:55",
+        "totalVolume": 194864417,
+        "volume": 1108174
+      },
+      {
+        "indexValue": 1843.33,
+        "indexTime": "14:11:55",
+        "totalVolume": 196276714,
+        "volume": 1412297
+      },
+      {
+        "indexValue": 1843.73,
+        "indexTime": "14:12:55",
+        "totalVolume": 196903899,
+        "volume": 627185
+      },
+      {
+        "indexValue": 1842.74,
+        "indexTime": "14:13:55",
+        "totalVolume": 197802524,
+        "volume": 898625
+      },
+      {
+        "indexValue": 1843.11,
+        "indexTime": "14:14:55",
+        "totalVolume": 198568395,
+        "volume": 765871
+      },
+      {
+        "indexValue": 1843.08,
+        "indexTime": "14:15:55",
+        "totalVolume": 199286452,
+        "volume": 718057
+      },
+      {
+        "indexValue": 1842.27,
+        "indexTime": "14:16:55",
+        "totalVolume": 204207941,
+        "volume": 4921489
+      },
+      {
+        "indexValue": 1842.47,
+        "indexTime": "14:17:55",
+        "totalVolume": 204804192,
+        "volume": 596251
+      },
+      {
+        "indexValue": 1844.08,
+        "indexTime": "14:18:55",
+        "totalVolume": 205577055,
+        "volume": 772863
+      },
+      {
+        "indexValue": 1843.66,
+        "indexTime": "14:19:55",
+        "totalVolume": 206870721,
+        "volume": 1293666
+      },
+      {
+        "indexValue": 1844.29,
+        "indexTime": "14:20:55",
+        "totalVolume": 207561731,
+        "volume": 691010
+      },
+      {
+        "indexValue": 1843.94,
+        "indexTime": "14:21:55",
+        "totalVolume": 208021342,
+        "volume": 459611
+      },
+      {
+        "indexValue": 1844.44,
+        "indexTime": "14:22:55",
+        "totalVolume": 209262261,
+        "volume": 1240919
+      },
+      {
+        "indexValue": 1845.4,
+        "indexTime": "14:23:55",
+        "totalVolume": 210311699,
+        "volume": 1049438
+      },
+      {
+        "indexValue": 1845.96,
+        "indexTime": "14:24:55",
+        "totalVolume": 211472376,
+        "volume": 1160677
+      },
+      {
+        "indexValue": 1846.25,
+        "indexTime": "14:25:55",
+        "totalVolume": 212790322,
+        "volume": 1317946
+      },
+      {
+        "indexValue": 1845.88,
+        "indexTime": "14:26:55",
+        "totalVolume": 214880588,
+        "volume": 2090266
+      },
+      {
+        "indexValue": 1845.8,
+        "indexTime": "14:27:55",
+        "totalVolume": 216366384,
+        "volume": 1485796
+      },
+      {
+        "indexValue": 1845.59,
+        "indexTime": "14:28:55",
+        "totalVolume": 218059187,
+        "volume": 1692803
+      },
+      {
+        "indexValue": 1845.23,
+        "indexTime": "14:29:55",
+        "totalVolume": 225554869,
+        "volume": 7495682
+      },
+      {
+        "indexValue": 1813.16,
+        "indexTime": "14:30:55",
+        "totalVolume": 225576622,
+        "volume": 21753
+      },
+      {
+        "indexValue": 1829.93,
+        "indexTime": "14:31:55",
+        "totalVolume": 225576622,
+        "volume": 0
+      },
+      {
+        "indexValue": 1829.18,
+        "indexTime": "14:32:55",
+        "totalVolume": 225576622,
+        "volume": 0
+      },
+      {
+        "indexValue": 1830.27,
+        "indexTime": "14:33:55",
+        "totalVolume": 225576622,
+        "volume": 0
+      },
+      {
+        "indexValue": 1830.63,
+        "indexTime": "14:34:55",
+        "totalVolume": 225576622,
+        "volume": 0
+      },
+      {
+        "indexValue": 1831.28,
+        "indexTime": "14:35:55",
+        "totalVolume": 231086622,
+        "volume": 5510000
+      },
+      {
+        "indexValue": 1832.3,
+        "indexTime": "14:36:55",
+        "totalVolume": 234086622,
+        "volume": 3000000
+      },
+      {
+        "indexValue": 1832.79,
+        "indexTime": "14:37:55",
+        "totalVolume": 238118122,
+        "volume": 4031500
+      },
+      {
+        "indexValue": 1834.33,
+        "indexTime": "14:38:55",
+        "totalVolume": 238138722,
+        "volume": 20600
+      },
+      {
+        "indexValue": 1834.7,
+        "indexTime": "14:39:55",
+        "totalVolume": 238138722,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.25,
+        "indexTime": "14:40:55",
+        "totalVolume": 238138722,
+        "volume": 0
+      },
+      {
+        "indexValue": 1838.9,
+        "indexTime": "14:41:55",
+        "totalVolume": 238138722,
+        "volume": 0
+      },
+      {
+        "indexValue": 1839.23,
+        "indexTime": "14:42:55",
+        "totalVolume": 241090822,
+        "volume": 2952100
+      },
+      {
+        "indexValue": 1842.71,
+        "indexTime": "14:43:55",
+        "totalVolume": 241090822,
+        "volume": 0
+      },
+      {
+        "indexValue": 1844.45,
+        "indexTime": "14:44:55",
+        "totalVolume": 241110822,
+        "volume": 20000
+      },
+      {
+        "indexValue": 1844.91,
+        "indexTime": "14:45:10",
+        "totalVolume": 268313346,
+        "volume": 27202524
+      },
+      {
+        "indexValue": 1844.91,
+        "indexTime": "15:00:00",
+        "totalVolume": 268313346,
+        "volume": 0
+      },
+      {
+        "indexValue": 1844.91,
+        "indexTime": "15:05:05",
+        "totalVolume": 279250849,
+        "volume": 10937503
+      }
+    ]
+  }
+}

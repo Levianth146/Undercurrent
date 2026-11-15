@@ -1,0 +1,3 @@
+# Confirmed type_id → channel. Unknown ids use topic type{N} in the collector.
+# Update after weekday probe for other ids.
+13: marketSession

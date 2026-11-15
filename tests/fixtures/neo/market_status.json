@@ -1,0 +1,28 @@
+{
+  "status": 1,
+  "code": "NEOINP000000",
+  "message": "Successfully retrieved market index detail",
+  "timestamp": "2026-11-15 15:36:56",
+  "data": [
+    {
+      "marketCode": "HOSE",
+      "indexCode": "VNINDEX",
+      "marketStatus": "PRE"
+    },
+    {
+      "marketCode": "UPCOM",
+      "indexCode": "UPCOMINDEX",
+      "marketStatus": "PRE"
+    },
+    {
+      "marketCode": "FU",
+      "indexCode": "FU",
+      "marketStatus": "PRE"
+    },
+    {
+      "marketCode": "HNX",
+      "indexCode": "HNXINDEX",
+      "marketStatus": "PRE"
+    }
+  ]
+}

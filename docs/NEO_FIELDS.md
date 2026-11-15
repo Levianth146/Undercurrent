@@ -174,3 +174,5 @@ Source: https://guide.ssi.com.vn/ssi-products/fastconnect-data/api-specs — rea
 
 ## 7. Fixtures to record on EC2 (`scripts/neo_probe.py`)
 `tests/fixtures/neo/auth_ok.json` (token redacted) · `stock_detail_by_index_vn30.json` · `fu_stock_detail.json` · `market_status.json` · `ws_auth_ok.json` · `ws_stockInfo_*.jsonl` (≥ 60 s, 3 symbols) · `ws_marketInfo.jsonl` · `ws_marketSession.jsonl` · `ws_marketVolume.jsonl` · `probe_report.md` (answers to every 🔎 above).
+
+F001 collector (`src/undercurrent/collector/`) consumes these scrubbed fixtures in unit tests; refresh weekday binary frames after Monday probe and update `configs/neo_type_ids.yaml`. Avro **field** decode remains F002. SSI history is feature `013-ssi-history-backfill`, not F001.

@@ -13,3 +13,7 @@ sessions:
   HNX:   [[CONT_AM,"09:00","11:30"],[BREAK,"11:30","13:00"],[CONT_PM,"13:00","14:30"],[ATC,"14:30","14:45"],[PLO,"14:45","15:00"]]
   FUTURE: [[ATO,"08:45","09:00"],[CONT_AM,"09:00","11:30"],[BREAK,"11:30","13:00"],[CONT_PM,"13:00","14:30"],[ATC,"14:30","14:45"]]
 continuous_phases: [CONT_AM, CONT_PM]
+# ISO dates (YYYY-MM-DD) — no continuous coverage / phase on these days
+holidays:
+  - "2026-01-01"
+

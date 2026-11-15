@@ -1,0 +1,753 @@
+"""Collector entrypoint — LIVE NEO bronze capture (F001)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import contextlib
+import uuid
+from collections.abc import Awaitable, Callable
+from datetime import date, datetime, time
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from undercurrent.collector.bronze_models import BronzeFrameRecord
+from undercurrent.collector.bronze_writer import BronzeWriter
+from undercurrent.collector.coverage import CoverageTracker
+from undercurrent.collector.dq_sink import DqIssue, DqSink
+from undercurrent.collector.health import CollectorHealthSnapshot, HealthPublisher
+from undercurrent.collector.rate_limiter import AsyncTokenBucket
+from undercurrent.collector.session_phase import SessionPhaseBook
+from undercurrent.collector.universe import (
+    WatchedUniverse,
+    diff_universe,
+    equities_from_stock_detail_by_index,
+    pick_front_next_futures,
+)
+from undercurrent.common.clock import now_hcm, session_date_of
+from undercurrent.common.logging import configure_logging, get_logger
+from undercurrent.common.settings import Settings, get_settings
+from undercurrent.providers.neo.auth import ProviderSession, login
+from undercurrent.providers.neo.peek import peek_frame
+from undercurrent.providers.neo.rest import NeoRestClient
+from undercurrent.providers.neo.stream import (
+    NeoStreamClient,
+    WsFrame,
+    build_stock_info_batches,
+)
+
+log = get_logger("collector")
+
+LoginFn = Callable[..., Awaitable[ProviderSession]]
+
+
+def load_type_id_map(path: str) -> dict[int, str]:
+    p = Path(path)
+    if not p.exists():
+        return {}
+    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    return {int(k): str(v) for k, v in raw.items()}
+
+
+def load_universe_config(path: str) -> dict[str, Any]:
+    p = Path(path)
+    if not p.exists():
+        return {}
+    return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+
+
+def topic_for_peek(
+    type_id: int | None,
+    key: str | None,
+    type_ids: dict[int, str],
+    equity_keys: set[str] | None,
+) -> str:
+    """Map peeked type_id → bronze topic. Never default unknown ids to stockInfo."""
+    del key, equity_keys  # key unused for topic naming (coverage still uses key)
+    if type_id is None:
+        return "type_unknown"
+    if type_id in type_ids:
+        return type_ids[type_id]
+    return f"type{type_id}"
+
+
+def record_text_frame(
+    writer: BronzeWriter, *, conn_id: str, text: str, recv_ts: datetime
+) -> None:
+    rec = BronzeFrameRecord(
+        provider="NEO",
+        topic="_text",
+        recv_ts=recv_ts,
+        session_date=session_date_of(recv_ts),
+        conn_id=conn_id,
+        seq=writer.next_seq(conn_id),
+        encoding="json",
+        payload_json={"raw": text},
+    )
+    writer.write(rec)
+
+
+def _is_handshake_auth_reject(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return "401" in text or "403" in text or "unauthorized" in text or "forbidden" in text
+
+
+async def login_with_retry(
+    login_fn: LoginFn,
+    auth_kwargs: dict[str, Any],
+    *,
+    dq: DqSink | None = None,
+    max_attempts: int = 5,
+    backoff_sec: float = 1.0,
+) -> ProviderSession:
+    """Synchronous re-login with backoff; emits AUTH_REFRESH_FAILED on each failure."""
+    last: BaseException | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return await login_fn(**auth_kwargs)
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if dq is not None:
+                ts = now_hcm()
+                dq.emit(
+                    DqIssue(
+                        code="AUTH_REFRESH_FAILED",
+                        ts=ts,
+                        session_date=session_date_of(ts),
+                        severity="warn",
+                        detail={"attempt": attempt, "error": type(exc).__name__},
+                    )
+                )
+            await asyncio.sleep(backoff_sec * attempt)
+    assert last is not None
+    raise last
+
+
+async def ensure_fresh_session(
+    *,
+    session: ProviderSession,
+    rest: NeoRestClient,
+    stream: NeoStreamClient,
+    writer: BronzeWriter,
+    conn_id: str,
+    login_fn: LoginFn,
+    auth_kwargs: dict[str, Any],
+    handshake_rejected: bool,
+    dq: DqSink,
+    backoff_sec: float = 1.0,
+) -> ProviderSession:
+    """Before connect: re-login if token near expiry or last handshake was 401/403."""
+    if not (session.should_refresh or handshake_rejected):
+        return session
+    new = await login_with_retry(
+        login_fn, auth_kwargs, dq=dq, backoff_sec=backoff_sec
+    )
+    rest.token = new.access_token
+    stream.next_handshake_token = new.access_token
+    _conn_record(writer, conn_id=conn_id, event="token_refresh")
+    return new
+
+
+async def apply_token_refresh(
+    *,
+    session: ProviderSession,
+    rest: NeoRestClient,
+    stream: NeoStreamClient,
+    writer: BronzeWriter,
+    conn_id: str,
+    login_fn: LoginFn,
+    auth_kwargs: dict[str, Any],
+    dq: DqSink | None = None,
+) -> ProviderSession:
+    """Re-login without closing the live WebSocket; update REST + next handshake token."""
+    new = await login_with_retry(login_fn, auth_kwargs, dq=dq, backoff_sec=1.0)
+    rest.token = new.access_token
+    stream.next_handshake_token = new.access_token
+    _conn_record(writer, conn_id=conn_id, event="token_refresh")
+    return new
+
+
+async def resolve_universe(
+    rest: NeoRestClient, settings: Settings, today: date
+) -> WatchedUniverse:
+    cfg = load_universe_config(settings.universe_config)
+    idx_payload = await rest.stock_detail_by_index("VN30")
+    equities = equities_from_stock_detail_by_index(idx_payload)
+    fu_payload = await rest.fu_stock_detail("FUVN30")
+    futures = pick_front_next_futures(fu_payload, today=today)
+    return WatchedUniverse(
+        equities=equities,
+        indices=list(cfg.get("indices") or ["VNINDEX", "VN30"]),
+        session_markets=["HOSE", "HNX", "FU"],
+        futures=futures,
+        resolved_at=now_hcm(),
+    )
+
+
+def _conn_record(
+    writer: BronzeWriter,
+    *,
+    conn_id: str,
+    event: str,
+    detail: dict[str, Any] | None = None,
+) -> None:
+    ts = now_hcm()
+    rec = BronzeFrameRecord(
+        provider="NEO",
+        topic="_conn",
+        recv_ts=ts,
+        session_date=session_date_of(ts),
+        conn_id=conn_id,
+        seq=writer.next_seq(conn_id),
+        encoding="json",
+        payload_json={"event": event, "detail": detail or {}},
+    )
+    writer.write(rec)
+
+
+async def write_reconnect_snapshot(
+    rest: NeoRestClient,
+    writer: BronzeWriter,
+    universe: WatchedUniverse,
+    *,
+    conn_id: str,
+    disconnect_interval_ms: int,
+    dq: DqSink,
+) -> None:
+    ts = now_hcm()
+    meta = {"reason": "reconnect", "disconnect_interval_ms": disconnect_interval_ms}
+    try:
+        equity_body = await rest.stock_detail(universe.equities, stock_type="ST")
+        fu_body = await rest.fu_stock_detail("FUVN30")
+    except Exception as exc:  # noqa: BLE001 — isolate REST; do not tear down WS
+        code = "RATE_LIMITED" if "RATE_LIMITED" in str(exc) else "REST_ERROR"
+        dq.emit(
+            DqIssue(
+                code=code,  # type: ignore[arg-type]
+                ts=ts,
+                session_date=session_date_of(ts),
+                severity="warn",
+                detail={"where": "rest_snapshot", "error": type(exc).__name__},
+            )
+        )
+        dq.emit(
+            DqIssue(
+                code="GAP",
+                ts=ts,
+                session_date=session_date_of(ts),
+                severity="warn" if disconnect_interval_ms >= 30_000 else "info",
+                detail={"disconnect_interval_ms": disconnect_interval_ms, "snapshot": False},
+            )
+        )
+        return
+    for label, body in (("equities", equity_body), ("futures", fu_body)):
+        rec = BronzeFrameRecord(
+            provider="NEO",
+            topic="rest_snapshot",
+            recv_ts=ts,
+            session_date=session_date_of(ts),
+            conn_id=conn_id,
+            seq=writer.next_seq(conn_id),
+            encoding="json",
+            payload_json={"kind": label, "body": _scrub_json(body)},
+            meta=meta,
+        )
+        writer.write(rec)
+    dq.emit(
+        DqIssue(
+            code="GAP",
+            ts=ts,
+            session_date=session_date_of(ts),
+            severity="warn" if disconnect_interval_ms >= 30_000 else "info",
+            detail={"disconnect_interval_ms": disconnect_interval_ms},
+        )
+    )
+
+
+def _scrub_json(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k.lower() in {"access_token", "refresh_token", "password", "authorization"}:
+                out[k] = "<REDACTED>"
+            else:
+                out[k] = _scrub_json(v)
+        return out
+    if isinstance(obj, list):
+        return [_scrub_json(x) for x in obj]
+    return obj
+
+
+class CollectorApp:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or get_settings()
+        self.writer = BronzeWriter(self.settings.bronze_dir)
+        self.dq = DqSink(Path(self.settings.bronze_dir) / "_dq" / "issues.jsonl")
+        self.limiter = AsyncTokenBucket(self.settings.neo_rate_limit_rps)
+        self.type_ids = load_type_id_map(self.settings.neo_type_ids_config)
+        self.phases = SessionPhaseBook.from_yaml(self.settings.market_rules_config)
+        self.coverage = CoverageTracker(window_sec=self.settings.coverage_window_sec)
+        self.health = HealthPublisher(self.settings.collector_health_path)
+        self.session: ProviderSession | None = None
+        self.universe: WatchedUniverse | None = None
+        self.last_recv: datetime | None = None
+        self.msg_count = 0
+        self.msg_window_start = now_hcm()
+        self.auth_ok = False
+        self.streaming = False
+        self._disconnect_started: datetime | None = None
+        self._last_fut_poll: datetime | None = None
+        self._coverage_slot: str | None = None
+        self._universe_day: date | None = None
+        self._force_cont: bool | None = None  # None = phase-aware
+        self._handshake_rejected: bool = False
+
+    async def run(self, *, seconds: float | None = None) -> None:
+        configure_logging(self.settings.log_level)
+        if not self.settings.neo_username or not self.settings.neo_password:
+            ts = now_hcm()
+            self.dq.emit(
+                DqIssue(
+                    code="AUTH_FAILED",
+                    ts=ts,
+                    session_date=session_date_of(ts),
+                    severity="error",
+                    detail={"reason": "missing_credentials"},
+                )
+            )
+            self._publish_health()
+            raise SystemExit("NEO_USERNAME/NEO_PASSWORD required")
+
+        self.session = await login(
+            auth_url=self.settings.neo_auth_url,
+            username=self.settings.neo_username,
+            password=self.settings.neo_password,
+            device_id=self.settings.neo_device_id,
+            refresh_lead_sec=self.settings.neo_token_refresh_lead_sec,
+        )
+        self.auth_ok = True
+        rest = NeoRestClient(
+            base_url=self.settings.neo_base_url,
+            token=self.session.access_token,
+            device_id=self.settings.neo_device_id,
+            limiter=self.limiter,
+            dq=self.dq,
+        )
+        try:
+            today = now_hcm().date()
+            self.universe = await resolve_universe(rest, self.settings, today=today)
+            self._universe_day = today
+            self.coverage.expected_equity_keys = set(self.universe.equities)
+            self.coverage.expected_futures_keys = set(self.universe.futures_codes)
+            await self._stream_loop(rest, seconds=seconds)
+        finally:
+            await rest.aclose()
+            self.writer.close()
+
+    def _auth_kwargs(self) -> dict[str, Any]:
+        return {
+            "auth_url": self.settings.neo_auth_url,
+            "username": self.settings.neo_username,
+            "password": self.settings.neo_password,
+            "device_id": self.settings.neo_device_id,
+            "refresh_lead_sec": self.settings.neo_token_refresh_lead_sec,
+        }
+
+    def _cont_active(self, now: datetime) -> bool:
+        if self._force_cont is not None:
+            return self._force_cont
+        return self.phases.should_arm_coverage(now)
+
+    async def _token_refresh_watch(
+        self, rest: NeoRestClient, stream: NeoStreamClient, conn_id: str
+    ) -> None:
+        assert self.session is not None
+        while self.streaming:
+            try:
+                if self.session.should_refresh:
+                    self.session = await apply_token_refresh(
+                        session=self.session,
+                        rest=rest,
+                        stream=stream,
+                        writer=self.writer,
+                        conn_id=conn_id,
+                        login_fn=login,
+                        auth_kwargs=self._auth_kwargs(),
+                        dq=self.dq,
+                    )
+            except Exception as exc:  # noqa: BLE001 — never die
+                ts = now_hcm()
+                self.dq.emit(
+                    DqIssue(
+                        code="AUTH_REFRESH_FAILED",
+                        ts=ts,
+                        session_date=session_date_of(ts),
+                        severity="warn",
+                        detail={"where": "token_watch", "error": type(exc).__name__},
+                    )
+                )
+                log.warning("token_refresh_watch_error", error=type(exc).__name__)
+            await asyncio.sleep(30)
+
+    async def _subscribe_all(self, stream: NeoStreamClient) -> None:
+        assert self.universe is not None
+        for batch in build_stock_info_batches(
+            self.universe.equities,
+            self.universe.futures_codes,
+            self.settings.neo_sub_batch_size,
+        ):
+            await stream.subscribe("stockInfo", batch)
+        await stream.subscribe("marketInfo", self.universe.indices)
+        await stream.subscribe("marketVolume", self.universe.indices)
+        await stream.subscribe("marketSession", self.universe.session_markets)
+
+    def _should_refresh_universe(self, now: datetime) -> bool:
+        local = now.astimezone(self.phases.timezone)
+        day = local.date()
+        if self._universe_day != day:
+            return True
+        cutoff = datetime.combine(day, time(8, 30), tzinfo=self.phases.timezone)
+        if local < cutoff:
+            return False
+        resolved = self.universe.resolved_at if self.universe else None
+        return resolved is None or resolved < cutoff
+
+    async def _maybe_refresh_universe(
+        self, rest: NeoRestClient, stream: NeoStreamClient, conn_id: str, now: datetime
+    ) -> None:
+        assert self.universe is not None
+        if not self._should_refresh_universe(now):
+            return
+        local = now.astimezone(self.phases.timezone)
+        try:
+            new_u = await resolve_universe(rest, self.settings, today=local.date())
+        except Exception as exc:  # noqa: BLE001
+            self.dq.emit(
+                DqIssue(
+                    code="REST_ERROR",
+                    ts=now,
+                    session_date=session_date_of(now),
+                    severity="warn",
+                    detail={"where": "universe_refresh", "error": type(exc).__name__},
+                )
+            )
+            return
+        diff = diff_universe(self.universe, new_u)
+        if any(diff.values()):
+            removed = diff["equities_removed"] + diff["futures_removed"]
+            added = diff["equities_added"] + diff["futures_added"]
+            if removed:
+                await stream.unsubscribe("stockInfo", removed)
+            if added:
+                for batch in build_stock_info_batches(
+                    diff["equities_added"],
+                    diff["futures_added"],
+                    self.settings.neo_sub_batch_size,
+                ):
+                    await stream.subscribe("stockInfo", batch)
+            _conn_record(
+                self.writer,
+                conn_id=conn_id,
+                event="universe_refresh",
+                detail=diff,
+            )
+        self.universe = new_u
+        self._universe_day = local.date()
+        self.coverage.expected_equity_keys = set(new_u.equities)
+        self.coverage.expected_futures_keys = set(new_u.futures_codes)
+
+    async def _stream_loop(
+        self, rest: NeoRestClient, *, seconds: float | None
+    ) -> None:
+        assert self.session and self.universe
+        stream = NeoStreamClient(
+            host=self.settings.neo_ws_host,
+            path=self.settings.neo_ws_path,
+            device_id=self.settings.neo_device_id,
+            origin=self.settings.neo_origin,
+            batch_size=self.settings.neo_sub_batch_size,
+        )
+        deadline = (now_hcm().timestamp() + seconds) if seconds else None
+        attempt = 0
+        while True:
+            conn_id = uuid.uuid4().hex[:12]
+            refresh_task: asyncio.Task[None] | None = None
+            try:
+                self.session = await ensure_fresh_session(
+                    session=self.session,
+                    rest=rest,
+                    stream=stream,
+                    writer=self.writer,
+                    conn_id=conn_id,
+                    login_fn=login,
+                    auth_kwargs=self._auth_kwargs(),
+                    handshake_rejected=self._handshake_rejected,
+                    dq=self.dq,
+                )
+                self._handshake_rejected = False
+                token = stream.next_handshake_token or self.session.access_token
+                _conn_record(self.writer, conn_id=conn_id, event="connecting")
+                await stream.connect(token, conn_id)
+                self.streaming = True
+                if self._disconnect_started is not None:
+                    gap_ms = int(
+                        (now_hcm() - self._disconnect_started).total_seconds() * 1000
+                    )
+                    await write_reconnect_snapshot(
+                        rest,
+                        self.writer,
+                        self.universe,
+                        conn_id=conn_id,
+                        disconnect_interval_ms=gap_ms,
+                        dq=self.dq,
+                    )
+                    self._disconnect_started = None
+                _conn_record(self.writer, conn_id=conn_id, event="connected")
+                await self._subscribe_all(stream)
+                _conn_record(
+                    self.writer,
+                    conn_id=conn_id,
+                    event="subscribed",
+                    detail={"equities": len(self.universe.equities)},
+                )
+                now = now_hcm()
+                slot = self.phases.coverage_slot(now)
+                if slot:
+                    self.coverage.reset_window(now)
+                    self._coverage_slot = slot
+                attempt = 0
+                refresh_task = asyncio.create_task(
+                    self._token_refresh_watch(rest, stream, conn_id)
+                )
+
+                async for frame in stream.frames():
+                    await self._on_frame(frame, conn_id)
+                    await self._coverage_tick(stream, rest, conn_id)
+                    await self._maybe_refresh_universe(rest, stream, conn_id, now_hcm())
+                    self._publish_health()
+                    if deadline and now_hcm().timestamp() >= deadline:
+                        await stream.close()
+                        return
+
+                # Normal end of frames() = clean server close → same as disconnect
+                self.streaming = False
+                if self._disconnect_started is None:
+                    self._disconnect_started = now_hcm()
+                _conn_record(
+                    self.writer,
+                    conn_id=conn_id,
+                    event="disconnect",
+                    detail={"error": "ConnectionClosedOK", "clean": True},
+                )
+                log.warning("stream_clean_close")
+                attempt += 1
+                await stream.sleep_backoff(attempt)
+            except Exception as exc:  # noqa: BLE001
+                self.streaming = False
+                if _is_handshake_auth_reject(exc):
+                    self._handshake_rejected = True
+                if self._disconnect_started is None:
+                    self._disconnect_started = now_hcm()
+                clean = type(exc).__name__ in {
+                    "ConnectionClosedOK",
+                    "ConnectionClosed",
+                }
+                _conn_record(
+                    self.writer,
+                    conn_id=conn_id,
+                    event="disconnect",
+                    detail={"error": type(exc).__name__, "clean": clean},
+                )
+                log.warning("stream_error", error=type(exc).__name__)
+                attempt += 1
+                await stream.sleep_backoff(attempt)
+            finally:
+                if refresh_task is not None:
+                    refresh_task.cancel()
+                    with contextlib.suppress(Exception, asyncio.CancelledError):
+                        await refresh_task
+
+    async def _on_frame(self, frame: WsFrame, conn_id: str) -> None:
+        ts = now_hcm()
+        if frame.kind == "text":
+            record_text_frame(self.writer, conn_id=conn_id, text=str(frame.data), recv_ts=ts)
+            self.last_recv = ts
+            self.msg_count += 1
+            # marketSession LO text? usually binary; still try JSON status
+            try:
+                import json
+
+                obj = json.loads(str(frame.data))
+                status = obj.get("marketStatus") or obj.get("data", {}).get("marketStatus")
+                if self.phases.arm_from_market_status(status):
+                    text_slot = self.phases.coverage_slot(ts) or "CONT_AM"
+                    if self._coverage_slot != text_slot:
+                        self.coverage.reset_window(ts)
+                        self._coverage_slot = text_slot
+            except Exception:  # noqa: BLE001
+                pass
+            return
+
+        raw = frame.data
+        assert isinstance(raw, bytes)
+        peek = peek_frame(raw)
+        topic = topic_for_peek(
+            peek.type_id,
+            peek.key,
+            self.type_ids,
+            set(self.universe.equities) if self.universe else None,
+        )
+        if peek.type_id == 13 and self.phases.should_arm_coverage(ts):
+            ms_slot = self.phases.coverage_slot(ts)
+            if ms_slot and self._coverage_slot != ms_slot:
+                self.coverage.reset_window(ts)
+                self._coverage_slot = ms_slot
+        meta: dict[str, Any] = {}
+        if peek.error:
+            meta["peek_error"] = peek.error
+            self.dq.emit(
+                DqIssue(
+                    code="PEEK_FAIL",
+                    ts=ts,
+                    session_date=session_date_of(ts),
+                    severity="info",
+                    detail={"error": peek.error},
+                )
+            )
+        rec = BronzeFrameRecord(
+            provider="NEO",
+            topic=topic,
+            recv_ts=ts,
+            session_date=session_date_of(ts),
+            conn_id=conn_id,
+            seq=self.writer.next_seq(conn_id),
+            encoding="b64",
+            payload_b64=base64.b64encode(raw).decode("ascii"),
+            type_id=peek.type_id,
+            key=peek.key,
+            meta=meta,
+        )
+        self.writer.write(rec)
+        is_fut = bool(self.universe and peek.key in set(self.universe.futures_codes))
+        self.coverage.note_key(peek.key, is_future=is_fut)
+        self.last_recv = ts
+        self.msg_count += 1
+        # re-arm after lunch when CONT slot changes
+        clock_slot = self.phases.coverage_slot(ts)
+        if clock_slot and clock_slot != self._coverage_slot:
+            self.coverage.reset_window(ts)
+            self._coverage_slot = clock_slot
+
+    async def _coverage_tick(
+        self, stream: NeoStreamClient, rest: NeoRestClient, conn_id: str
+    ) -> None:
+        now = now_hcm()
+        cont = self._cont_active(now)
+        missing = self.coverage.missing_equities(now, cont=cont)
+        if missing:
+            to_resend = self.coverage.should_resend_batch(missing)
+            if to_resend:
+                await stream.subscribe("stockInfo", to_resend)
+                self.dq.emit(
+                    DqIssue(
+                        code="SUB_MISSING",
+                        ts=now,
+                        session_date=session_date_of(now),
+                        severity="warn",
+                        detail={"keys": to_resend},
+                    )
+                )
+        if self.coverage.futures_silent(now, cont=cont):
+            if not self.coverage.futures_fallback_active:
+                self.coverage.futures_fallback_active = True
+                self.dq.emit(
+                    DqIssue(
+                        code="FUT_STREAM_MISSING",
+                        ts=now,
+                        session_date=session_date_of(now),
+                        severity="warn",
+                        detail={"futures_codes": list(self.coverage.expected_futures_keys)},
+                    )
+                )
+            due = (
+                self._last_fut_poll is None
+                or (now - self._last_fut_poll).total_seconds()
+                >= self.settings.futures_rest_poll_sec
+            )
+            if not due:
+                return
+            self._last_fut_poll = now
+            try:
+                body = await rest.fu_stock_detail("FUVN30")
+            except Exception as exc:  # noqa: BLE001
+                code = "RATE_LIMITED" if "RATE_LIMITED" in str(exc) else "REST_ERROR"
+                self.dq.emit(
+                    DqIssue(
+                        code=code,  # type: ignore[arg-type]
+                        ts=now,
+                        session_date=session_date_of(now),
+                        severity="warn",
+                        detail={"where": "futures_fallback", "error": type(exc).__name__},
+                    )
+                )
+                return
+            rec = BronzeFrameRecord(
+                provider="NEO",
+                topic="rest_snapshot",
+                recv_ts=now,
+                session_date=session_date_of(now),
+                conn_id=conn_id,
+                seq=self.writer.next_seq(conn_id),
+                encoding="json",
+                payload_json={"kind": "futures_fallback", "body": _scrub_json(body)},
+                meta={"reason": "fut_stream_missing"},
+            )
+            self.writer.write(rec)
+
+    def _publish_health(self) -> None:
+        now = now_hcm()
+        elapsed = max((now - self.msg_window_start).total_seconds(), 1e-6)
+        snap = CollectorHealthSnapshot(
+            ts=now,
+            auth_ok=self.auth_ok,
+            streaming=self.streaming,
+            last_recv_ts=self.last_recv,
+            msg_per_min=self.msg_count / elapsed * 60.0,
+            equity_coverage_pct=self.coverage.equity_coverage_pct(),
+            futures_path=(
+                "rest_fallback"
+                if self.coverage.futures_fallback_active
+                else ("stream" if self.coverage.seen_futures_keys else "unknown")
+            ),
+            last_dq_codes=self.dq.recent_codes(),
+        )
+        self.health.maybe_write(snap, now=now)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Undercurrent NEO collector")
+    parser.add_argument("--seconds", type=float, default=None)
+    parser.add_argument(
+        "--no-cont",
+        action="store_true",
+        help="Force coverage checks off (ignore session phase)",
+    )
+    parser.add_argument(
+        "--force-cont",
+        action="store_true",
+        help="Force coverage checks on (ignore session phase)",
+    )
+    args = parser.parse_args(argv)
+    app = CollectorApp()
+    if args.no_cont:
+        app._force_cont = False
+    if args.force_cont:
+        app._force_cont = True
+    asyncio.run(app.run(seconds=args.seconds))
+
+
+if __name__ == "__main__":
+    main()
