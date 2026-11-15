@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import re
@@ -76,44 +77,100 @@ def login() -> tuple[str, dict]:
     return body["data"]["access_token"], body
 
 
+def zz(data: bytes, pos: int) -> tuple[int, int]:
+    """Read an Avro zigzag varint."""
+    shift = result = 0
+    while True:
+        b = data[pos]; pos += 1
+        result |= (b & 0x7F) << shift
+        if not b & 0x80:
+            break
+        shift += 7
+    return (result >> 1) ^ -(result & 1), pos
+
+
+def avro_preview(data: bytes) -> dict:
+    """Best-effort token view of an Avro record (unions of null|string|long). Doubles show as raw bytes."""
+    try:
+        type_id, pos = zz(data, 0)
+        toks: list = []
+        while pos < len(data) and len(toks) < 120:
+            b = data[pos]
+            if b == 0x00:
+                toks.append(None); pos += 1; continue
+            if b == 0x02:  # union branch 1 (value present)
+                pos += 1
+            ln, p2 = zz(data, pos)
+            chunk = data[p2:p2 + ln] if 0 < ln < 200 else b""
+            if chunk and len(chunk) == ln and all(32 <= c < 127 for c in chunk):
+                toks.append(chunk.decode()); pos = p2 + ln
+            else:
+                toks.append(ln); pos = p2
+        return {"type_id": type_id, "tokens": toks}
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+
+
 async def ws_session(token, subs, seconds, out, report):
-    """Try wss then ws; record every message with recv_ts."""
-    for scheme in ("wss", "ws"):
-        url = f"{scheme}://{WS_HOST}{WS_PATH}"
+    """NEO market stream: JWT in the handshake header (no auth message); frames are binary Avro."""
+    url = f"wss://{WS_HOST}{WS_PATH}"
+    headers = {"Authorization": f"Bearer {token}", **HEADERS_DEVICE, "Origin": "https://neoinvest.vpbanks.com.vn"}
+    try:
         try:
-            async with websockets.connect(url, open_timeout=10, ping_interval=20) as ws:
-                report["ws_url_ok"] = url
-                await ws.send(json.dumps({"action": "auth", "data": token}))
-                auth = json.loads(await asyncio.wait_for(ws.recv(), 10))
-                (out / "ws_auth.json").write_text(json.dumps(scrub(auth), ensure_ascii=False, indent=2))
-                report["ws_auth_status"] = auth.get("status")
-                if auth.get("status") != "success":
-                    return
-                for s in subs:
-                    await ws.send(json.dumps(s))
-                files: dict[str, object] = {}
-                deadline = time.monotonic() + seconds
-                seq = 0
-                while time.monotonic() < deadline:
-                    try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=max(0.1, deadline - time.monotonic()))
-                    except asyncio.TimeoutError:
-                        break
-                    seq += 1
-                    recv = now_iso()
+            cm = websockets.connect(url, additional_headers=headers, open_timeout=15, ping_interval=20, max_size=None)
+        except TypeError:
+            cm = websockets.connect(url, extra_headers=headers, open_timeout=15, ping_interval=20, max_size=None)
+        async with cm as ws:
+            report["ws_url_ok"] = url
+            report["ws_auth_status"] = "header-auth"
+            for s in subs:
+                await ws.send(json.dumps(s))
+                await asyncio.sleep(0.3)
+            files: dict[str, object] = {}
+            deadline = time.monotonic() + seconds
+            seq = 0
+            while time.monotonic() < deadline:
+                try:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=max(0.1, deadline - time.monotonic()))
+                except asyncio.TimeoutError:
+                    break
+                seq += 1
+                recv = now_iso()
+                if isinstance(raw, (bytes, bytearray)):
+                    prev = avro_preview(bytes(raw))
+                    topic = f"type{prev.get('type_id', 'X')}"
+                    rec = {"recv_ts": recv, "seq": seq, "b64": base64.b64encode(raw).decode(), "preview": prev}
+                    analyze_binary(topic, prev, len(raw), report)
+                else:
                     try:
                         msg = json.loads(raw)
                     except Exception:
                         msg = {"_unparsed": str(raw)[:500]}
-                    topic = guess_topic(msg)
-                    f = files.setdefault(topic, open(out / f"ws_{topic}.jsonl", "w", encoding="utf-8"))
-                    f.write(json.dumps({"recv_ts": recv, "seq": seq, "payload": scrub(msg)}, ensure_ascii=False) + "\n")
+                    topic = "json_" + guess_topic(msg)
+                    rec = {"recv_ts": recv, "seq": seq, "payload": scrub(msg)}
                     analyze(topic, msg, report)
-                for f in files.values():
-                    f.close()
-                return
-        except Exception as e:  # noqa: BLE001 — probe: record and try next scheme
-            report.setdefault("ws_errors", []).append(f"{url}: {type(e).__name__}: {e}")
+                f = files.setdefault(topic, open(out / f"ws_{topic}.jsonl", "w", encoding="utf-8"))
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            for f in files.values():
+                f.close()
+    except Exception as e:  # noqa: BLE001
+        report.setdefault("ws_errors", []).append(f"{url}: {type(e).__name__}: {e}")
+
+
+def analyze_binary(topic, prev, size, report):
+    st = report["topics"].setdefault(topic, {"count": 0, "field_counts": Counter(), "keys": Counter(),
+                                            "bidPrice1_types": Counter(), "ts_like_keys": set(), "symbols": Counter(),
+                                            "sizes": Counter(), "examples": []})
+    st["count"] += 1
+    st.setdefault("sizes", Counter())[size] += 1
+    toks = prev.get("tokens", [])
+    st["field_counts"][len(toks)] += 1
+    strs = [t for t in toks if isinstance(t, str)]
+    if strs:
+        st["symbols"][strs[0]] += 1
+    st["ts_like_keys"].update(t for t in strs if re.match(r"^\d{4}-\d{2}-\d{2}T|^\d{2}:\d{2}:\d{2}", t))
+    if len(st.setdefault("examples", [])) < 3:
+        st["examples"].append(toks[:60])
 
 
 def guess_topic(msg) -> str:
@@ -165,7 +222,9 @@ def write_report(out: Path, report: dict, rest_results: dict):
                   f"- timestamp-like keys: {sorted(st['ts_like_keys']) or 'NONE'}",
                   f"- bidPrice1 types: {dict(st['bidPrice1_types'])}",
                   f"- symbols seen: {dict(st['symbols'].most_common(40))}",
-                  f"- all keys: {sorted(st['keys'])}", ""]
+                  f"- all keys: {sorted(st['keys'])}",
+                  f"- frame sizes: {dict(st.get('sizes', {}))}",
+                  f"- example token views: {st.get('examples', [])}", ""]
     (out / "probe_report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
