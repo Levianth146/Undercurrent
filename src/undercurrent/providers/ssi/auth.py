@@ -107,7 +107,7 @@ class SdkAuthBackend:
         if not cached:
             return None
         try:
-            from ssi_sdk import Token
+            from ssi_sdk.models.auth import Token
         except ImportError as exc:
             raise AuthError("USAGE") from exc
         try:

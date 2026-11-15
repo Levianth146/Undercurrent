@@ -202,7 +202,11 @@ def _write_quality_report(
         have = set(dates)
         missing[sym] = [d for d in cal if d not in have]
     suspicious: list[str] = []
+    # OHLC / zero-volume checks are equity-shaped (SecuritiesSummary).
+    # Index rows (MarketIndexSummary) use index_value — skip here.
     for (sym, d), row in sessions.items():
+        if sym not in equity_set:
+            continue
         o = row.get("open_price")
         h = row.get("high_price")
         low = row.get("low_price")

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
+import time
+from datetime import date, timedelta
 from typing import Any, Protocol
 
 from undercurrent.collector.rate_limiter import AsyncTokenBucket
 from undercurrent.providers.ssi.auth import AuthError, SsiAuth, map_sdk_auth_error
-from undercurrent.providers.ssi.normalize import normalize_market_payload
+from undercurrent.providers.ssi.normalize import normalize_market_payload, to_plain
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +31,18 @@ def _fmt_ssi_date(d: date) -> str:
     return d.strftime("%Y/%m/%d")
 
 
+def _sdk_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:
+        mapped = map_sdk_auth_error(exc)
+        if mapped:
+            raise mapped from exc
+        raise
+
+
 class SdkTransport:
-    """Live ssi-sdk 3 transport. Index/constituents pending introspect output."""
+    """Live ssi-sdk 3 transport (methods from scripts/ssi_sdk_introspect.py)."""
 
     def __init__(self, ssi_auth: SsiAuth) -> None:
         try:
@@ -50,15 +61,12 @@ class SdkTransport:
         md = self._market_data()
 
         def _call() -> Any:
-            try:
-                return md.get_securities_summary_historical(
-                    symbol, _fmt_ssi_date(from_d), _fmt_ssi_date(to_d)
-                )
-            except Exception as exc:
-                mapped = map_sdk_auth_error(exc)
-                if mapped:
-                    raise mapped from exc
-                raise
+            return _sdk_call(
+                md.get_securities_summary_historical,
+                symbol,
+                _fmt_ssi_date(from_d),
+                _fmt_ssi_date(to_d),
+            )
 
         raw = await asyncio.to_thread(_call)
         return normalize_market_payload(raw)
@@ -66,16 +74,45 @@ class SdkTransport:
     async def index_summary_historical(
         self, index: str, from_d: date, to_d: date
     ) -> dict[str, Any]:
-        raise NotImplementedError(
-            "index history method pending — run scripts/ssi_sdk_introspect.py "
-            "and paste dir(market_data) signatures"
-        )
+        """ssi-sdk exposes only single-day get_index_summary_historical(index, trading_date).
+
+        Expand [from_d, to_d] to weekday calls at ≤1 rps and return {\"data\": [...]}.
+        """
+        md = self._market_data()
+
+        def _call() -> list[dict[str, Any]]:
+            rows: list[dict[str, Any]] = []
+            cur = from_d
+            first = True
+            while cur <= to_d:
+                if cur.weekday() < 5:
+                    if not first:
+                        time.sleep(1.0)
+                    first = False
+                    res = _sdk_call(
+                        md.get_index_summary_historical, index, _fmt_ssi_date(cur)
+                    )
+                    if res is None:
+                        cur += timedelta(days=1)
+                        continue
+                    plain = to_plain(res)
+                    if isinstance(plain, dict):
+                        plain.setdefault("symbol", index)
+                        rows.append(plain)
+                cur += timedelta(days=1)
+            return rows
+
+        raw = await asyncio.to_thread(_call)
+        return normalize_market_payload(raw)
 
     async def securities_info_by_index(self, index: str) -> dict[str, Any]:
-        raise NotImplementedError(
-            "VN30 constituents method pending — run scripts/ssi_sdk_introspect.py "
-            "and paste dir(market_data) signatures"
-        )
+        md = self._market_data()
+
+        def _call() -> Any:
+            return _sdk_call(md.get_securities_info_by_index, index)
+
+        raw = await asyncio.to_thread(_call)
+        return normalize_market_payload(raw)
 
 
 class SsiRestClient:
