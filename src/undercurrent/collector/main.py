@@ -304,6 +304,7 @@ class CollectorApp:
         self._universe_day: date | None = None
         self._force_cont: bool | None = None  # None = phase-aware
         self._handshake_rejected: bool = False
+        self._stop: bool = False
 
     async def run(self, *, seconds: float | None = None) -> None:
         configure_logging(self.settings.log_level)
@@ -365,7 +366,7 @@ class CollectorApp:
         self, rest: NeoRestClient, stream: NeoStreamClient, conn_id: str
     ) -> None:
         assert self.session is not None
-        while self.streaming:
+        while self.streaming and not self._stop:
             try:
                 if self.session.should_refresh:
                     self.session = await apply_token_refresh(
@@ -391,6 +392,26 @@ class CollectorApp:
                 )
                 log.warning("token_refresh_watch_error", error=type(exc).__name__)
             await asyncio.sleep(30)
+
+    async def _health_ticker(self) -> None:
+        """Publish health every 1s so stall detection works when the stream is silent."""
+        while self.streaming and not self._stop:
+            self._publish_health()
+            await asyncio.sleep(1.0)
+
+    async def _deadline_watch(
+        self, stream: NeoStreamClient, deadline_ts: float
+    ) -> None:
+        """Close the stream when --seconds elapses (independent of frame arrival)."""
+        while not self._stop:
+            remaining = deadline_ts - now_hcm().timestamp()
+            if remaining <= 0:
+                self._stop = True
+                self.streaming = False
+                with contextlib.suppress(Exception):
+                    await stream.close()
+                return
+            await asyncio.sleep(min(0.25, remaining))
 
     async def _subscribe_all(self, stream: NeoStreamClient) -> None:
         assert self.universe is not None
@@ -470,11 +491,11 @@ class CollectorApp:
             origin=self.settings.neo_origin,
             batch_size=self.settings.neo_sub_batch_size,
         )
-        deadline = (now_hcm().timestamp() + seconds) if seconds else None
+        deadline_ts = (now_hcm().timestamp() + seconds) if seconds else None
         attempt = 0
-        while True:
+        while not self._stop:
             conn_id = uuid.uuid4().hex[:12]
-            refresh_task: asyncio.Task[None] | None = None
+            bg_tasks: list[asyncio.Task[None]] = []
             try:
                 self.session = await ensure_fresh_session(
                     session=self.session,
@@ -519,18 +540,25 @@ class CollectorApp:
                     self.coverage.reset_window(now)
                     self._coverage_slot = slot
                 attempt = 0
-                refresh_task = asyncio.create_task(
-                    self._token_refresh_watch(rest, stream, conn_id)
+                bg_tasks.append(
+                    asyncio.create_task(self._token_refresh_watch(rest, stream, conn_id))
                 )
+                bg_tasks.append(asyncio.create_task(self._health_ticker()))
+                if deadline_ts is not None:
+                    bg_tasks.append(
+                        asyncio.create_task(self._deadline_watch(stream, deadline_ts))
+                    )
 
                 async for frame in stream.frames():
                     await self._on_frame(frame, conn_id)
                     await self._coverage_tick(stream, rest, conn_id)
                     await self._maybe_refresh_universe(rest, stream, conn_id, now_hcm())
+                    if self._stop:
+                        break
+
+                if self._stop:
                     self._publish_health()
-                    if deadline and now_hcm().timestamp() >= deadline:
-                        await stream.close()
-                        return
+                    return
 
                 # Normal end of frames() = clean server close → same as disconnect
                 self.streaming = False
@@ -546,6 +574,9 @@ class CollectorApp:
                 attempt += 1
                 await stream.sleep_backoff(attempt)
             except Exception as exc:  # noqa: BLE001
+                if self._stop:
+                    self._publish_health()
+                    return
                 self.streaming = False
                 if _is_handshake_auth_reject(exc):
                     self._handshake_rejected = True
@@ -565,10 +596,12 @@ class CollectorApp:
                 attempt += 1
                 await stream.sleep_backoff(attempt)
             finally:
-                if refresh_task is not None:
-                    refresh_task.cancel()
+                self.streaming = False
+                for task in bg_tasks:
+                    task.cancel()
                     with contextlib.suppress(Exception, asyncio.CancelledError):
-                        await refresh_task
+                        await task
+                bg_tasks.clear()
 
     async def _on_frame(self, frame: WsFrame, conn_id: str) -> None:
         ts = now_hcm()
