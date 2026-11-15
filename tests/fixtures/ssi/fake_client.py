@@ -1,4 +1,4 @@
-"""Fake SSI client — never opens a network socket."""
+"""Fake SSI client — never opens a network socket (ssi-sdk 3 snake_case rows)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,11 @@ from datetime import date, timedelta
 from typing import Any
 
 
-def _bars(symbol: str, start: date, end: date, *, close: float = 100.0) -> list[dict[str, Any]]:
+def _bars(
+    symbol: str, start: date, end: date, *, close: float = 100.0, empty: bool = False
+) -> list[dict[str, Any]]:
+    if empty:
+        return []
     rows: list[dict[str, Any]] = []
     cur = start
     px = close
@@ -14,15 +18,26 @@ def _bars(symbol: str, start: date, end: date, *, close: float = 100.0) -> list[
         if cur.weekday() < 5:
             rows.append(
                 {
-                    "Symbol": symbol,
-                    "TradingDate": cur.strftime("%Y/%m/%d"),
-                    "OpenPrice": px,
-                    "HighestPrice": px + 1,
-                    "LowestPrice": px - 1,
-                    "ClosePrice": px,
-                    "ClosePriceAdjusted": px,
-                    "TotalMatchVol": 1000,
-                    "TotalMatchVal": px * 1000,
+                    "symbol": symbol,
+                    "trading_date": cur.strftime("%Y/%m/%d"),
+                    "open_price": px,
+                    "high_price": px + 1,
+                    "low_price": px - 1,
+                    "close_price": px,
+                    "average_price": px,
+                    "total_match": 1000,
+                    "total_match_value": px * 1000,
+                    "total_deal": 0,
+                    "total_deal_value": 0,
+                    "total_foreign_buy": 0,
+                    "total_foreign_buy_value": 0,
+                    "total_foreign_sell": 0,
+                    "total_foreign_sell_value": 0,
+                    "remain_foreign_room": None,
+                    "total_foreign_room": None,
+                    "ceiling": None,
+                    "floor": None,
+                    "ref_price": None,
                 }
             )
             px += 0.1
@@ -37,16 +52,16 @@ class FakeSsiClient:
         constituents: list[str] | None = None,
         fail_symbols: set[str] | None = None,
         auth_error_on: set[str] | None = None,
+        empty_symbols: set[str] | None = None,
     ) -> None:
         self.constituents = constituents or ["AAA", "BBB", "CCC"]
         self.fail_symbols = fail_symbols or set()
         self.auth_error_on = auth_error_on or set()
+        self.empty_symbols = empty_symbols or set()
         self.calls: list[tuple[str, str, date, date]] = []
 
     async def get_securities_info_by_index(self, index: str = "VN30") -> dict[str, Any]:
-        return {
-            "data": [{"Symbol": s} for s in self.constituents],
-        }
+        return {"data": [{"symbol": s} for s in self.constituents]}
 
     async def securities_info_by_index(self, index: str = "VN30") -> dict[str, Any]:
         return await self.get_securities_info_by_index(index)
@@ -61,7 +76,11 @@ class FakeSsiClient:
             raise AuthError("AUTH")
         if symbol in self.fail_symbols:
             raise RuntimeError(f"fail:{symbol}")
-        return {"data": _bars(symbol, from_d, to_d)}
+        return {
+            "data": _bars(
+                symbol, from_d, to_d, empty=symbol in self.empty_symbols
+            )
+        }
 
     async def securities_summary_historical(
         self, symbol: str, from_d: date, to_d: date

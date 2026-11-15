@@ -1,10 +1,10 @@
-"""Tolerant SSI wire envelopes — no mapper / no ref.daily_bar (F013)."""
+"""Tolerant SSI wire envelopes — ssi-sdk 3 snake_case; no mapper (F013)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class SsiEnvelope(BaseModel):
@@ -16,16 +16,27 @@ class SsiEnvelope(BaseModel):
 
 
 class DailyBarRow(BaseModel):
-    """Loose row shape for quality checks; fields may be string or number."""
+    """ssi-sdk 3 daily securities summary row (snake_case)."""
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="allow")
 
-    symbol: str | None = Field(default=None, alias="Symbol")
-    trading_date: str | None = Field(default=None, alias="TradingDate")
-    open_price: float | str | None = Field(default=None, alias="OpenPrice")
-    high_price: float | str | None = Field(default=None, alias="HighestPrice")
-    low_price: float | str | None = Field(default=None, alias="LowestPrice")
-    close_price: float | str | None = Field(default=None, alias="ClosePrice")
-    close_adj: float | str | None = Field(default=None, alias="ClosePriceAdjusted")
-    volume: float | str | None = Field(default=None, alias="TotalMatchVol")
-    value: float | str | None = Field(default=None, alias="TotalMatchVal")
+    symbol: str | None = None
+    trading_date: str | None = None
+    open_price: float | str | None = None
+    high_price: float | str | None = None
+    low_price: float | str | None = None
+    close_price: float | str | None = None
+    average_price: float | str | None = None
+    total_match: float | str | None = None
+    total_match_value: float | str | None = None
+    total_deal: float | str | None = None
+    total_deal_value: float | str | None = None
+    total_foreign_buy: float | str | None = None
+    total_foreign_buy_value: float | str | None = None
+    total_foreign_sell: float | str | None = None
+    total_foreign_sell_value: float | str | None = None
+    remain_foreign_room: float | str | None = None
+    total_foreign_room: float | str | None = None
+    ceiling: float | str | None = None
+    floor: float | str | None = None
+    ref_price: float | str | None = None

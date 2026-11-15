@@ -67,7 +67,7 @@ def equities_from_ssi_constituents(payload: dict[str, Any]) -> list[str]:
     for row in rows:
         if not isinstance(row, dict):
             continue
-        sym = row.get("Symbol") or row.get("symbol") or row.get("stockSymbol")
+        sym = row.get("symbol") or row.get("Symbol") or row.get("stockSymbol")
         if sym:
             out.append(str(sym))
     return out

@@ -106,13 +106,13 @@ def session_map_from_bronze_rows(
         if not isinstance(payload, dict):
             continue
         for row in rows_from_payload(payload):
-            td = row.get("TradingDate") or row.get("trading_date")
+            td = row.get("trading_date") or row.get("TradingDate")
             if not td:
                 continue
             d = parse_trading_date(str(td))
             if not d:
                 continue
-            sym = str(row.get("Symbol") or row.get("symbol") or symbol)
+            sym = str(row.get("symbol") or row.get("Symbol") or symbol)
             recv = str(rec.get("recv_ts") or "")
             key = (sym, d)
             prev = best.get(key)
@@ -149,7 +149,7 @@ def close_series(
     for (sym, d), row in sorted(rows.items(), key=lambda x: x[0][1]):
         if sym != symbol:
             continue
-        px = _num(row.get("ClosePriceAdjusted") or row.get("ClosePrice") or row.get("close_adj"))
+        px = _num(row.get("close_price") or row.get("ClosePrice") or row.get("close_adj"))
         if px is not None and px > 0:
             series.append((d, px))
     return series
@@ -160,9 +160,13 @@ def find_jumps(
     *,
     rules: dict[str, Any],
     exchange: str = "HOSE",
+    equity_symbols: set[str] | None = None,
 ) -> list[JumpAnomaly]:
+    """Band jumps for equities only (indexes excluded)."""
     band = price_band(rules, exchange) + 0.005
     symbols = sorted({s for s, _ in rows})
+    if equity_symbols is not None:
+        symbols = [s for s in symbols if s in equity_symbols]
     anomalies: list[JumpAnomaly] = []
     for sym in symbols:
         series = close_series(rows, sym)
@@ -207,6 +211,7 @@ def render_report(
     jumps: list[JumpAnomaly],
     suspicious: list[str],
     failures: list[str],
+    empty_windows: list[str] | None = None,
 ) -> str:
     lines = [
         f"# SSI backfill report — {run_date.isoformat()}",
@@ -251,6 +256,12 @@ def render_report(
             f"- {j.symbol} {j.session_date}: return={j.ret:.4f} band={j.band:.4f} "
             f"exchange={j.exchange}"
         )
+    lines.extend(["", "## EMPTY_WINDOW"])
+    empty = empty_windows or []
+    if not empty:
+        lines.append("- (none)")
+    else:
+        lines.extend(f"- {e}" for e in empty)
     lines.extend(["", "## Other suspicious"])
     if not suspicious:
         lines.append("- (none)")

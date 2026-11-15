@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -22,6 +23,7 @@ from undercurrent.collector.ssi_report import (
     find_jumps,
     load_market_rules,
     render_report,
+    rows_from_payload,
     session_map_from_bronze_rows,
     weekday_calendar,
     write_report,
@@ -37,6 +39,15 @@ EXIT_PARTIAL = 2
 EXIT_AUTH = 3
 EXIT_SYSTEMIC = 4
 
+# src/undercurrent/collector/ssi_backfill.py → repo root
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+@dataclass(frozen=True)
+class BronzeFileSnap:
+    size: int
+    sha256: str
+
 
 @dataclass
 class RunState:
@@ -44,26 +55,51 @@ class RunState:
     consecutive_symbol_fails: int = 0
     exit_code: int = EXIT_OK
     reason: str = "OK"
-    bronze_snapshots: dict[Path, bytes] = field(default_factory=dict)
+    bronze_snapshots: dict[Path, BronzeFileSnap] = field(default_factory=dict)
+    empty_windows: list[str] = field(default_factory=list)
 
 
-def _snapshot_bronze_files(bronze_dir: Path) -> dict[Path, bytes]:
-    out: dict[Path, bytes] = {}
+def _sha256_prefix(path: Path, nbytes: int) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        remaining = nbytes
+        while remaining > 0:
+            chunk = fh.read(min(65536, remaining))
+            if not chunk:
+                break
+            h.update(chunk)
+            remaining -= len(chunk)
+    return h.hexdigest()
+
+
+def _snapshot_ssi_bronze(bronze_dir: Path) -> dict[Path, BronzeFileSnap]:
+    """Snapshot only bronze/*/SSI/* files as (size, sha256 of full content)."""
+    out: dict[Path, BronzeFileSnap] = {}
     if not bronze_dir.is_dir():
         return out
-    for p in bronze_dir.rglob("*.jsonl.zst"):
-        out[p] = p.read_bytes()
+    for day_dir in bronze_dir.iterdir():
+        ssi_dir = day_dir / "SSI"
+        if not ssi_dir.is_dir():
+            continue
+        for p in ssi_dir.glob("*.jsonl.zst"):
+            size = p.stat().st_size
+            out[p] = BronzeFileSnap(size=size, sha256=_sha256_prefix(p, size))
     return out
 
 
-def assert_bronze_unchanged(before: dict[Path, bytes], bronze_dir: Path) -> None:
-    """FR-012: existing bronze bytes must not be rewritten or truncated."""
-    for path, data in before.items():
+def assert_bronze_unchanged(
+    before: dict[Path, BronzeFileSnap], bronze_dir: Path
+) -> None:
+    """FR-012: prior SSI bronze must grow by append only (prefix hash stable)."""
+    for path, snap in before.items():
         if not path.is_file():
             raise AssertionError(f"bronze file removed: {path}")
-        cur = path.read_bytes()
-        if not cur.startswith(data):
-            raise AssertionError(f"bronze rewritten/truncated: {path}")
+        new_size = path.stat().st_size
+        if new_size < snap.size:
+            raise AssertionError(f"bronze truncated: {path}")
+        prefix_hash = _sha256_prefix(path, snap.size)
+        if prefix_hash != snap.sha256:
+            raise AssertionError(f"bronze rewritten: {path}")
 
 
 async def fetch_window(client: Any, window: FetchWindow) -> dict[str, Any]:
@@ -154,7 +190,10 @@ def _write_quality_report(
     prior_map = session_map_from_bronze_rows(prior_rows_list)
     overlap_keys = {k: v for k, v in sessions.items() if k in prior_map}
     overlaps = classify_overlap(prior_map, overlap_keys) if prior_map else []
-    jumps = find_jumps(sessions, rules=rules, exchange="HOSE")
+    equity_set = set(universe.equities)
+    jumps = find_jumps(
+        sessions, rules=rules, exchange="HOSE", equity_symbols=equity_set
+    )
     sessions_per: dict[str, int] = {}
     missing: dict[str, list[date]] = {}
     for sym in list(universe.equities) + list(universe.indexes):
@@ -164,11 +203,11 @@ def _write_quality_report(
         missing[sym] = [d for d in cal if d not in have]
     suspicious: list[str] = []
     for (sym, d), row in sessions.items():
-        o = row.get("OpenPrice") or row.get("open_price")
-        h = row.get("HighestPrice") or row.get("high_price")
-        low = row.get("LowestPrice") or row.get("low_price")
-        c = row.get("ClosePrice") or row.get("close_price")
-        vol = row.get("TotalMatchVol") or row.get("volume")
+        o = row.get("open_price")
+        h = row.get("high_price")
+        low = row.get("low_price")
+        c = row.get("close_price")
+        vol = row.get("total_match")
         try:
             fo, fh, fl, fc = float(o or 0), float(h or 0), float(low or 0), float(c or 0)
             if min(fo, fh, fl, fc) <= 0:
@@ -193,8 +232,12 @@ def _write_quality_report(
         jumps=jumps,
         suspicious=suspicious,
         failures=state.failures,
+        empty_windows=list(state.empty_windows),
     )
-    path = Path("reports/ssi") / f"backfill-{until_d.isoformat()}.md"
+    report_dir = Path(settings.ssi_report_dir)
+    if not report_dir.is_absolute():
+        report_dir = _REPO_ROOT / report_dir
+    path = report_dir / f"backfill-{until_d.isoformat()}.md"
     return write_report(path, body)
 
 
@@ -285,7 +328,7 @@ async def run_backfill(
 
     conn_id = uuid.uuid4().hex[:12]
     writer = BronzeWriter(bronze_dir)
-    state.bronze_snapshots = _snapshot_bronze_files(bronze_dir)
+    state.bronze_snapshots = _snapshot_ssi_bronze(bronze_dir)
     prior_bronze_rows = _load_all_ssi_bronze(bronze_dir)
 
     by_symbol: dict[str, list[FetchWindow]] = {}
@@ -298,6 +341,11 @@ async def run_backfill(
             try:
                 payload = await fetch_window(client, w)
                 append_bronze(writer, conn_id=conn_id, window=w, payload=payload)
+                # Empty responses still count as covered (provider had nothing).
+                if not rows_from_payload(payload):
+                    state.empty_windows.append(
+                        f"{sym} {w.start.isoformat()}:{w.end.isoformat()}"
+                    )
                 manifest.add_coverage(sym, w.start, w.end)
             except AuthError:
                 _flush(writer, manifest, manifest_path, state, bronze_dir)
@@ -395,11 +443,11 @@ def main(argv: list[str] | None = None) -> None:
 
     auth = SsiAuth(settings)
     try:
-        session = auth.ensure_session()
+        auth.ensure_session()
     except AuthError as exc:
         print(f"reason={exc.reason}")
         raise SystemExit(EXIT_AUTH if exc.reason == "AUTH" else EXIT_USAGE) from None
-    transport = SdkTransport(session)
+    transport = SdkTransport(auth)
     client = SsiRestClient(transport=transport, auth=auth, rate=1.0)
     code = asyncio.run(
         run_backfill(
@@ -409,7 +457,7 @@ def main(argv: list[str] | None = None) -> None:
             until=until,
             symbols=symbols,
             skip_indexes=args.skip_indexes,
-            auth=None,  # already authenticated
+            auth=None,  # already authenticated above
         )
     )
     raise SystemExit(code)

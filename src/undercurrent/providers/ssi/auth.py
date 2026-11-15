@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -51,10 +52,40 @@ class FileTokenCache:
     def save(self, data: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(data), encoding="utf-8")
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            log.info("ssi_token_cache_chmod_skipped")
+
+
+def map_sdk_auth_error(exc: BaseException) -> AuthError | None:
+    """Map ssi-sdk auth failures to AuthError for the reauth path."""
+    name = type(exc).__name__
+    msg = str(exc)
+    low = msg.lower()
+    if (
+        name == "AuthenticationError"
+        or "[401]" in msg
+        or "token expired" in low
+        or "unauthorized" in low
+    ):
+        return AuthError("AUTH")
+    return None
+
+
+def _token_dict(token: Any) -> dict[str, Any]:
+    if isinstance(token, dict):
+        return token
+    to_dict = getattr(token, "to_dict", None)
+    if callable(to_dict):
+        data = to_dict()
+        if isinstance(data, dict):
+            return data
+    raise AuthError("AUTH")
 
 
 class SdkAuthBackend:
-    """Wraps ssi_sdk Auth — imported only when constructed."""
+    """Wraps ssi-sdk 3 Auth — imported only when constructed."""
 
     def __init__(self, settings: Settings, cache: FileTokenCache) -> None:
         try:
@@ -69,40 +100,72 @@ class SdkAuthBackend:
             api_secret=settings.ssi_api_secret,
             private_key=settings.ssi_private_key,
         )
-        self._auth = Auth(cfg)
+        self.auth = Auth(cfg)
 
     def try_cached(self) -> dict[str, Any] | None:
         cached = self._cache.load()
-        if not cached or not cached.get("access_token"):
+        if not cached:
             return None
-        # Treat presence as valid; SDK refresh handles expiry on use.
-        return cached
+        try:
+            from ssi_sdk import Token
+        except ImportError as exc:
+            raise AuthError("USAGE") from exc
+        try:
+            token = Token.from_dict(cached)
+            self.auth.token_manager.set_token(token)
+            if self.auth.is_token_expired:
+                log.info("ssi_auth_cache_expired")
+                return None
+            return _token_dict(token)
+        except Exception as exc:
+            mapped = map_sdk_auth_error(exc)
+            if mapped:
+                return None
+            log.info("ssi_auth_cache_invalid")
+            return None
 
     def refresh(self) -> dict[str, Any]:
-        result = self._auth.refresh()
-        data = _as_dict(result)
-        self._cache.save(data)
-        return data
+        try:
+            token = self.auth.refresh()
+            data = _token_dict(token)
+            self._cache.save(data)
+            return data
+        except Exception as exc:
+            mapped = map_sdk_auth_error(exc)
+            if mapped:
+                raise mapped from exc
+            raise
 
     def request_otp(self, *, timeout_s: float) -> dict[str, Any]:
-        # SDK may expose request_otp / get_otp; poll until timeout.
-        request = getattr(self._auth, "request_otp", None)
-        if request is None:
+        """Push approval via request_otp + ensure_authenticated (no interactive OTP)."""
+        try:
+            res = self.auth.request_otp()
+        except Exception as exc:
+            mapped = map_sdk_auth_error(exc)
+            raise (mapped or AuthError("AUTH")) from exc
+        payload = res if isinstance(res, dict) else {}
+        inner = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        if not isinstance(inner, dict):
             raise AuthError("AUTH")
-        result = request(timeout=timeout_s)
-        data = _as_dict(result)
-        if not data.get("access_token"):
+        tx = inner.get("transactionId") or inner.get("transaction_id")
+        if not tx:
             raise AuthError("AUTH")
+        _ = timeout_s  # AuthBackend protocol; SDK poll fixed at 12×5s
+        try:
+            self.auth.ensure_authenticated(
+                transaction_id=str(tx),
+                poll_interval_ms=5000,
+                poll_max_retries=12,
+            )
+        except Exception as exc:
+            mapped = map_sdk_auth_error(exc)
+            raise (mapped or AuthError("AUTH")) from exc
+        token = getattr(self.auth, "token", None)
+        if token is None:
+            raise AuthError("AUTH")
+        data = _token_dict(token)
         self._cache.save(data)
         return data
-
-
-def _as_dict(result: Any) -> dict[str, Any]:
-    if isinstance(result, dict):
-        return result
-    if hasattr(result, "__dict__"):
-        return {k: v for k, v in vars(result).items() if not k.startswith("_")}
-    return {"access_token": str(result)}
 
 
 class SsiAuth:
@@ -123,6 +186,12 @@ class SsiAuth:
             self._backend = backend
         else:
             self._backend = SdkAuthBackend(settings, self._cache)
+
+    @property
+    def sdk_auth(self) -> Any:
+        if isinstance(self._backend, SdkAuthBackend):
+            return self._backend.auth
+        raise AuthError("USAGE")
 
     def ensure_session(self) -> SsiSession:
         cached = self._backend.try_cached()

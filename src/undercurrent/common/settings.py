@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     ssi_token_cache: str = Field(
         default="~/.undercurrent/ssi_token.json", alias="SSI_TOKEN_CACHE"
     )
+    ssi_report_dir: str = Field(default="reports/ssi", alias="SSI_REPORT_DIR")
 
 
 def get_settings() -> Settings:

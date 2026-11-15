@@ -1,4 +1,4 @@
-"""Thin SSI REST wrapper: 1 rps, retries, injectable transport for tests."""
+"""Thin SSI REST wrapper: 1 rps, retries, ssi-sdk 3 SdkTransport."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from datetime import date
 from typing import Any, Protocol
 
 from undercurrent.collector.rate_limiter import AsyncTokenBucket
-from undercurrent.providers.ssi.auth import AuthError, SsiAuth, SsiSession
+from undercurrent.providers.ssi.auth import AuthError, SsiAuth, map_sdk_auth_error
+from undercurrent.providers.ssi.normalize import normalize_market_payload
 
 log = logging.getLogger(__name__)
 
@@ -25,27 +26,56 @@ class SsiTransport(Protocol):
     async def securities_info_by_index(self, index: str) -> dict[str, Any]: ...
 
 
+def _fmt_ssi_date(d: date) -> str:
+    return d.strftime("%Y/%m/%d")
+
+
 class SdkTransport:
-    def __init__(self, session: SsiSession) -> None:
-        self._session = session
-        # Real SDK binding deferred — methods raise if called without install.
+    """Live ssi-sdk 3 transport. Index/constituents pending introspect output."""
+
+    def __init__(self, ssi_auth: SsiAuth) -> None:
         try:
-            import ssi_sdk  # noqa: F401
+            from ssi_sdk import Data
         except ImportError as exc:
             raise AuthError("USAGE") from exc
+        self._auth = ssi_auth.sdk_auth
+        self._data = Data(self._auth)
+
+    def _market_data(self) -> Any:
+        return self._data.market_data
 
     async def securities_summary_historical(
         self, symbol: str, from_d: date, to_d: date
     ) -> dict[str, Any]:
-        raise NotImplementedError("live SDK call — use laptop with [ssi] extra")
+        md = self._market_data()
+
+        def _call() -> Any:
+            try:
+                return md.get_securities_summary_historical(
+                    symbol, _fmt_ssi_date(from_d), _fmt_ssi_date(to_d)
+                )
+            except Exception as exc:
+                mapped = map_sdk_auth_error(exc)
+                if mapped:
+                    raise mapped from exc
+                raise
+
+        raw = await asyncio.to_thread(_call)
+        return normalize_market_payload(raw)
 
     async def index_summary_historical(
         self, index: str, from_d: date, to_d: date
     ) -> dict[str, Any]:
-        raise NotImplementedError("live SDK call — use laptop with [ssi] extra")
+        raise NotImplementedError(
+            "index history method pending — run scripts/ssi_sdk_introspect.py "
+            "and paste dir(market_data) signatures"
+        )
 
     async def securities_info_by_index(self, index: str) -> dict[str, Any]:
-        raise NotImplementedError("live SDK call — use laptop with [ssi] extra")
+        raise NotImplementedError(
+            "VN30 constituents method pending — run scripts/ssi_sdk_introspect.py "
+            "and paste dir(market_data) signatures"
+        )
 
 
 class SsiRestClient:
@@ -103,7 +133,16 @@ class SsiRestClient:
                     self._auth.ensure_session()
                     continue
                 raise
+            except NotImplementedError:
+                raise
             except Exception as exc:
+                mapped = map_sdk_auth_error(exc)
+                if mapped is not None:
+                    if self._auth is not None and not self._reauth_used:
+                        self._reauth_used = True
+                        self._auth.ensure_session()
+                        continue
+                    raise mapped from exc
                 last_exc = exc
                 if attempt >= self.max_retries:
                     break

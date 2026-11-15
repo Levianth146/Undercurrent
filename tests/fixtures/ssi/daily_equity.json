@@ -1,15 +1,26 @@
 {
   "data": [
     {
-      "Symbol": "AAA",
-      "TradingDate": "2026/01/02",
-      "OpenPrice": 100,
-      "HighestPrice": 101,
-      "LowestPrice": 99,
-      "ClosePrice": 100.5,
-      "ClosePriceAdjusted": 100.5,
-      "TotalMatchVol": 1000,
-      "TotalMatchVal": 100500
+      "symbol": "AAA",
+      "trading_date": "2026/01/02",
+      "open_price": 100,
+      "high_price": 101,
+      "low_price": 99,
+      "close_price": 100.5,
+      "average_price": 100.2,
+      "total_match": 1000,
+      "total_match_value": 100500,
+      "total_deal": 0,
+      "total_deal_value": 0,
+      "total_foreign_buy": 0,
+      "total_foreign_buy_value": 0,
+      "total_foreign_sell": 0,
+      "total_foreign_sell_value": 0,
+      "remain_foreign_room": null,
+      "total_foreign_room": null,
+      "ceiling": null,
+      "floor": null,
+      "ref_price": null
     }
   ]
 }

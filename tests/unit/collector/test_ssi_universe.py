@@ -17,7 +17,7 @@ def test_fallback_when_neo_list_missing(tmp_path: Path) -> None:
     pu = resolve_pull_universe(
         bronze_dir=bronze,
         universe_config=cfg,
-        ssi_constituents={"data": [{"Symbol": "AAA"}, {"Symbol": "BBB"}]},
+        ssi_constituents={"data": [{"symbol": "AAA"}, {"symbol": "BBB"}]},
     )
     assert pu.neo_source == "unavailable"
     assert pu.neo_unavailable_message == "NEO universe list unavailable in bronze"
@@ -50,7 +50,7 @@ def test_union_with_neo_universe_event(tmp_path: Path) -> None:
     pu = resolve_pull_universe(
         bronze_dir=bronze,
         universe_config=cfg,
-        ssi_constituents={"data": [{"Symbol": "SHARED"}, {"Symbol": "SSI1"}]},
+        ssi_constituents={"data": [{"symbol": "SHARED"}, {"symbol": "SSI1"}]},
     )
     assert pu.neo_source == "bronze_universe"
     assert set(pu.equities) == {"NEO1", "SHARED", "SSI1"}

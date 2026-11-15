@@ -28,9 +28,12 @@ def test_report_sections(tmp_path: Path) -> None:
         ],
         suspicious=["AAA 2026-01-04: zero volume"],
         failures=[],
+        empty_windows=["XYZ 2026-01-01:2026-01-30"],
     )
     assert "NEO universe list unavailable in bronze" in body
     assert "IDENTICAL" in body
     assert "JUMP_EXCEEDS_BAND" in body
+    assert "EMPTY_WINDOW" in body
+    assert "XYZ 2026-01-01:2026-01-30" in body
     path = write_report(tmp_path / "backfill-2026-11-17.md", body)
     assert path.is_file()
