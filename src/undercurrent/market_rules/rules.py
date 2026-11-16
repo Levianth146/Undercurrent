@@ -94,9 +94,7 @@ def price_band_for_symbol(
     current_exchange: str | None = None,
     config: dict[str, Any] | None = None,
 ) -> Decimal:
-    ex = exchange_for_symbol(
-        symbol, session_date, current_exchange=current_exchange, config=config
-    )
+    ex = exchange_for_symbol(symbol, session_date, current_exchange=current_exchange, config=config)
     return price_band_pct(ex, config=config)
 
 
@@ -153,3 +151,38 @@ def is_continuous_phase(phase: str | None, *, config: dict[str, Any] | None = No
 
 def is_auction_phase(phase: str | None) -> bool:
     return phase in {"ATO", "ATC"}
+
+
+def ticks_between(
+    exchange: str,
+    p_low: Decimal | float | int,
+    p_high: Decimal | float | int,
+    *,
+    config: dict[str, Any] | None = None,
+) -> int:
+    """FORMULAS §B5b — tick steps between two prices via §0.1 ladder (not (p−a1)/tick)."""
+    lo = Decimal(str(p_low))
+    hi = Decimal(str(p_high))
+    if lo > hi:
+        lo, hi = hi, lo
+    if lo == hi:
+        return 0
+    steps = 0
+    px = lo
+    # Bound iterations: VN equity ladder never needs millions of ticks for sane prices
+    for _ in range(10_000_000):
+        if px >= hi:
+            break
+        tick = tick_size(exchange, px, config=config)
+        if tick <= 0:
+            msg = f"non-positive tick at price {px} on {exchange}"
+            raise ValueError(msg)
+        nxt = px + tick
+        steps += 1
+        if nxt >= hi:
+            break
+        px = nxt
+    else:
+        msg = "ticks_between exceeded iteration budget"
+        raise RuntimeError(msg)
+    return steps

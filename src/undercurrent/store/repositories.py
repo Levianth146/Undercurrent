@@ -399,16 +399,17 @@ def replace_metrics_for_config(
     session_date: Any,
     config_hash: str,
     rows: Sequence[dict[str, Any]],
+    name_prefix: str = "A.%",
 ) -> int:
-    """Delete Module A metrics for (session_date, config_hash) then insert."""
+    """Delete metrics for (session_date, config_hash, name LIKE prefix) then insert."""
     import json
 
     conn.execute(
         text(
             "DELETE FROM analytics.metric WHERE session_date = :d AND config_hash = :h "
-            "AND name LIKE 'A.%'"
+            "AND name LIKE :pfx"
         ),
-        {"d": session_date, "h": config_hash},
+        {"d": session_date, "h": config_hash, "pfx": name_prefix},
     )
     if not rows:
         return 0
@@ -433,26 +434,100 @@ def replace_metrics_for_config(
     return conn.execute(sql, payload).rowcount or 0
 
 
-def replace_alerts_for_config(
+def replace_book_metrics_for_config(
     conn: Connection,
     *,
     session_date: Any,
     config_hash: str,
     rows: Sequence[dict[str, Any]],
 ) -> int:
-    """Delete Module A alerts for (session_date, config_hash) then insert.
+    """Replace Module B metrics (name LIKE 'B.%')."""
+    return replace_metrics_for_config(
+        conn,
+        session_date=session_date,
+        config_hash=config_hash,
+        rows=rows,
+        name_prefix="B.%",
+    )
+
+
+def replace_book_events_for_config(
+    conn: Connection,
+    *,
+    session_date: Any,
+    config_hash: str,
+    run_id: str,
+    rows: Sequence[dict[str, Any]],
+) -> int:
+    """Delete book_event for (session_date, config_hash, run_id) then insert."""
+    import json
+
+    conn.execute(
+        text(
+            "DELETE FROM analytics.book_event WHERE session_date = :d "
+            "AND config_hash = :h AND run_id = :r"
+        ),
+        {"d": session_date, "h": config_hash, "r": run_id},
+    )
+    if not rows:
+        return 0
+    payload = []
+    for r in rows:
+        details = r.get("details")
+        payload.append(
+            {
+                "ts": r["ts"],
+                "symbol": r["symbol"],
+                "kind": r["kind"],
+                "side": r.get("side"),
+                "price": r.get("price"),
+                "qty": r.get("qty"),
+                "details": (
+                    json.dumps(details)
+                    if details is not None and not isinstance(details, str)
+                    else details
+                ),
+                "session_date": r.get("session_date", session_date),
+                "config_hash": r.get("config_hash", config_hash),
+                "run_id": r.get("run_id", run_id),
+            }
+        )
+    sql = text(
+        """
+        INSERT INTO analytics.book_event (
+          ts, symbol, kind, side, price, qty, details,
+          session_date, config_hash, run_id
+        ) VALUES (
+          :ts, :symbol, :kind, :side, :price, :qty, CAST(:details AS jsonb),
+          :session_date, :config_hash, :run_id
+        )
+        """
+    )
+    return conn.execute(sql, payload).rowcount or 0
+
+
+def replace_alerts_for_config(
+    conn: Connection,
+    *,
+    session_date: Any,
+    config_hash: str,
+    rows: Sequence[dict[str, Any]],
+    module: str = "A",
+) -> int:
+    """Delete alerts for (session_date, config_hash, module) then insert.
 
     Rows may carry ``_local_id`` / memory ``parent_alert_id``; parents are
     remapped to DB ``alert_id`` via INSERT…RETURNING in creation order.
+    Module B rows may include ``side`` (BID|ASK).
     """
     import json
 
     conn.execute(
         text(
             "DELETE FROM analytics.alert WHERE session_date = :d AND config_hash = :h "
-            "AND module = 'A'"
+            "AND module = :m"
         ),
-        {"d": session_date, "h": config_hash},
+        {"d": session_date, "h": config_hash, "m": module},
     )
     if not rows:
         return 0
@@ -460,10 +535,11 @@ def replace_alerts_for_config(
         """
         INSERT INTO analytics.alert (
           ts, session_date, symbol, module, alert_type, severity, explanation,
-          run_id, config_hash, ended_at, parent_alert_id
+          run_id, config_hash, ended_at, parent_alert_id, side
         ) VALUES (
           :ts, :session_date, :symbol, :module, :alert_type, :severity,
-          CAST(:explanation AS jsonb), :run_id, :config_hash, :ended_at, :parent_alert_id
+          CAST(:explanation AS jsonb), :run_id, :config_hash, :ended_at,
+          :parent_alert_id, :side
         )
         RETURNING alert_id
         """
@@ -487,6 +563,7 @@ def replace_alerts_for_config(
             "config_hash": r["config_hash"],
             "ended_at": r.get("ended_at"),
             "parent_alert_id": parent_db,
+            "side": r.get("side"),
         }
         db_id = conn.execute(sql, params).scalar_one()
         if local_id is not None:
@@ -570,4 +647,43 @@ def metrics_alerts_hash(
         key=lambda r: (r["symbol"], r["alert_type"], r["ts"]),
     )
     blob = json.dumps({"metrics": m, "alerts": a}, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def book_events_alerts_hash(
+    events: Sequence[dict[str, Any]],
+    metrics: Sequence[dict[str, Any]],
+    alerts: Sequence[dict[str, Any]],
+) -> str:
+    """Canonical SHA256 of book events + B.* metrics + Module B alerts (F005)."""
+    import hashlib
+    import json
+    from datetime import datetime
+
+    def _norm(obj: Any) -> Any:
+        if isinstance(obj, datetime):
+            return obj.isoformat()
+        if isinstance(obj, dict):
+            return {k: _norm(obj[k]) for k in sorted(obj) if not str(k).startswith("_")}
+        if isinstance(obj, list):
+            return [_norm(x) for x in obj]
+        return obj
+
+    e = sorted(
+        (_norm(dict(r)) for r in events),
+        key=lambda r: (r.get("symbol", ""), r.get("kind", ""), r.get("side", ""), r.get("ts", "")),
+    )
+    m = sorted(
+        (_norm(dict(r)) for r in metrics),
+        key=lambda r: (r["symbol"], r["name"], r["ts"]),
+    )
+    a = sorted(
+        (_norm(dict(r)) for r in alerts),
+        key=lambda r: (r["symbol"], r["alert_type"], r.get("side") or "", r["ts"]),
+    )
+    blob = json.dumps(
+        {"events": e, "metrics": m, "alerts": a},
+        separators=(",", ":"),
+        default=str,
+    )
     return hashlib.sha256(blob.encode()).hexdigest()

@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo ssi-backfill dq-report ingest replay foreign-report
+.PHONY: lint test collector health demo ssi-backfill dq-report ingest replay foreign-report book-report book-inspect
 
 DATE ?=
 SPEED ?= 0
@@ -32,3 +32,9 @@ dq-report:
 
 foreign-report:
 	uv run python -m undercurrent.analytics.foreign_report --date $(DATE)
+
+book-report:
+	uv run python -m undercurrent.analytics.book_report --date $(DATE)
+
+book-inspect:
+	uv run python -m undercurrent.analytics.book_inspect --date $(DATE) --event-id $(EVENT_ID)

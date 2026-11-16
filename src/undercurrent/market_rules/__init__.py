@@ -11,6 +11,7 @@ from undercurrent.market_rules.rules import (
     round_to_tick,
     session_phase_at,
     tick_size,
+    ticks_between,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "round_to_tick",
     "session_phase_at",
     "tick_size",
+    "ticks_between",
 ]

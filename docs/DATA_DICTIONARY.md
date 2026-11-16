@@ -26,4 +26,12 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | analytics.alert | config_hash | — | — | — | F004 replace partition; in UNIQUE with run_id/symbol/type/ts |
 | analytics.alert | ended_at | timestamptz | — | — | F004 class clear or FLOW_SPIKE point |
 | analytics.alert | parent_alert_id | — | — | — | F004 escalation link |
+| analytics.alert | side | BID\|ASK\|NULL | — | — | F005 Module B LIQUIDITY_TRAP; NULL for Module A; UNIQUE NULLS NOT DISTINCT (run_id, symbol, alert_type, side, ts, config_hash) |
+| analytics.book_event | event_id | — | — | — | F005 PK serial; book_inspect --event-id |
+| analytics.book_event | kind | — | — | — | PULL / SWEEP (FORMULAS §B8–§B9) |
+| analytics.book_event | side | BID\|ASK | — | — | Book side casing upper |
+| analytics.book_event | session_date | date | — | — | F005 replace partition (HCM session) |
+| analytics.book_event | config_hash | — | — | — | F005 replace with run_id |
+| analytics.book_event | run_id | — | — | — | Engine run id |
+| analytics.book_event | details | JSON | — | — | dt, qty_vnd, distances, tau_*, bronze_refs |
 

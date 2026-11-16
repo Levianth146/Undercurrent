@@ -1,9 +1,56 @@
-"""FORMULAS §B1–B7 — book primitives on visible levels 1–3 only."""
+"""FORMULAS §B1–B10 — book primitives, attribution, pull/sweep/thin on L1–L3."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
+from typing import Any
+
+from undercurrent.analytics.stats import empirical_pct
+from undercurrent.market_rules import is_continuous_phase, tick_size, ticks_between
+
+# Metric names — specs/005-book-integrity/contracts/metrics.md
+B_SPREAD_TICKS = "B.spread_ticks"
+B_DEPTH_BID_VND = "B.depth_bid_vnd"
+B_DEPTH_ASK_VND = "B.depth_ask_vnd"
+B_OBI = "B.obi"
+B_WOBI = "B.wobi"
+B_OFI = "B.ofi"
+B_CR_BID = "B.cr_bid"
+B_CR_ASK = "B.cr_ask"
+B_ZCR_BID = "B.zcr_bid"
+B_ZCR_ASK = "B.zcr_ask"
+B_THIN_BOOK = "B.thin_book"
+B_TAU_REC_BID = "B.tau_rec_bid"
+B_TAU_REC_ASK = "B.tau_rec_ask"
+
+METRIC_NAMES: tuple[str, ...] = (
+    B_SPREAD_TICKS,
+    B_DEPTH_BID_VND,
+    B_DEPTH_ASK_VND,
+    B_OBI,
+    B_WOBI,
+    B_OFI,
+    B_CR_BID,
+    B_CR_ASK,
+    B_ZCR_BID,
+    B_ZCR_ASK,
+    B_THIN_BOOK,
+    B_TAU_REC_BID,
+    B_TAU_REC_ASK,
+)
+
+AMBIGUOUS_EXEC = "AMBIGUOUS_EXEC"
+PRICE_LIMIT_LEVEL = "PRICE_LIMIT_LEVEL"
+EMPTY_L1 = "EMPTY_L1"
+CROSSED_OR_LOCKED_BOOK = "CROSSED_OR_LOCKED_BOOK"
+NON_CONT_PHASE = "NON_CONT_PHASE"
+NON_NUMERIC_L1 = "NON_NUMERIC_L1"
+CENSORED_CAP = "CENSORED_CAP"
+CENSORED_PHASE = "CENSORED_PHASE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,8 +70,118 @@ class BookSide(StrEnum):
     ASK = "ASK"
 
 
+@dataclass(frozen=True, slots=True)
+class BookParams:
+    """Thresholds from configs/analytics.yaml `book` — never hardcode in logic."""
+
+    wall_size_pct: float
+    wall_min_snapshots: int
+    pull_removed_frac: float
+    pull_max_seconds: float
+    thin_book_depth_pct: float
+    thin_book_spread_ticks: float
+    resilience_recovery_frac: float
+    resilience_censor_sec: float
+    trap_window_min: float
+    trap_min_pulls: int
+    trap_cancel_z: float
+    cooldown_min: float
+
+
+def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
+    """Build BookParams from analytics.yaml `book` section."""
+    return BookParams(
+        wall_size_pct=float(book["wall_size_pct"]),
+        wall_min_snapshots=int(book["wall_min_snapshots"]),
+        pull_removed_frac=float(book["pull_removed_frac"]),
+        pull_max_seconds=float(book["pull_max_seconds"]),
+        thin_book_depth_pct=float(book["thin_book_depth_pct"]),
+        thin_book_spread_ticks=float(book["thin_book_spread_ticks"]),
+        resilience_recovery_frac=float(book["resilience_recovery_frac"]),
+        resilience_censor_sec=float(book["resilience_censor_sec"]),
+        trap_window_min=float(book["trap_window_min"]),
+        trap_min_pulls=int(book["trap_min_pulls"]),
+        trap_cancel_z=float(book["trap_cancel_z"]),
+        cooldown_min=float(book["cooldown_min"]),
+    )
+
+
+def trap_fires(*, pull_count: int, z_cr: float | None, params: BookParams) -> bool:
+    """FORMULAS §B11 — ≥ trap_min_pulls in window AND zCR ≥ trap_cancel_z."""
+    if z_cr is None:
+        return False
+    return pull_count >= params.trap_min_pulls and z_cr >= params.trap_cancel_z
+
+
+def cancel_ratio(*, cancel_sum: int, depth_prev_sum: int) -> float | None:
+    """FORMULAS §B7 — CR = Σ Cancel / Σ D_{t−1}; None if denominator 0."""
+    if depth_prev_sum <= 0:
+        return None
+    return float(cancel_sum) / float(depth_prev_sum)
+
+
+@dataclass(frozen=True, slots=True)
+class AttributionResult:
+    exec_bid: dict[float, int]
+    exec_ask: dict[float, int]
+    side: BookSide | None
+    ambiguous: bool
+    flags: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class WallState:
+    side: BookSide
+    price: float
+    t0: datetime
+    qty0: int
+    dist_t0: int
+    consecutive: int
+
+
+@dataclass(frozen=True, slots=True)
+class PullEvent:
+    side: BookSide
+    price: float
+    t0: datetime
+    t1: datetime
+    qty: int
+    qty_vnd: float
+    dist_t0: int
+    dist_t1: int
+    dt_seconds: float
+    cancel_sum: int
+
+
 def _levels(side: list[BookLevel]) -> list[BookLevel]:
     return side[:3]
+
+
+def _finite(x: float) -> bool:
+    return math.isfinite(x)
+
+
+def book_interval_valid(snap: BookSnapshot, *, phase: str) -> tuple[bool, list[str]]:
+    """FORMULAS §B5a — skip interval if empty/non-numeric L1, crossed/locked, or non-CONT."""
+    flags: list[str] = []
+    if not is_continuous_phase(phase):
+        flags.append(NON_CONT_PHASE)
+    bids, asks = _levels(snap.bid), _levels(snap.ask)
+    if not bids or not asks:
+        flags.append(EMPTY_L1)
+        return False, flags
+    b1, a1 = bids[0].price, asks[0].price
+    if not _finite(b1) or not _finite(a1):
+        flags.append(NON_NUMERIC_L1)
+        return False, flags
+    if b1 >= a1:
+        flags.append(CROSSED_OR_LOCKED_BOOK)
+    return (len(flags) == 0), flags
+
+
+def price_limit_level(price: float, *, floor: float, ceiling: float) -> bool:
+    """FORMULAS §B5a — True when level sits at session floor or ceiling."""
+    return price == floor or price == ceiling
 
 
 def spread_ticks(snap: BookSnapshot, *, tick_size: float) -> float | None:
@@ -77,7 +234,6 @@ def _cks_contrib(prev_px: float, prev_qty: int, cur_px: float, cur_qty: int, *, 
         ge = 1 if cur_px >= prev_px else 0
         le = 1 if cur_px <= prev_px else 0
         return ge * cur_qty - le * prev_qty
-    # ask
     le = 1 if cur_px <= prev_px else 0
     ge = 1 if cur_px >= prev_px else 0
     return le * cur_qty - ge * prev_qty
@@ -101,51 +257,217 @@ def ofi_l1_l3(prev: BookSnapshot, cur: BookSnapshot) -> int:
     return total
 
 
+def _side_from_quote(
+    *,
+    prev: BookSnapshot,
+    last_px: float,
+    prev_last: float,
+    vwap: float | None,
+) -> BookSide | None:
+    """FORMULAS §B5 side: VWAP/last vs L1, else Lee–Ready tick rule."""
+    if not prev.ask or not prev.bid:
+        return None
+    a1 = prev.ask[0].price
+    b1 = prev.bid[0].price
+    if vwap is not None:
+        if vwap >= a1:
+            return BookSide.ASK
+        if vwap <= b1:
+            return BookSide.BID
+    if last_px >= a1:
+        return BookSide.ASK
+    if last_px <= b1:
+        return BookSide.BID
+    if last_px > prev_last:
+        return BookSide.ASK
+    if last_px < prev_last:
+        return BookSide.BID
+    return None
+
+
+def _walk_levels(
+    levels: list[BookLevel],
+    *,
+    delta_vol: int,
+    last_px: float,
+    ask_side: bool,
+) -> dict[float, int]:
+    """Allocate ΔV best→outward while price does not exceed last_t (ask) / fall below (bid)."""
+    rem = delta_vol
+    out: dict[float, int] = {}
+    for lv in _levels(levels):
+        if rem <= 0:
+            break
+        if ask_side:
+            if lv.price > last_px:
+                break
+        elif lv.price < last_px:
+            break
+        take = min(rem, lv.qty)
+        if take > 0:
+            out[lv.price] = out.get(lv.price, 0) + take
+            rem -= take
+    return out
+
+
+def _book_price_bounds(prev: BookSnapshot) -> tuple[float, float] | None:
+    bids, asks = _levels(prev.bid), _levels(prev.ask)
+    if not bids or not asks:
+        return None
+    prices = [lv.price for lv in bids] + [lv.price for lv in asks]
+    return min(prices), max(prices)
+
+
+def _implied_vwap(exec_map: dict[float, int]) -> float | None:
+    total_q = sum(exec_map.values())
+    if total_q <= 0:
+        return None
+    return sum(p * q for p, q in exec_map.items()) / total_q
+
+
+def attribute_exec(
+    *,
+    prev: BookSnapshot,
+    delta_vol: int,
+    last_px: float,
+    prev_last: float,
+    delta_val: float | None = None,
+    exchange: str = "HOSE",
+    config: dict[str, Any] | None = None,
+) -> AttributionResult:
+    """FORMULAS §B5 — multi-level Exec_t(p) maps + AMBIGUOUS_EXEC flag."""
+    empty = AttributionResult(exec_bid={}, exec_ask={}, side=None, ambiguous=False, flags=[])
+    if delta_vol <= 0 or not prev.ask or not prev.bid:
+        return empty
+
+    vwap: float | None = None
+    if delta_val is not None and delta_vol > 0:
+        vwap = delta_val / delta_vol
+
+    side = _side_from_quote(prev=prev, last_px=last_px, prev_last=prev_last, vwap=vwap)
+    flags: list[str] = []
+    ambiguous = False
+
+    bounds = _book_price_bounds(prev)
+    if vwap is not None and bounds is not None:
+        lo, hi = bounds
+        if vwap < lo or vwap > hi:
+            ambiguous = True
+            flags.append(AMBIGUOUS_EXEC)
+
+    exec_bid: dict[float, int] = {}
+    exec_ask: dict[float, int] = {}
+
+    if side is BookSide.ASK:
+        exec_ask = _walk_levels(prev.ask, delta_vol=delta_vol, last_px=last_px, ask_side=True)
+    elif side is BookSide.BID:
+        exec_bid = _walk_levels(prev.bid, delta_vol=delta_vol, last_px=last_px, ask_side=False)
+    else:
+        # unchanged last: split half across sides at L1 only (legacy Lee–Ready tie)
+        half = delta_vol // 2
+        if prev.bid:
+            take_b = min(half, prev.bid[0].qty)
+            if take_b:
+                exec_bid = {prev.bid[0].price: take_b}
+        if prev.ask:
+            take_a = min(delta_vol - half, prev.ask[0].qty)
+            if take_a:
+                exec_ask = {prev.ask[0].price: take_a}
+
+    if not ambiguous and vwap is not None:
+        implied = _implied_vwap({**exec_bid, **exec_ask})
+        if implied is not None:
+            mid_ref = (prev.bid[0].price + prev.ask[0].price) / 2.0
+            tick = float(tick_size(exchange, mid_ref, config=config))
+            if tick > 0 and abs(implied - vwap) > tick:
+                ambiguous = True
+                flags.append(AMBIGUOUS_EXEC)
+
+    return AttributionResult(
+        exec_bid=exec_bid,
+        exec_ask=exec_ask,
+        side=side,
+        ambiguous=ambiguous,
+        flags=flags,
+    )
+
+
 def trade_side_exec(
     *,
     prev: BookSnapshot,
     last_px: float,
     prev_last: float,
     delta_vol: int,
+    delta_val: float | None = None,
+    exchange: str = "HOSE",
+    config: dict[str, Any] | None = None,
 ) -> tuple[int, int]:
-    """FORMULAS §B5 — (exec_bid, exec_ask) shares attributed this interval."""
-    if delta_vol <= 0 or not prev.ask or not prev.bid:
-        return 0, 0
-    a1 = prev.ask[0].price
-    b1 = prev.bid[0].price
-    if last_px >= a1:
-        return 0, delta_vol
-    if last_px <= b1:
-        return delta_vol, 0
-    # Lee–Ready tick rule vs previous last
-    if last_px > prev_last:
-        return 0, delta_vol
-    if last_px < prev_last:
-        return delta_vol, 0
-    # unchanged last: split half (integer floor/ceil)
-    half = delta_vol // 2
-    return half, delta_vol - half
+    """FORMULAS §B5 — thin wrapper: (Σ exec_bid, Σ exec_ask) for F003 call sites."""
+    r = attribute_exec(
+        prev=prev,
+        delta_vol=delta_vol,
+        delta_val=delta_val,
+        last_px=last_px,
+        prev_last=prev_last,
+        exchange=exchange,
+        config=config,
+    )
+    return sum(r.exec_bid.values()), sum(r.exec_ask.values())
 
 
-def removed_depth(prev: BookSnapshot, cur: BookSnapshot, *, side: BookSide) -> int:
-    """FORMULAS §B6 — depth removed at prices still inside the visible window."""
+def removed_depth_per_level(
+    prev: BookSnapshot, cur: BookSnapshot, *, side: BookSide
+) -> dict[float, int]:
+    """FORMULAS §B6 — Rem_p for levels still inside the visible window.
+
+    Ask: p ≤ amax_t (far-end scroll-out p > amax_t is not removal).
+    Bid: p ≥ bmin_t (far-end scroll-out p < bmin_t is not removal).
+    """
     if side is BookSide.ASK:
         prev_lv = _levels(prev.ask)
         cur_lv = _levels(cur.ask)
         if not cur_lv:
-            return 0
-        cur_map = {lv.price: lv.qty for lv in cur_lv}
+            return {}
         amax = cur_lv[-1].price
-        return sum(
-            max(0, lv.qty - cur_map.get(lv.price, 0)) for lv in prev_lv if lv.price <= amax
-        )
+        cur_map = {lv.price: lv.qty for lv in cur_lv}
+        out: dict[float, int] = {}
+        for lv in prev_lv:
+            if lv.price <= amax:
+                rem = max(0, lv.qty - cur_map.get(lv.price, 0))
+                if rem > 0:
+                    out[lv.price] = rem
+        return out
     prev_lv = _levels(prev.bid)
     cur_lv = _levels(cur.bid)
     if not cur_lv:
-        return 0
-    cur_map = {lv.price: lv.qty for lv in cur_lv}
+        return {}
     bmin = cur_lv[-1].price
-    return sum(max(0, lv.qty - cur_map.get(lv.price, 0)) for lv in prev_lv if lv.price >= bmin)
+    cur_map = {lv.price: lv.qty for lv in cur_lv}
+    out = {}
+    for lv in prev_lv:
+        if lv.price >= bmin:
+            rem = max(0, lv.qty - cur_map.get(lv.price, 0))
+            if rem > 0:
+                out[lv.price] = rem
+    return out
+
+
+def removed_depth(prev: BookSnapshot, cur: BookSnapshot, *, side: BookSide) -> int:
+    """FORMULAS §B6 — depth removed at prices still inside the visible window."""
+    return sum(removed_depth_per_level(prev, cur, side=side).values())
+
+
+def cancellations_per_level(
+    removed: dict[float, int],
+    exec_map: dict[float, int],
+    *,
+    ambiguous: bool = False,
+) -> dict[float, int]:
+    """FORMULAS §B7 — Cancel_t(p) = max(0, Rem_p − Exec_t(p)); 0 if AMBIGUOUS_EXEC."""
+    keys = set(removed) | set(exec_map)
+    if ambiguous:
+        return {p: 0 for p in keys}
+    return {p: max(0, removed.get(p, 0) - exec_map.get(p, 0)) for p in keys}
 
 
 def cancellations(
@@ -154,6 +476,177 @@ def cancellations(
     removed_ask: int,
     exec_bid: int,
     exec_ask: int,
+    ambiguous: bool = False,
 ) -> tuple[int, int]:
-    """FORMULAS §B7 — Cancel = max(0, Removed − Exec)."""
+    """FORMULAS §B7 — Cancel = max(0, Removed − Exec); zeros when AMBIGUOUS_EXEC."""
+    if ambiguous:
+        return 0, 0
     return max(0, removed_bid - exec_bid), max(0, removed_ask - exec_ask)
+
+
+def _percentile_threshold(sample: Sequence[float], pct: float) -> float | None:
+    """Value at empirical percentile ``pct`` (e.g. 0.90) of ``sample``."""
+    if not sample:
+        return None
+    s = sorted(float(x) for x in sample)
+    if pct <= 0:
+        return s[0]
+    if pct >= 1:
+        return s[-1]
+    idx = pct * (len(s) - 1)
+    lo = int(idx)
+    hi = min(lo + 1, len(s) - 1)
+    frac = idx - lo
+    return s[lo] * (1.0 - frac) + s[hi] * frac
+
+
+@dataclass
+class WallRegistry:
+    """FORMULAS §B8 — track large levels across consecutive accepted snapshots."""
+
+    level_size_baseline: Sequence[float]
+    params: BookParams
+    _streak: dict[tuple[BookSide, float], int] = field(default_factory=dict)
+    _armed: dict[tuple[BookSide, float], WallState] = field(default_factory=dict)
+
+    def _wall_qty_min(self) -> float | None:
+        return _percentile_threshold(self.level_size_baseline, self.params.wall_size_pct)
+
+    def on_snapshot(
+        self,
+        snap: BookSnapshot,
+        *,
+        ts: datetime,
+        exchange: str,
+        floor: float,
+        ceiling: float,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        """Update consecutive presence; arm walls after wall_min_snapshots."""
+        qty_min = self._wall_qty_min()
+        seen: set[tuple[BookSide, float]] = set()
+        for side, levels, best in (
+            (BookSide.ASK, _levels(snap.ask), snap.ask[0].price if snap.ask else None),
+            (BookSide.BID, _levels(snap.bid), snap.bid[0].price if snap.bid else None),
+        ):
+            if best is None:
+                continue
+            for lv in levels:
+                key = (side, lv.price)
+                seen.add(key)
+                if price_limit_level(lv.price, floor=floor, ceiling=ceiling):
+                    self._streak.pop(key, None)
+                    self._armed.pop(key, None)
+                    continue
+                if qty_min is None or lv.qty < qty_min:
+                    self._streak.pop(key, None)
+                    self._armed.pop(key, None)
+                    continue
+                streak = self._streak.get(key, 0) + 1
+                self._streak[key] = streak
+                dist = ticks_between(exchange, lv.price, best, config=config)
+                if streak >= self.params.wall_min_snapshots and key not in self._armed:
+                    self._armed[key] = WallState(
+                        side=side,
+                        price=lv.price,
+                        t0=ts,
+                        qty0=lv.qty,
+                        dist_t0=dist,
+                        consecutive=streak,
+                    )
+                elif key in self._armed:
+                    prev = self._armed[key]
+                    self._armed[key] = WallState(
+                        side=prev.side,
+                        price=prev.price,
+                        t0=prev.t0,
+                        qty0=prev.qty0,
+                        dist_t0=prev.dist_t0,
+                        consecutive=streak,
+                    )
+        for key in list(self._streak):
+            if key not in seen:
+                self._streak.pop(key, None)
+                self._armed.pop(key, None)
+
+    def armed_wall(self, side: BookSide, price: float) -> WallState | None:
+        return self._armed.get((side, price))
+
+
+def detect_pull(
+    *,
+    wall: WallState,
+    t1: datetime,
+    cancel_sum: int,
+    dist_t1: int,
+    params: BookParams,
+) -> PullEvent | None:
+    """FORMULAS §B8 — pull when cancel ≥ frac·q0, dist decreased, within pull_max_seconds."""
+    dt = (t1 - wall.t0).total_seconds()
+    if dt < 0 or dt > params.pull_max_seconds:
+        return None
+    if cancel_sum < params.pull_removed_frac * wall.qty0:
+        return None
+    if dist_t1 >= wall.dist_t0:
+        return None
+    return PullEvent(
+        side=wall.side,
+        price=wall.price,
+        t0=wall.t0,
+        t1=t1,
+        qty=wall.qty0,
+        qty_vnd=wall.price * wall.qty0,
+        dist_t0=wall.dist_t0,
+        dist_t1=dist_t1,
+        dt_seconds=dt,
+        cancel_sum=cancel_sum,
+    )
+
+
+def is_l1_sweep(
+    prev: BookSnapshot,
+    *,
+    exec_map: dict[float, int],
+    side: BookSide,
+) -> bool:
+    """FORMULAS §B9 — True when L1 qty is fully consumed by §B5 allocation."""
+    levels = _levels(prev.ask if side is BookSide.ASK else prev.bid)
+    if not levels:
+        return False
+    l1 = levels[0]
+    return exec_map.get(l1.price, 0) >= l1.qty and l1.qty > 0
+
+
+def tau_lb(
+    *,
+    recovered: bool,
+    tau_rec: float | None,
+    elapsed_sec: float,
+    censor: str | None,
+    params: BookParams,
+) -> float:
+    """FORMULAS §B9 — lower-bound resilience time (seconds)."""
+    if recovered and tau_rec is not None:
+        return float(tau_rec)
+    if censor == CENSORED_CAP:
+        return float(params.resilience_censor_sec)
+    return float(elapsed_sec)
+
+
+def thin_book(
+    *,
+    depth_vnd_total: float,
+    depth_baseline: Sequence[float],
+    spread_ticks: float,
+    params: BookParams,
+) -> bool:
+    """FORMULAS §B10 — THIN_BOOK when depth pct ≤ threshold and spread_ticks ≥ min."""
+    if not depth_baseline:
+        return False
+    pct = empirical_pct(depth_vnd_total, list(depth_baseline))
+    return pct <= params.thin_book_depth_pct and spread_ticks >= params.thin_book_spread_ticks
+
+
+def tau_pct90(samples: Sequence[float], *, pct: float = 0.90) -> float | None:
+    """Empirical percentile of τ_lb samples for §B11 HIGH leg."""
+    return _percentile_threshold(samples, pct)

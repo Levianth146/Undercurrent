@@ -3,6 +3,7 @@
 - Data window: N recorded sessions (state the exact date range and count in the report); baselines and event-study samples are small; results are indicative, not statistically conclusive.
 - Order book: only 3 visible levels as snapshots; order-by-order events, hidden/iceberg orders and removals outside the visible window are unobservable (affects §B6–B11).
 - Trade side attribution is approximate (Lee-Ready on snapshots).
+- Module B (F005): `LIQUIDITY_TRAP` is a descriptive “dấu hiệu thanh khoản ảo” rule (pulls + zCR), not proof of spoofing; warm-up / degenerate baselines suppress or downgrade; futures emit book metrics/events but never traps; resilience τ is censored at 120 s or CONT phase end.
 - Foreign flow: provider definitions/latency may differ; if polled via REST it is near-real-time (~15 s).
 - Module A (F004): ΔNFV uses F003 bar Δvol×VWAP only (NEO foreign value fields ignored); cold-start `WARMUP_SAME_SESSION` / `SIGMA_FROM_DAILY` caps severity; room fields are as-of carries and may be NULL; day NFV is PROVISIONAL until SSI daily settles; futures foreign is explanation context only.
 

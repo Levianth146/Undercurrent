@@ -40,6 +40,8 @@ undercurrent-ingest = "undercurrent.store.ingest:main"
 undercurrent-engine = "undercurrent.engine.main:main"
 undercurrent-dq-report = "undercurrent.dq.report:main"
 undercurrent-foreign-report = "undercurrent.analytics.foreign_report:main"
+undercurrent-book-report = "undercurrent.analytics.book_report:main"
+undercurrent-book-inspect = "undercurrent.analytics.book_inspect:main"
 
 [build-system]
 requires = ["hatchling"]

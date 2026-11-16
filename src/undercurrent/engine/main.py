@@ -19,6 +19,7 @@ from undercurrent.bars.grid import read_conn_universe, resolve_universe
 from undercurrent.bars.instruments import spec_for_symbol
 from undercurrent.common.clock import EventClock
 from undercurrent.common.settings import get_settings
+from undercurrent.engine.book_integrity_module import BookIntegrityModule
 from undercurrent.engine.foreign_flow_module import ForeignFlowModule
 from undercurrent.engine.futures_context import build_futures_context
 from undercurrent.engine.run_id import bars_hash, config_hash, git_sha, make_run_id
@@ -30,11 +31,14 @@ from undercurrent.store.db import make_engine
 from undercurrent.store.pipeline import run_pipeline
 from undercurrent.store.repositories import (
     append_engine_run_audit,
+    book_events_alerts_hash,
     insert_issues,
     load_sigma_d_by_symbol,
     metrics_alerts_hash,
     replace_alerts_for_config,
     replace_bars_for_config,
+    replace_book_events_for_config,
+    replace_book_metrics_for_config,
     replace_metrics_for_config,
 )
 
@@ -197,6 +201,13 @@ def run_engine(args: argparse.Namespace) -> int:
         symbol_specs=specs,
         market_rules=rules,
     )
+    book_mod = BookIntegrityModule(
+        session_date=d,
+        config_hash=chash,
+        run_id=run_id,
+        analytics=analytics,
+        market_rules=rules,
+    )
     clock = EventClock()
     last_ts: datetime | None = None
     inferred: set[str] = set()
@@ -221,7 +232,8 @@ def run_engine(args: argparse.Namespace) -> int:
             builder.ensure_symbol(quote.symbol, last_px=_dec(quote.last_px))
             fb = getattr(foreign, "cum_buy_vol", None) if foreign is not None else None
             fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
-            clock_ph = session_phase_at("HOSE", quote.recv_ts, config=rules)
+            clock_ph = session_phase_at("HOSE", quote.recv_ts, config=rules) or ""
+            cont = is_continuous_phase(clock_ph, config=rules)
             builder.on_quote(
                 symbol=quote.symbol,
                 ts=quote.recv_ts,
@@ -231,14 +243,23 @@ def run_engine(args: argparse.Namespace) -> int:
                 f_sell_vol=fs,
                 last_px=_dec(quote.last_px),
                 quote=quote,
-                phase_cont=is_continuous_phase(clock_ph, config=rules),
+                phase_cont=cont,
             )
+            if cont:
+                book_mod.on_quote_frame(
+                    symbol=quote.symbol,
+                    quote=quote,
+                    ts=quote.recv_ts,
+                    phase=clock_ph,
+                    exchange="HOSE",
+                )
             last_ts = quote.recv_ts
         if future is not None:
             inferred.add(future.symbol)
             builder.ensure_symbol(future.symbol, last_px=_dec(future.last_px))
             # FU CONT window from market rules (09:00); grid is FU, not HOSE
-            clock_ph = session_phase_at("FU", future.recv_ts, config=rules)
+            clock_ph = session_phase_at("FU", future.recv_ts, config=rules) or ""
+            cont = is_continuous_phase(clock_ph, config=rules)
             fb = getattr(foreign, "cum_buy_vol", None) if foreign is not None else None
             fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
             builder.on_quote(
@@ -251,8 +272,16 @@ def run_engine(args: argparse.Namespace) -> int:
                 last_px=_dec(future.last_px),
                 quote=future,
                 open_interest=future.open_interest,
-                phase_cont=is_continuous_phase(clock_ph, config=rules),
+                phase_cont=cont,
             )
+            if cont:
+                book_mod.on_quote_frame(
+                    symbol=future.symbol,
+                    quote=future,
+                    ts=future.recv_ts,
+                    phase=clock_ph,
+                    exchange="HNX_DERIV",
+                )
             last_ts = future.recv_ts
 
     speed = int(args.speed) if args.mode == "REPLAY" else 0
@@ -344,8 +373,19 @@ def run_engine(args: argparse.Namespace) -> int:
     )
     print(sanity)
 
+    # Module B — bar-close CR/zCR/thin/τ/traps (snapshots already streamed)
+    book_mod.process_bars(ordered)
+    bhash_book = book_events_alerts_hash(book_mod.events, book_mod.metrics, book_mod.alerts)
+    print(
+        f"module_b metrics={len(book_mod.metrics)} events={len(book_mod.events)} "
+        f"alerts={len(book_mod.alerts)} book_events_alerts_hash={bhash_book}"
+    )
+
     if args.dry_run:
-        print(f"dry-run bars_hash={bhash} metrics_alerts_hash={mahash}")
+        print(
+            f"dry-run bars_hash={bhash} metrics_alerts_hash={mahash} "
+            f"book_events_alerts_hash={bhash_book}"
+        )
         for sym in ("HPG", "41I1GB000"):
             sample = next(
                 (
@@ -388,7 +428,24 @@ def run_engine(args: argparse.Namespace) -> int:
                 conn, session_date=d, config_hash=chash, rows=ff.metrics
             )
             replace_alerts_for_config(
-                conn, session_date=d, config_hash=chash, rows=ff.alerts
+                conn, session_date=d, config_hash=chash, rows=ff.alerts, module="A"
+            )
+            replace_book_metrics_for_config(
+                conn, session_date=d, config_hash=chash, rows=book_mod.metrics
+            )
+            replace_book_events_for_config(
+                conn,
+                session_date=d,
+                config_hash=chash,
+                run_id=run_id,
+                rows=book_mod.events,
+            )
+            replace_alerts_for_config(
+                conn,
+                session_date=d,
+                config_hash=chash,
+                rows=book_mod.alerts,
+                module="B",
             )
             if builder.dq_issues:
                 insert_issues(conn, builder.dq_issues, run_id=run_id)
@@ -420,6 +477,10 @@ def run_engine(args: argparse.Namespace) -> int:
                     "metrics_count": len(ff.metrics),
                     "alerts_count": len(ff.alerts),
                     "metrics_alerts_hash": mahash,
+                    "book_metrics_count": len(book_mod.metrics),
+                    "book_events_count": len(book_mod.events),
+                    "book_alerts_count": len(book_mod.alerts),
+                    "book_events_alerts_hash": bhash_book,
                 },
             )
     except Exception as exc:  # noqa: BLE001

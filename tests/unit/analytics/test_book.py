@@ -84,14 +84,16 @@ def test_missing_side_none() -> None:
 
 
 def test_trade_side_exec_ask() -> None:
-    # ΔV=100, last >= prev ask1 → all ask exec
+    # FORMULAS §B5 multi-level: last=101 bounds walk to L1 only → Exec_ask=15
+    # (ΔV=100 but only 15 visible ≤ last_t)
     eb, ea = trade_side_exec(
         prev=PREV,
         last_px=101.0,
         prev_last=100.0,
         delta_vol=100,
+        delta_val=101.0 * 100,
     )
-    assert ea == 100
+    assert ea == 15
     assert eb == 0
 
 

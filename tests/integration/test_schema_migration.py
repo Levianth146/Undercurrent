@@ -129,3 +129,50 @@ def test_schema_f004_metric_alert_config_hash(db_engine: Engine, test_database: 
             )
         ).fetchall()
         assert "config_hash" in {r[0] for r in pk}
+
+
+@pytest.mark.usefixtures("test_database")
+def test_schema_f005_book_event_and_alert_side(db_engine: Engine, test_database: str) -> None:
+    """F005: book_event partition cols + alert.side UNIQUE NULLS NOT DISTINCT."""
+    assert database_name(test_database) == TEST_DB_NAME
+    with db_engine.connect() as conn:
+        becols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='analytics' AND table_name='book_event'"
+                )
+            )
+        }
+        assert "session_date" in becols
+        assert "config_hash" in becols
+        assert "run_id" in becols
+        acols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='analytics' AND table_name='alert'"
+                )
+            )
+        }
+        assert "side" in acols
+        # UNIQUE NULLS NOT DISTINCT (run_id, symbol, alert_type, side, ts, config_hash)
+        uq = conn.execute(
+            text(
+                """
+                SELECT c.conname, pg_get_constraintdef(c.oid)
+                FROM pg_constraint c
+                JOIN pg_class t ON c.conrelid = t.oid
+                JOIN pg_namespace n ON t.relnamespace = n.oid
+                WHERE n.nspname = 'analytics' AND t.relname = 'alert'
+                  AND c.contype = 'u'
+                """
+            )
+        ).fetchall()
+        defs = " ".join(str(r[1]).upper() for r in uq)
+        assert "SIDE" in defs
+        assert "NULLS NOT DISTINCT" in defs or "NULLS NOT DISTINCT" in defs.replace(
+            "  ", " "
+        )

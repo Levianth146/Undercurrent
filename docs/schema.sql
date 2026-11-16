@@ -153,11 +153,16 @@ CREATE TABLE analytics.metric (
 CREATE INDEX ix_metric_session_config ON analytics.metric (session_date, config_hash);
 SELECT create_hypertable('analytics.metric', 'ts', chunk_time_interval => INTERVAL '7 days');
 
-CREATE TABLE analytics.book_event (               -- pull events, sweeps (FORMULAS §B8, §B9)
+CREATE TABLE analytics.book_event (               -- pull/sweep events (FORMULAS §B8, §B9)
     event_id BIGSERIAL, ts TIMESTAMPTZ NOT NULL, symbol TEXT NOT NULL, kind TEXT NOT NULL,
     side TEXT CHECK (side IN ('BID','ASK')), price NUMERIC(18,2), qty BIGINT, details JSONB,
+    session_date DATE NOT NULL,                    -- F005: replace partition
+    config_hash TEXT NOT NULL,
+    run_id TEXT NOT NULL,
     PRIMARY KEY (ts, event_id)
 );
+CREATE INDEX ix_book_event_session_config
+    ON analytics.book_event (session_date, config_hash, run_id);
 SELECT create_hypertable('analytics.book_event', 'ts', chunk_time_interval => INTERVAL '7 days');
 
 CREATE TABLE analytics.alert (
@@ -173,7 +178,8 @@ CREATE TABLE analytics.alert (
     config_hash TEXT NOT NULL,                     -- F004: replace partition (like bars)
     ended_at TIMESTAMPTZ,                          -- F004: class clear / spike point
     parent_alert_id BIGINT REFERENCES analytics.alert(alert_id),
-    UNIQUE (run_id, symbol, alert_type, ts, config_hash)
+    side TEXT CHECK (side IS NULL OR side IN ('BID','ASK')),  -- F005: Module B traps
+    UNIQUE NULLS NOT DISTINCT (run_id, symbol, alert_type, side, ts, config_hash)
 );
 CREATE INDEX ix_alert_day ON analytics.alert (session_date, module, severity);
 CREATE INDEX ix_alert_session_config ON analytics.alert (session_date, config_hash);

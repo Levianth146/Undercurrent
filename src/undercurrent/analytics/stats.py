@@ -71,11 +71,9 @@ def robust_z(
 
     floor = float(s_floor) if s_floor is not None and s_floor > 0.0 else 0.0
     scale = max(mad_term, iqr_term, floor)
-    if scale <= 0.0:
-        # legacy eps path only when no floor requested
-        scale = eps
-        if scale <= 0.0:
-            return None, DEGENERATE_BASELINE
+    # Near-zero IQR/MAD (fp dust) must not produce astronomical z via ÷ε.
+    if scale <= eps:
+        return None, DEGENERATE_BASELINE
     return (x - m) / scale, None
 
 

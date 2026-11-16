@@ -1,4 +1,4 @@
-"""FORMULAS §A10 — alert lifecycle, cooldown, AlertExplanation."""
+"""FORMULAS §A10 / §B11–§B12 — alert lifecycle, cooldown, explanations."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from undercurrent.analytics.book import CENSORED_PHASE, BookSide
 from undercurrent.analytics.foreign_flow import (
     AGGRESSIVE_ACCUMULATION,
     AGGRESSIVE_DISTRIBUTION,
@@ -20,6 +21,12 @@ from undercurrent.analytics.foreign_flow import (
 Severity = Literal["INFO", "WARN", "HIGH"]
 Direction = Literal["BUY", "SELL"]
 
+LIQUIDITY_TRAP = "LIQUIDITY_TRAP"
+TRAP_WORDING_VI = "dấu hiệu thanh khoản ảo"
+ACADEMIC_DISCLAIMER_VI = "Công cụ phân tích học thuật, không phải khuyến nghị đầu tư."
+
+_SEV_RANK = {"INFO": 0, "WARN": 1, "HIGH": 2}
+
 
 class FuturesContext(BaseModel):
     symbol: str | None = None
@@ -29,7 +36,7 @@ class FuturesContext(BaseModel):
 
 
 class AlertExplanation(BaseModel):
-    """contracts/alert-explanation.md — FORMULAS §A10."""
+    """Module A — FORMULAS §A10 / F004 contracts."""
 
     dnfv_vnd: float | None
     z_a: float | None
@@ -53,6 +60,31 @@ class AlertExplanation(BaseModel):
     direction: Direction | None = None
 
 
+class TrapExplanation(BaseModel):
+    """Module B LIQUIDITY_TRAP — specs/005-book-integrity/contracts/alert-explanation.md.
+
+    FORMULAS §B11–§B12. Side casing BID/ASK. Wording never uses spoofing/thao túng.
+    """
+
+    side: str  # BID | ASK
+    z_cr: float | None
+    pull_count_5m: int
+    pull_event_ids: list[int]
+    thin_book_opposite: bool
+    tau_lb: float | None
+    tau_censor: str | None
+    tau_pct90: float | None
+    baseline_n: int
+    baseline_window: str
+    data_time_hcm: str
+    source: str = "NEO"
+    quality_flags: list[str] = Field(default_factory=list)
+    warmup: list[str] = Field(default_factory=list)
+    opposite_alert_id: int | None = None
+    wording: str = TRAP_WORDING_VI
+    disclaimer: str = ACADEMIC_DISCLAIMER_VI
+
+
 @dataclass
 class OpenAlert:
     """In-memory alert; mutated in place; flushed once at end of run."""
@@ -61,10 +93,11 @@ class OpenAlert:
     alert_type: str
     ts: datetime
     severity: Severity
-    explanation: AlertExplanation
+    explanation: AlertExplanation | TrapExplanation
     ended_at: datetime | None = None
     parent_alert_id: int | None = None
     direction: Direction | None = None
+    side: str | None = None  # BID | ASK for Module B; NULL for Module A
 
 
 @dataclass
@@ -96,6 +129,33 @@ def assign_severity(
     if class_direction == "dist" and z_a_day <= -day_z_high:
         return "HIGH"
     if class_direction is None:
+        return "HIGH"
+    return "WARN"
+
+
+def assign_trap_severity(
+    *,
+    warmup: list[str] | None,
+    thin_book_opposite: bool,
+    tau_lb: float | None,
+    tau_pct90: float | None,
+    tau_censor: str | None,
+) -> Severity:
+    """FORMULAS §B11 / §B13 severity for LIQUIDITY_TRAP.
+
+    Default WARN; WARMUP_SAME_SESSION → INFO; HIGH when opposite THIN_BOOK
+    or τ_lb > pct90 (phase-censored τ_lb ≤ pct90 is unknown, not slow).
+    """
+    _ = tau_censor  # documented for callers; ≤ pct90 case never reaches HIGH branch
+    wu = warmup or []
+    if "WARMUP_SAME_SESSION" in wu:
+        return "INFO"
+    if thin_book_opposite:
+        return "HIGH"
+    if tau_lb is not None and tau_pct90 is not None and tau_lb > tau_pct90:
+        # CENSORED_PHASE with τ_lb ≤ pct90 never enters here (unknown, not slow).
+        if tau_censor == CENSORED_PHASE and tau_lb <= tau_pct90:
+            return "WARN"
         return "HIGH"
     return "WARN"
 
@@ -272,6 +332,146 @@ class AlertLifecycle:
         return [AlertEvent("insert", alert)]
 
 
+@dataclass
+class TrapLifecycle:
+    """Per-symbol Module B traps — FORMULAS §B12.
+
+    Keyed by ``(LIQUIDITY_TRAP, side)`` with side BID|ASK.
+    """
+
+    cooldown_min: float
+    by_side: dict[str, OpenAlert] = field(default_factory=dict)
+    all_alerts: list[OpenAlert] = field(default_factory=list)
+    _next_id: int = 1
+
+    def _alloc(self) -> int:
+        i = self._next_id
+        self._next_id += 1
+        return i
+
+    def _side_key(self, side: str | BookSide) -> str:
+        return side.value if isinstance(side, BookSide) else str(side)
+
+    def _in_cooldown(self, last_ts: datetime, now: datetime) -> bool:
+        return now < last_ts + timedelta(minutes=self.cooldown_min)
+
+    def active(self, side: str | BookSide) -> OpenAlert | None:
+        a = self.by_side.get(self._side_key(side))
+        if a is not None and a.ended_at is None:
+            return a
+        return None
+
+    def export(self) -> list[OpenAlert]:
+        return list(self.all_alerts)
+
+    def on_bar(
+        self,
+        *,
+        side: str | BookSide,
+        fire: bool,
+        ts: datetime,
+        explanation: TrapExplanation,
+        severity: Severity,
+    ) -> list[AlertEvent]:
+        """Edge enter / clear / escalate / reopen — FORMULAS §B12."""
+        sk = self._side_key(side)
+        explanation = explanation.model_copy(update={"side": sk})
+        events: list[AlertEvent] = []
+        active = self.active(sk)
+
+        if active is not None and not fire:
+            active.ended_at = ts
+            events.append(AlertEvent("end", active))
+            return events
+
+        if not fire:
+            return events
+
+        if active is not None:
+            prev_rank = _SEV_RANK.get(active.severity, 0)
+            new_rank = _SEV_RANK.get(severity, 0)
+            if new_rank > prev_rank:
+                active.ended_at = ts
+                events.append(AlertEvent("end", active))
+                child = OpenAlert(
+                    alert_id=self._alloc(),
+                    alert_type=LIQUIDITY_TRAP,
+                    ts=ts,
+                    severity=severity,
+                    explanation=explanation,
+                    parent_alert_id=active.alert_id,
+                    side=sk,
+                )
+                self.by_side[sk] = child
+                self.all_alerts.append(child)
+                events.append(AlertEvent("escalate", child))
+                return events
+            active.explanation = explanation
+            active.severity = severity
+            return events
+
+        prev = self.by_side.get(sk)
+        if (
+            prev is not None
+            and prev.ended_at is not None
+            and self._in_cooldown(prev.ts, ts)
+        ):
+            prev.ended_at = None
+            prev.explanation = explanation
+            prev.severity = severity
+            events.append(AlertEvent("reopen", prev))
+            return events
+
+        if prev is not None and prev.ended_at is None:
+            return events
+
+        if prev is not None and self._in_cooldown(prev.ts, ts):
+            return events
+
+        alert = OpenAlert(
+            alert_id=self._alloc(),
+            alert_type=LIQUIDITY_TRAP,
+            ts=ts,
+            severity=severity,
+            explanation=explanation,
+            side=sk,
+        )
+        self.by_side[sk] = alert
+        self.all_alerts.append(alert)
+        events.append(AlertEvent("insert", alert))
+        return events
+
+    def end_phase(self, *, ts: datetime) -> list[AlertEvent]:
+        """CONT phase end — FORMULAS §B12 ENDED_BY_PHASE."""
+        events: list[AlertEvent] = []
+        for _sk, a in list(self.by_side.items()):
+            if a.ended_at is not None:
+                continue
+            a.ended_at = ts
+            if isinstance(a.explanation, TrapExplanation):
+                flags = list(a.explanation.quality_flags)
+                if "ENDED_BY_PHASE" not in flags:
+                    flags.append("ENDED_BY_PHASE")
+                a.explanation = a.explanation.model_copy(update={"quality_flags": flags})
+            events.append(AlertEvent("end", a))
+        return events
+
+    def cross_link_opposites(self) -> None:
+        """Set opposite_alert_id when both BID and ASK traps are open."""
+        bid = self.active("BID")
+        ask = self.active("ASK")
+        if bid is None or ask is None:
+            return
+        if isinstance(bid.explanation, TrapExplanation):
+            bid.explanation = bid.explanation.model_copy(
+                update={"opposite_alert_id": ask.alert_id}
+            )
+        if isinstance(ask.explanation, TrapExplanation):
+            ask.explanation = ask.explanation.model_copy(
+                update={"opposite_alert_id": bid.alert_id}
+            )
+
+
 def alert_to_row(
     alert: OpenAlert,
     *,
@@ -279,6 +479,7 @@ def alert_to_row(
     session_date: Any,
     run_id: str,
     config_hash: str,
+    module: str = "A",
 ) -> dict[str, Any]:
     exp = alert.explanation.model_dump()
     if alert.direction is not None:
@@ -287,13 +488,14 @@ def alert_to_row(
         "ts": alert.ts,
         "session_date": session_date,
         "symbol": symbol,
-        "module": "A",
+        "module": module,
         "alert_type": alert.alert_type,
         "severity": alert.severity,
         "explanation": exp,
         "run_id": run_id,
         "config_hash": config_hash,
         "ended_at": alert.ended_at,
+        "side": alert.side,
         # memory-local ids; remapped to DB serials in replace_alerts_for_config
         "parent_alert_id": alert.parent_alert_id,
         "_local_id": alert.alert_id,
