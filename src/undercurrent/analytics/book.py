@@ -92,6 +92,7 @@ class BookParams:
     cooldown_min: float
     level_size_min_points: int = 300
     level_size_sample_cap: int = 2000
+    stale_book_max_sec: float = 1.0
 
 
 def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
@@ -111,6 +112,7 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
         cooldown_min=float(book["cooldown_min"]),
         level_size_min_points=int(book.get("level_size_min_points", 300)),
         level_size_sample_cap=int(book.get("level_size_sample_cap", 2000)),
+        stale_book_max_sec=float(book.get("stale_book_max_sec", 1.0)),
     )
 
 
@@ -151,6 +153,62 @@ def reservoir_add(
 
 
 WARMUP_SAME_SESSION = "WARMUP_SAME_SESSION"
+STALE_BOOK = "STALE_BOOK"
+
+
+def books_equal(a: BookSnapshot, b: BookSnapshot) -> bool:
+    """Exact L1–L3 price/qty equality (both sides)."""
+    return (
+        [(lv.price, lv.qty) for lv in a.bid[:3]]
+        == [(lv.price, lv.qty) for lv in b.bid[:3]]
+        and [(lv.price, lv.qty) for lv in a.ask[:3]]
+        == [(lv.price, lv.qty) for lv in b.ask[:3]]
+    )
+
+
+def is_stale_book_reversion(
+    prev: BookSnapshot,
+    mid: BookSnapshot,
+    nxt: BookSnapshot,
+    *,
+    prev_ts: datetime,
+    next_ts: datetime,
+    max_sec: float = 1.0,
+) -> bool:
+    """FORMULAS §B8a — A→B→A within ``max_sec`` ⇒ middle B is STALE_BOOK."""
+    dt = (next_ts - prev_ts).total_seconds()
+    if dt < 0 or dt > max_sec:
+        return False
+    if not books_equal(prev, nxt):
+        return False
+    if books_equal(prev, mid):
+        return False
+    return True
+
+
+def level_qty_in_window(
+    snap: BookSnapshot, *, side: BookSide, price: float
+) -> int | None:
+    """Qty at ``price`` if inside visible window; 0 if absent-in-window; None if outside.
+
+    FORMULAS §B6 window: ask ``p ≤ amax``; bid ``p ≥ bmin``.
+    """
+    levels = _levels(snap.ask if side is BookSide.ASK else snap.bid)
+    if not levels:
+        return None
+    for lv in levels:
+        if lv.price == price:
+            return int(lv.qty)
+    if side is BookSide.ASK:
+        amax = max(lv.price for lv in levels)
+        return 0 if price <= amax else None
+    bmin = min(lv.price for lv in levels)
+    return 0 if price >= bmin else None
+
+
+def net_cancel(*, qty0: int, qty_t1: int, exec_sum: int) -> int:
+    """FORMULAS §B8 — NetCancel(p) = q_t0 − q_t1 − Σ Exec over (t0, t1]."""
+    return int(qty0) - int(qty_t1) - int(exec_sum)
 
 
 def trap_fires(*, pull_count: int, z_cr: float | None, params: BookParams) -> bool:
@@ -695,20 +753,26 @@ class WallRegistry:
     def armed_wall(self, side: BookSide, price: float) -> WallState | None:
         return self._armed.get((side, price))
 
+    def armed_walls(self) -> list[WallState]:
+        return list(self._armed.values())
+
 
 def detect_pull(
     *,
     wall: WallState,
     t1: datetime,
-    cancel_sum: int,
+    net_cancel_qty: int,
     dist_t1: int,
     params: BookParams,
 ) -> PullEvent | None:
-    """FORMULAS §B8 — pull when cancel ≥ frac·q0, dist decreased, within pull_max_seconds."""
+    """FORMULAS §B8 — net cancel ≥ frac·q0, dist decreased, within pull_max_seconds.
+
+    Caller must confirm with the next accepted snapshot (level not restored).
+    """
     dt = (t1 - wall.t0).total_seconds()
     if dt < 0 or dt > params.pull_max_seconds:
         return None
-    if cancel_sum < params.pull_removed_frac * wall.qty0:
+    if net_cancel_qty < params.pull_removed_frac * wall.qty0:
         return None
     if dist_t1 >= wall.dist_t0:
         return None
@@ -722,8 +786,13 @@ def detect_pull(
         dist_t0=wall.dist_t0,
         dist_t1=dist_t1,
         dt_seconds=dt,
-        cancel_sum=cancel_sum,
+        cancel_sum=net_cancel_qty,
     )
+
+
+def pull_confirmed(*, q_t1: int, q_next: int) -> bool:
+    """FORMULAS §B8 — next accepted snap does not restore the level above q_t1."""
+    return q_next <= q_t1
 
 
 def is_l1_fully_executed(

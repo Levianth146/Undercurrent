@@ -82,7 +82,7 @@ def test_pull_fires_when_cancel_and_approach() -> None:
     ev = detect_pull(
         wall=wall,
         t1=t1,
-        cancel_sum=800,
+        net_cancel_qty=800,
         dist_t1=1,
         params=params,
     )
@@ -110,7 +110,7 @@ def test_no_pull_if_distance_not_decreased() -> None:
     ev = detect_pull(
         wall=wall,
         t1=t_b + timedelta(seconds=3),
-        cancel_sum=900,
+        net_cancel_qty=900,
         dist_t1=wall.dist_t0,  # not decreased
         params=params,
     )

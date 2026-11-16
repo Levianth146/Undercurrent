@@ -59,7 +59,7 @@ def _run_once() -> str:
             "HPG",
             s,
             ts=t0 + timedelta(seconds=i),
-            phase="CONT",
+            phase="CONT_AM",
             cum_vol=1000 + i,
             cum_val=float((1000 + i) * 21100),
             last=21100.0,
@@ -67,6 +67,7 @@ def _run_once() -> str:
             ceiling=30000.0,
             exchange="HOSE",
         )
+    mod.flush_lookahead()
     bar_ts = t0 + timedelta(minutes=1)
     mod.on_bar("HPG", bar_ts)
     # Futures: metrics ok, no trap

@@ -194,16 +194,16 @@ def render_markdown(
                     "",
                     (
                         "| Mã | PULL BID | PULL ASK | Wall BID | Wall ASK "
-                        "| Why BID | Why ASK |"
+                        "| Why BID | Why ASK | STALE_BOOK |"
                     ),
-                    "|---|---|---|---|---|---|---|",
+                    "|---|---|---|---|---|---|---|---|",
                 ]
             )
             for d in pull_diagnostics:
                 lines.append(
                     f"| {d.get('symbol')} | {d.get('pulls_bid')} | {d.get('pulls_ask')} | "
                     f"{d.get('wall_candidates_bid')} | {d.get('wall_candidates_ask')} | "
-                    f"{d.get('why_bid')} | {d.get('why_ask')} |"
+                    f"{d.get('why_bid')} | {d.get('why_ask')} | {d.get('stale_book', 0)} |"
                 )
     else:
         lines.append("| event_id | Mã | Side | t0 | qty_vnd | dist_before | dist_after |")
@@ -215,6 +215,22 @@ def render_markdown(
                 f"{det.get('t0', p.get('ts'))} | {det.get('qty_vnd')} | "
                 f"{det.get('distance_ticks_before')} | {det.get('distance_ticks_after')} |"
             )
+    if pull_diagnostics:
+        stale_total = sum(int(d.get("stale_book") or 0) for d in pull_diagnostics)
+        lines.extend(
+            [
+                "",
+                f"## STALE_BOOK (FORMULAS §B8a) — tổng {stale_total}",
+                "",
+            ]
+        )
+        if stale_total:
+            lines.append("| Mã | STALE_BOOK |")
+            lines.append("|---|---|")
+            for d in pull_diagnostics:
+                n = int(d.get("stale_book") or 0)
+                if n:
+                    lines.append(f"| {d.get('symbol')} | {n} |")
     lines.append("")
     return "\n".join(lines)
 
@@ -311,6 +327,8 @@ def build_payload(
             drow["wall_candidates_ask"] = dg.get("wall_candidates_ask")
             drow["why_bid"] = dg.get("why_bid")
             drow["why_ask"] = dg.get("why_ask")
+            drow["stale_book"] = dg.get("stale_book", 0)
+    stale_total = sum(int(d.get("stale_book") or 0) for d in (pull_diagnostics or []))
     return {
         "session_date": session_date,
         "disclaimer": DISCLAIMER,
@@ -320,6 +338,7 @@ def build_payload(
         "validated_traps": validated,
         "pulls": pulls,
         "pull_diagnostics": list(pull_diagnostics or []),
+        "stale_book_total": stale_total,
         "day_table": sorted(by_sym.values(), key=lambda r: str(r["symbol"])),
     }
 

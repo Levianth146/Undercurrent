@@ -427,6 +427,9 @@ def run_engine(args: argparse.Namespace) -> int:
             )
         pulls_n = sum(1 for e in book_mod.events if e.get("kind") == "PULL")
         print(f"module_b_pulls={pulls_n}")
+        stale = book_mod.stale_book_counts()
+        stale_n = sum(stale.values())
+        print(f"module_b_stale_book={stale_n} symbols={len(stale)}")
     except Exception as exc:  # noqa: BLE001
         print(f"book_report warning: {exc}", file=sys.stderr)
 

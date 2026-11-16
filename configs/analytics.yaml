@@ -27,6 +27,8 @@ book:                    # FORMULAS §B
   # Level-size baseline cold-start: min sample before pct90; reservoir cap (memory bound)
   level_size_min_points: 300
   level_size_sample_cap: 2000
+  # FORMULAS §B8a: A→B→A reversion window (seconds) for STALE_BOOK
+  stale_book_max_sec: 1.0
   pull_removed_frac: 0.8
   pull_max_seconds: 60
   trap_window_min: 5

@@ -105,6 +105,7 @@ def test_sweep_event_has_price_and_bronze_refs() -> None:
         exchange="HOSE",
         bronze_ref={"file": "f.zst", "seq": 3},
     )
+    mod.flush_lookahead()
     sweeps = [e for e in mod.events if e["kind"] == "SWEEP"]
     assert sweeps, "expected at least one SWEEP"
     ev = sweeps[0]

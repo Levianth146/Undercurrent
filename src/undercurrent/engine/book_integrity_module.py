@@ -34,6 +34,7 @@ from undercurrent.analytics.book import (
     B_ZCR_BID,
     CENSORED_CAP,
     CENSORED_PHASE,
+    STALE_BOOK,
     WARMUP_SAME_SESSION,
     BookLevel,
     BookParams,
@@ -41,6 +42,7 @@ from undercurrent.analytics.book import (
     BookSnapshot,
     PullEvent,
     WallRegistry,
+    WallState,
     attribute_exec,
     book_interval_valid,
     book_params_from_cfg,
@@ -49,9 +51,13 @@ from undercurrent.analytics.book import (
     depth_shares,
     depth_vnd,
     detect_pull,
+    is_stale_book_reversion,
     is_sweep,
+    level_qty_in_window,
+    net_cancel,
     obi,
     ofi_l1_l3,
+    pull_confirmed,
     removed_depth_per_level,
     snap_level_qtys,
     spread_ticks,
@@ -123,7 +129,34 @@ class _OpenSweep:
 
 
 @dataclass
+class _PendingPull:
+    wall: WallState
+    t1: datetime
+    q_t1: int
+    dist_t1: int
+    net_cancel_qty: int
+    bronze_refs: list[dict[str, Any]]
+
+
+@dataclass
+class _Lookahead:
+    snap: BookSnapshot
+    ts: datetime
+    phase: str
+    cum_vol: int | None
+    cum_val: float | None
+    last: float | None
+    floor: float
+    ceiling: float
+    exchange: str
+    bronze_ref: dict[str, Any] | None
+    bronze_refs: list[dict[str, Any]] | None
+    prev_last: float | None
+
+
+@dataclass
 class _BarAcc:
+
     cancel_bid: int = 0
     cancel_ask: int = 0
     depth_bid_prev: int = 0
@@ -154,7 +187,9 @@ class SymbolBState:
     traps: TrapLifecycle | None = None
     bar_acc: _BarAcc = field(default_factory=_BarAcc)
     pulls: list[tuple[int, PullEvent]] = field(default_factory=list)
-    cancel_at_wall: dict[tuple[BookSide, float], int] = field(default_factory=dict)
+    exec_at_wall: dict[tuple[BookSide, float], int] = field(default_factory=dict)
+    pending_pulls: list[_PendingPull] = field(default_factory=list)
+    stale_book_n: int = 0
     cr_history_bid: list[float] = field(default_factory=list)
     cr_history_ask: list[float] = field(default_factory=list)
     last_thin_bid: bool = False
@@ -185,6 +220,7 @@ class BookIntegrityModule:
     alerts: list[dict[str, Any]] = field(default_factory=list)
     _next_event_id: int = 1
     _params: BookParams | None = None
+    _lookahead: dict[str, _Lookahead] = field(default_factory=dict)
 
     def params(self) -> BookParams:
         if self._params is None:
@@ -262,9 +298,11 @@ class BookIntegrityModule:
     def summary_line(self) -> str:
         counts = self.event_counts()
         parts = ",".join(f"{k}={v}" for k, v in sorted(counts.items())) or "-"
+        stale_n = sum(self.stale_book_counts().values())
         return (
             f"module_b_sanity metrics={len(self.metrics)} events={len(self.events)} "
-            f"alerts={len(self.alerts)} by_kind_side=[{parts}]"
+            f"alerts={len(self.alerts)} by_kind_side=[{parts}] "
+            f"{STALE_BOOK}={stale_n}"
         )
 
     def pull_diagnostics(self) -> list[dict[str, Any]]:
@@ -293,6 +331,7 @@ class BookIntegrityModule:
                         if walls
                         else "no baseline yet"
                     ),
+                    "stale_book": st.stale_book_n,
                 }
             )
         return rows
@@ -348,7 +387,152 @@ class BookIntegrityModule:
         bronze_refs: list[dict[str, Any]] | None = None,
         prev_last: float | None = None,
     ) -> None:
-        """FORMULAS §B5–§B9 — in-memory only; events for equities; no 1s metric rows."""
+        """FORMULAS §B5–§B9 with §B8a one-snapshot look-ahead for STALE_BOOK."""
+        ok, _flags = book_interval_valid(snap, phase=phase)
+        if not ok:
+            return
+        pend = self._lookahead.get(symbol)
+        incoming = _Lookahead(
+            snap=snap,
+            ts=ts,
+            phase=phase,
+            cum_vol=cum_vol,
+            cum_val=cum_val,
+            last=last,
+            floor=floor,
+            ceiling=ceiling,
+            exchange=exchange,
+            bronze_ref=bronze_ref,
+            bronze_refs=bronze_refs,
+            prev_last=prev_last,
+        )
+        if pend is None:
+            self._lookahead[symbol] = incoming
+            return
+        st = self._state(symbol)
+        p = self.params()
+        # Look-ahead: if last_accepted A == incoming C and pend B differs within window → drop B
+        if (
+            st.last_snap is not None
+            and st.last_ts is not None
+            and is_stale_book_reversion(
+                st.last_snap,
+                pend.snap,
+                incoming.snap,
+                prev_ts=st.last_ts,
+                next_ts=incoming.ts,
+                max_sec=p.stale_book_max_sec,
+            )
+        ):
+            st.stale_book_n += 1
+            self._lookahead[symbol] = incoming
+            return
+        self._process_accepted(
+            symbol,
+            pend.snap,
+            ts=pend.ts,
+            phase=pend.phase,
+            cum_vol=pend.cum_vol,
+            cum_val=pend.cum_val,
+            last=pend.last,
+            floor=pend.floor,
+            ceiling=pend.ceiling,
+            exchange=pend.exchange,
+            bronze_ref=pend.bronze_ref,
+            bronze_refs=pend.bronze_refs,
+            prev_last=pend.prev_last,
+        )
+        self._lookahead[symbol] = incoming
+
+    def flush_lookahead(self) -> None:
+        """Process buffered snaps (end of stream / before bars). No further STALE look-ahead."""
+        for symbol, pend in list(self._lookahead.items()):
+            self._process_accepted(
+                symbol,
+                pend.snap,
+                ts=pend.ts,
+                phase=pend.phase,
+                cum_vol=pend.cum_vol,
+                cum_val=pend.cum_val,
+                last=pend.last,
+                floor=pend.floor,
+                ceiling=pend.ceiling,
+                exchange=pend.exchange,
+                bronze_ref=pend.bronze_ref,
+                bronze_refs=pend.bronze_refs,
+                prev_last=pend.prev_last,
+            )
+        self._lookahead.clear()
+
+    def stale_book_counts(self) -> dict[str, int]:
+        """Per-symbol STALE_BOOK counts (equities; report / DQ)."""
+        return {
+            sym: st.stale_book_n
+            for sym, st in sorted(self._states.items())
+            if st.stale_book_n > 0 and is_equity_symbol(sym)
+        }
+
+    def _emit_pull(
+        self,
+        *,
+        symbol: str,
+        st: SymbolBState,
+        pull: PullEvent,
+        ts: datetime,
+        bronze_refs: list[dict[str, Any]],
+    ) -> None:
+        eid = self._alloc_event()
+        st.pulls.append((eid, pull))
+        if pull.side is BookSide.BID:
+            st.bar_acc.pull_count_bid += 1
+        else:
+            st.bar_acc.pull_count_ask += 1
+        details: dict[str, Any] = {
+            "dt": pull.dt_seconds,
+            "qty_vnd": pull.qty_vnd,
+            "distance_ticks_before": pull.dist_t0,
+            "distance_ticks_after": pull.dist_t1,
+            "t0": pull.t0.isoformat(),
+            "t1": pull.t1.isoformat(),
+            "net_cancel": pull.cancel_sum,
+            "bronze_refs": list(bronze_refs),
+        }
+        if st.walls is not None and st.walls.level_size_warmup:
+            details["warmup"] = [WARMUP_SAME_SESSION]
+        self.events.append(
+            {
+                "event_id": eid,
+                "ts": ts,
+                "symbol": symbol,
+                "kind": "PULL",
+                "side": pull.side.value,
+                "price": pull.price,
+                "qty": pull.qty,
+                "details": details,
+                "session_date": self.session_date,
+                "config_hash": self.config_hash,
+                "run_id": self.run_id,
+            }
+        )
+
+    def _process_accepted(
+        self,
+        symbol: str,
+        snap: BookSnapshot,
+        *,
+        ts: datetime,
+        phase: str,
+        cum_vol: int | None,
+        cum_val: float | None,
+        last: float | None,
+        floor: float,
+        ceiling: float,
+        exchange: str = "HOSE",
+        bronze_ref: dict[str, Any] | None = None,
+        bronze_refs: list[dict[str, Any]] | None = None,
+        prev_last: float | None = None,
+    ) -> None:
+        """FORMULAS §B5–§B9 on one accepted (non-STALE_BOOK) snapshot."""
         ok, flags = book_interval_valid(snap, phase=phase)
         if not ok:
             return
@@ -364,7 +548,6 @@ class BookIntegrityModule:
             )
         )
 
-        # In-memory last snapshot metrics (bar flush only)
         st_ticks = spread_ticks(snap, tick_size=tick)
         dv = depth_vnd(snap)
         st.bar_acc.last_spread = st_ticks
@@ -427,76 +610,96 @@ class BookIntegrityModule:
                 st.bar_acc.ambiguous_n += 1
                 flags = list(flags) + [AMBIGUOUS_EXEC]
 
-            # Pulls + sweeps: equities only
-            # Order: (a) cancels already computed; (b) detect_pull vs walls as of t-1;
-            # (c) walls.on_snapshot(t) to arm/drop. A wall gone at t is still checked at t.
             if equity:
                 assert st.walls is not None
-                for side, cancel_m in (
-                    (BookSide.BID, cancel_bid_m),
-                    (BookSide.ASK, cancel_ask_m),
+                # Accumulate Σ Exec at armed walls over (t0, t]
+                for side, emap in (
+                    (BookSide.BID, attr.exec_bid),
+                    (BookSide.ASK, attr.exec_ask),
                 ):
-                    for price, cqty in cancel_m.items():
-                        if cqty <= 0:
+                    for price, eqty in emap.items():
+                        if eqty <= 0:
+                            continue
+                        wall = st.walls.armed_wall(side, price)
+                        if wall is None or ts <= wall.t0:
                             continue
                         key = (side, price)
-                        wall = st.walls.armed_wall(side, price)
-                        if wall is None:
-                            continue
-                        # cancel_at_wall sums only over (t0, t1] — skip the arming snap
-                        if ts <= wall.t0:
-                            continue
-                        st.cancel_at_wall[key] = st.cancel_at_wall.get(key, 0) + cqty
-                        st.walls.note_cancel_touch(side, price)
-                        if side is BookSide.BID and snap.bid:
-                            best = snap.bid[0].price
-                        elif side is BookSide.ASK and snap.ask:
-                            best = snap.ask[0].price
-                        else:
-                            best = price
-                        dist1 = ticks_between(
-                            _tick_exchange(exchange), price, best, config=cfg
+                        st.exec_at_wall[key] = st.exec_at_wall.get(key, 0) + int(eqty)
+
+                # Confirm pending pulls with this snap as t1+1
+                still_pending: list[_PendingPull] = []
+                for pend_p in st.pending_pulls:
+                    q_next = level_qty_in_window(
+                        snap, side=pend_p.wall.side, price=pend_p.wall.price
+                    )
+                    if q_next is None:
+                        continue
+                    if pull_confirmed(q_t1=pend_p.q_t1, q_next=q_next):
+                        pull = PullEvent(
+                            side=pend_p.wall.side,
+                            price=pend_p.wall.price,
+                            t0=pend_p.wall.t0,
+                            t1=pend_p.t1,
+                            qty=pend_p.wall.qty0,
+                            qty_vnd=pend_p.wall.price * pend_p.wall.qty0,
+                            dist_t0=pend_p.wall.dist_t0,
+                            dist_t1=pend_p.dist_t1,
+                            dt_seconds=(pend_p.t1 - pend_p.wall.t0).total_seconds(),
+                            cancel_sum=pend_p.net_cancel_qty,
                         )
-                        pull = detect_pull(
-                            wall=wall,
-                            t1=ts,
-                            cancel_sum=st.cancel_at_wall[key],
-                            dist_t1=dist1,
-                            params=p,
+                        self._emit_pull(
+                            symbol=symbol,
+                            st=st,
+                            pull=pull,
+                            ts=pend_p.t1,
+                            bronze_refs=pend_p.bronze_refs,
                         )
-                        if pull is not None:
-                            eid = self._alloc_event()
-                            st.pulls.append((eid, pull))
-                            if side is BookSide.BID:
-                                st.bar_acc.pull_count_bid += 1
-                            else:
-                                st.bar_acc.pull_count_ask += 1
-                            details: dict[str, Any] = {
-                                "dt": pull.dt_seconds,
-                                "qty_vnd": pull.qty_vnd,
-                                "distance_ticks_before": pull.dist_t0,
-                                "distance_ticks_after": pull.dist_t1,
-                                "t0": pull.t0.isoformat(),
-                                "t1": pull.t1.isoformat(),
-                                "bronze_refs": list(interval_refs),
-                            }
-                            if st.walls.level_size_warmup:
-                                details["warmup"] = [WARMUP_SAME_SESSION]
-                            self.events.append(
-                                {
-                                    "event_id": eid,
-                                    "ts": ts,
-                                    "symbol": symbol,
-                                    "kind": "PULL",
-                                    "side": side.value,
-                                    "price": pull.price,
-                                    "qty": pull.qty,
-                                    "details": details,
-                                    "session_date": self.session_date,
-                                    "config_hash": self.config_hash,
-                                    "run_id": self.run_id,
-                                }
+                    # else restored → drop candidate
+                st.pending_pulls = still_pending
+
+                # Net-cancel pull candidates vs walls armed as of t−1 (before wall update)
+                pending_keys = {(pp.wall.side, pp.wall.price) for pp in st.pending_pulls}
+                for wall in st.walls.armed_walls():
+                    key = (wall.side, wall.price)
+                    if ts <= wall.t0 or key in pending_keys:
+                        continue
+                    q_t1 = level_qty_in_window(snap, side=wall.side, price=wall.price)
+                    if q_t1 is None:
+                        continue
+                    nc = net_cancel(
+                        qty0=wall.qty0,
+                        qty_t1=q_t1,
+                        exec_sum=st.exec_at_wall.get(key, 0),
+                    )
+                    if nc > 0:
+                        st.walls.note_cancel_touch(wall.side, wall.price)
+                    if wall.side is BookSide.BID and snap.bid:
+                        best = snap.bid[0].price
+                    elif wall.side is BookSide.ASK and snap.ask:
+                        best = snap.ask[0].price
+                    else:
+                        best = wall.price
+                    dist1 = ticks_between(
+                        _tick_exchange(exchange), wall.price, best, config=cfg
+                    )
+                    cand = detect_pull(
+                        wall=wall,
+                        t1=ts,
+                        net_cancel_qty=nc,
+                        dist_t1=dist1,
+                        params=p,
+                    )
+                    if cand is not None:
+                        st.pending_pulls.append(
+                            _PendingPull(
+                                wall=wall,
+                                t1=ts,
+                                q_t1=q_t1,
+                                dist_t1=dist1,
+                                net_cancel_qty=nc,
+                                bronze_refs=list(interval_refs),
                             )
+                        )
 
                 wall_upd = st.walls.on_snapshot(
                     snap,
@@ -507,9 +710,10 @@ class BookIntegrityModule:
                     config=cfg,
                 )
                 for key in wall_upd.newly_armed:
-                    st.cancel_at_wall[key] = 0
+                    st.exec_at_wall[key] = 0
                 for key in wall_upd.dropped:
-                    st.cancel_at_wall.pop(key, None)
+                    # Keep pending_pulls: disappearance at t1 is what §B8 confirms next
+                    st.exec_at_wall.pop(key, None)
 
                 for side, emap in (
                     (BookSide.BID, attr.exec_bid),
@@ -544,7 +748,6 @@ class BookIntegrityModule:
             for sw in st.open_sweeps:
                 if sw.closed_at is not None:
                     continue
-                # First recovery opportunity is strictly after sweep time t
                 if ts <= sw.t0:
                     still_open.append(sw)
                     continue
@@ -610,11 +813,10 @@ class BookIntegrityModule:
                 snap, ts=ts, exchange=exchange, floor=floor, ceiling=ceiling, config=cfg
             )
             for key in wall_upd.newly_armed:
-                st.cancel_at_wall[key] = 0
+                st.exec_at_wall[key] = 0
             for key in wall_upd.dropped:
-                st.cancel_at_wall.pop(key, None)
+                st.exec_at_wall.pop(key, None)
 
-        # Same-session level-size cold-start: ingest this snap for thresholds at u > t
         if equity and st.walls is not None and st.walls.level_size_warmup:
             seed = sum(ord(c) for c in symbol)
             st.walls.ingest_level_sizes(snap_level_qtys(snap), rng_seed=seed)
@@ -908,11 +1110,13 @@ class BookIntegrityModule:
         self.alerts = [r for r in self.alerts if r.get("symbol") != symbol] + rows
 
     def process_bars(self, bars: Sequence[BarRow]) -> None:
+        self.flush_lookahead()
         for bar in bars:
             if bar.bar_sec != 60:
                 continue
             self.on_bar(bar.symbol, bar.bar_end, bar=bar)
 
     def end_session_phase(self, *, ts: datetime) -> None:
+        self.flush_lookahead()
         for sym, _st in self._states.items():
             self.on_bar(sym, ts, ended_by_phase=True)

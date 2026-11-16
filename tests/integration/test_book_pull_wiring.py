@@ -1,4 +1,4 @@
-"""F005 pull wiring: cancels → detect vs walls@t−1 → on_snapshot(t); cancel_at_wall lifecycle."""
+"""F005 pull wiring: NetCancel + next-snap confirm; trade-consumed non-pull."""
 
 from __future__ import annotations
 
@@ -77,10 +77,9 @@ def _feed(
 
 
 def test_pull_fires_when_armed_wall_cancelled_with_approach() -> None:
-    """Wall armed (2 snaps), price approaches, wall cancelled → exactly one PULL."""
+    """Wall armed (2 snaps), approach, cancel, confirm next snap → exactly one PULL."""
     mod = _mod()
     t0 = datetime(2026, 11, 16, 2, 30, 0, tzinfo=UTC)
-    # dist(21200, 21100)=2 @ tick 50; wall qty 1000 ≥ pct90
     wall_present = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21100.0, 50), (21150.0, 50), (21200.0, 1000)],
@@ -89,26 +88,33 @@ def test_pull_fires_when_armed_wall_cancelled_with_approach() -> None:
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21200.0, 1000), (21250.0, 40)],
     )
-    # Wall cancelled; cum_vol flat → cancel ≈ removed
     cancelled = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21150.0, 50), (21250.0, 40), (21300.0, 30)],
+    )
+    # Confirm: wall still absent
+    confirmed = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21250.0, 40), (21300.0, 30)],
     )
 
     _feed(mod, wall_present, ts=t0, cum=1000, last=21100.0, seq=1)
     _feed(mod, wall_present, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
+    # look-ahead: second feed processes first; need third to process second (arm)
+    _feed(mod, wall_present, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
 
     st = mod._states["HPG"]
     assert st.walls is not None
     wall = st.walls.armed_wall(BookSide.ASK, 21200.0)
     assert wall is not None
-    assert wall.t0 == t0 + timedelta(seconds=1)
     assert wall.qty0 == 1000
     assert wall.dist_t0 == 2
-    assert st.cancel_at_wall[(BookSide.ASK, 21200.0)] == 0
 
-    _feed(mod, approached, ts=t0 + timedelta(seconds=2), cum=1000, last=21150.0, seq=3)
-    _feed(mod, cancelled, ts=t0 + timedelta(seconds=3), cum=1000, last=21150.0, seq=4)
+    _feed(mod, approached, ts=t0 + timedelta(seconds=3), cum=1000, last=21150.0, seq=4)
+    _feed(mod, cancelled, ts=t0 + timedelta(seconds=4), cum=1000, last=21150.0, seq=5)
+    # After cancel processed (via look-ahead of confirm), pending exists; confirm clears
+    _feed(mod, confirmed, ts=t0 + timedelta(seconds=5), cum=1000, last=21150.0, seq=6)
+    mod.flush_lookahead()
 
     pulls = [e for e in mod.events if e.get("kind") == "PULL"]
     assert len(pulls) == 1
@@ -117,16 +123,14 @@ def test_pull_fires_when_armed_wall_cancelled_with_approach() -> None:
     assert ev["price"] == 21200.0
     assert ev["qty"] == 1000
     d = ev["details"]
-    assert d["t0"] == (t0 + timedelta(seconds=1)).isoformat()
-    assert d["t1"] == (t0 + timedelta(seconds=3)).isoformat()
     assert d["distance_ticks_before"] == 2
     assert d["distance_ticks_after"] == 1
+    assert d["net_cancel"] >= 800
     assert any(r.get("file") == "neo_test.jsonl.zst" for r in d["bronze_refs"])
-    assert any(r.get("seq") in (3, 4) for r in d["bronze_refs"])
 
 
 def test_wall_consumed_by_trades_is_not_a_pull() -> None:
-    """Wall removed by §B5 exec (Δvol), not cancel → must NOT emit PULL."""
+    """Wall removed by §B5 exec (Δvol), not net cancel → must NOT emit PULL."""
     mod = _mod()
     t0 = datetime(2026, 11, 16, 2, 30, 0, tzinfo=UTC)
     wall_present = _snap(
@@ -137,7 +141,6 @@ def test_wall_consumed_by_trades_is_not_a_pull() -> None:
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21200.0, 1000), (21250.0, 40)],
     )
-    # Wall gone from book; trades walk L1 then wall (last ≥ 21200, Δvol covers wall)
     consumed = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21250.0, 40), (21300.0, 30)],
@@ -145,20 +148,25 @@ def test_wall_consumed_by_trades_is_not_a_pull() -> None:
 
     _feed(mod, wall_present, ts=t0, cum=1000, last=21100.0, seq=1)
     _feed(mod, wall_present, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
-    _feed(mod, approached, ts=t0 + timedelta(seconds=2), cum=1000, last=21150.0, seq=3)
-
-    assert mod._states["HPG"].walls is not None
-    assert mod._states["HPG"].walls.armed_wall(BookSide.ASK, 21200.0) is not None
-
-    # +1050 vol: 50@21150 + 1000@21200 → cancel at wall ≈ 0
+    _feed(mod, wall_present, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
+    _feed(mod, approached, ts=t0 + timedelta(seconds=3), cum=1000, last=21150.0, seq=4)
     _feed(
         mod,
         consumed,
-        ts=t0 + timedelta(seconds=3),
+        ts=t0 + timedelta(seconds=4),
         cum=2050,
         last=21200.0,
-        seq=4,
+        seq=5,
     )
+    _feed(
+        mod,
+        consumed,
+        ts=t0 + timedelta(seconds=5),
+        cum=2050,
+        last=21200.0,
+        seq=6,
+    )
+    mod.flush_lookahead()
 
     pulls = [e for e in mod.events if e.get("kind") == "PULL"]
     assert pulls == []

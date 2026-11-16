@@ -1,10 +1,16 @@
-"""book_inspect window rendering smoke."""
+"""book_inspect window rendering smoke + report fallback."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
-from undercurrent.analytics.book_inspect import inspect_event, render_snapshot_table
+from undercurrent.analytics.book_inspect import (
+    _load_event_from_report,
+    inspect_event,
+    render_snapshot_table,
+)
 
 
 def test_inspect_event_window_table() -> None:
@@ -41,3 +47,22 @@ def test_inspect_event_window_table() -> None:
     assert "time_hcm" in md
     assert "100×10" in md or "100" in md
     assert render_snapshot_table(snaps).startswith("| time_hcm")
+
+
+def test_load_event_from_report_json(tmp_path: Path) -> None:
+    payload = {
+        "pulls": [
+            {
+                "event_id": 222,
+                "symbol": "FPT",
+                "kind": "PULL",
+                "side": "ASK",
+                "details": {"t0": "2026-11-16T09:19:39+07:00", "t1": "2026-11-16T09:20:29+07:00"},
+            }
+        ]
+    }
+    (tmp_path / "2026-11-16.json").write_text(json.dumps(payload), encoding="utf-8")
+    ev = _load_event_from_report("2026-11-16", 222, report_dir=tmp_path)
+    assert ev is not None
+    assert ev["symbol"] == "FPT"
+    assert _load_event_from_report("2026-11-16", 999, report_dir=tmp_path) is None
