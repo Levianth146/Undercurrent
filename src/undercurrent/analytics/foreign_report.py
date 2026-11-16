@@ -103,6 +103,21 @@ def _render_md(payload: dict[str, Any], rankings: dict[str, list[dict[str, Any]]
     for k, v in payload["alert_counts"].items():
         lines.append(f"- {k}: {v}")
     lines.append("")
+    sanity = payload.get("sanity") or {}
+    if sanity:
+        lines.append("## Sanity (Module A)")
+        lines.append("")
+        lines.append(f"- Tổng cảnh báo: {sanity.get('alerts_total')}")
+        lines.append(f"- max |zA|: {sanity.get('max_abs_z')}")
+        lines.append(f"- max S⁺: {sanity.get('max_s_pos')}")
+        lines.append(f"- max S⁻: {sanity.get('max_s_neg')}")
+        lines.append("- Cảnh báo / mã:")
+        for sym, n in sorted(
+            (sanity.get("alerts_per_symbol") or {}).items(),
+            key=lambda kv: (-kv[1], kv[0]),
+        ):
+            lines.append(f"  - {sym}: {n}")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -113,9 +128,10 @@ def _ranking_from_db(session_date: str, as_of: datetime) -> list[dict[str, Any]]
         rows = conn.execute(
             text(
                 """
-                SELECT DISTINCT ON (symbol) symbol, name, value, details, ts
+                SELECT DISTINCT ON (symbol, name) symbol, name, value, details, ts
                 FROM analytics.metric
-                WHERE session_date = :d AND ts <= :t AND name IN ('A.cusum_pos','A.cusum_neg','A.z')
+                WHERE session_date = :d AND ts <= :t
+                  AND name IN ('A.cusum_pos','A.cusum_neg','A.z')
                 ORDER BY symbol, name, ts DESC
                 """
             ),
@@ -129,7 +145,11 @@ def _ranking_from_db(session_date: str, as_of: datetime) -> list[dict[str, Any]]
         if isinstance(det, str):
             det = json.loads(det)
         s["class"] = det.get("class")
-        s["warmup"] = bool(det.get("warmup"))
+        wu = det.get("warmup") or []
+        if isinstance(wu, list):
+            s["warmup"] = "WARMUP_SAME_SESSION" in wu
+        else:
+            s["warmup"] = bool(wu)
     from undercurrent.analytics.foreign_flow import RankRow, rank_equities
 
     ranked = rank_equities(
@@ -158,7 +178,54 @@ def _ranking_from_db(session_date: str, as_of: datetime) -> list[dict[str, Any]]
     ]
 
 
-def run_report(args: argparse.Namespace) -> int:
+def _sanity_from_db(session_date: str) -> dict[str, Any]:
+    eng = make_engine()
+    with eng.connect() as conn:
+        alerts = conn.execute(
+            text(
+                "SELECT symbol FROM analytics.alert "
+                "WHERE session_date = :d AND module = 'A'"
+            ),
+            {"d": session_date},
+        ).fetchall()
+        zs = conn.execute(
+            text(
+                "SELECT MAX(ABS(value)) FROM analytics.metric "
+                "WHERE session_date = :d AND name = 'A.z' AND value IS NOT NULL"
+            ),
+            {"d": session_date},
+        ).scalar()
+        sp = conn.execute(
+            text(
+                "SELECT MAX(value) FROM analytics.metric "
+                "WHERE session_date = :d AND name = 'A.cusum_pos'"
+            ),
+            {"d": session_date},
+        ).scalar()
+        sn = conn.execute(
+            text(
+                "SELECT MAX(value) FROM analytics.metric "
+                "WHERE session_date = :d AND name = 'A.cusum_neg'"
+            ),
+            {"d": session_date},
+        ).scalar()
+    per: dict[str, int] = {}
+    for (sym,) in alerts:
+        per[str(sym)] = per.get(str(sym), 0) + 1
+    return {
+        "alerts_total": len(alerts),
+        "alerts_per_symbol": per,
+        "max_abs_z": float(zs or 0.0),
+        "max_s_pos": float(sp or 0.0),
+        "max_s_neg": float(sn or 0.0),
+    }
+
+
+def run_report(
+    args: argparse.Namespace,
+    *,
+    sanity: dict[str, Any] | None = None,
+) -> int:
     try:
         d = date.fromisoformat(args.date)
     except ValueError:
@@ -167,6 +234,7 @@ def run_report(args: argparse.Namespace) -> int:
     if payload is None:
         print("no Module A metrics for date", file=sys.stderr)
         return 3
+    payload["sanity"] = sanity or _sanity_from_db(args.date)
     times = list(FIXED_TIMES)
     if args.at:
         times.append(args.at)

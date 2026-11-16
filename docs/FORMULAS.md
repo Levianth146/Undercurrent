@@ -38,11 +38,17 @@ Bars on a fixed grid of length Δ ∈ {15 s, 60 s}, aligned to the local clock, 
 
 ### §0.5 Robust statistics (pure functions in `analytics/stats.py`)
 - `median`, `MAD(x) = median(|x − median(x)|)`.
-- **Robust z**: `rz(x | S) = (x − median(S)) / (1.4826 · MAD(S) + ε)`. (Equivalent to the 0.6745 form.)
-- Fallback when `MAD(S) = 0`: `rz = (x − median(S)) / (IQR(S)/1.349 + ε)`; if IQR also 0 → None + flag `DEGENERATE_BASELINE`.
+- **Robust z**: `rz(x | S) = (x − median(S)) / scale`, where
+  `scale = max(1.4826·MAD(S), IQR(S)/1.349[, s_floor])` when MAD or IQR > 0.
+  If MAD and IQR are both 0 → None + flag `DEGENERATE_BASELINE` (never divide by ε alone).
+- Optional domain **scale floor** `s_floor` (Module A: `s_floor_vnd`, default 50e6 VND)
+  enters the `max(...)` above so quiet baselines cannot inflate |z| unboundedly.
 - Minimum baseline size `n_min = 30` points, else None + flag `INSUFFICIENT_BASELINE`.
 - **Empirical percentile**: `pct(x | S) = (#{s < x} + 0.5·#{s = x}) / |S|`.
-- **CUSUM** on standardized `z_b` (reset at session start): `S⁺_b = max(0, S⁺_{b−1} + z_b − k)`, `S⁻_b = max(0, S⁻_{b−1} − z_b − k)`; defaults `k = 0.5`, `h = 4.0`. A run starts when S goes from 0 to >0.
+- **CUSUM** on standardized `z_b` (reset at session start): winsorize
+  `z̃_b = clip(z_b, ±z_clip)` (default `z_clip = 5`; Hawkins & Olwell 1998 robust CUSUM),
+  then `S⁺_b = max(0, S⁺_{b−1} + z̃_b − k)`, `S⁻_b = max(0, S⁻_{b−1} − z̃_b − k)`;
+  defaults `k = 0.5`, `h = 4.0`. A run starts when S goes from 0 to >0.
 - **EWMA** (display only): `μ_b = λx_b + (1−λ)μ_{b−1}`.
 
 ### §0.6 Time-of-day baseline
@@ -64,9 +70,18 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   `ΔNFV_b = ΔFB_b − ΔFS_b`. Negative increments of cumulative volume fields ⇒
   DQ `CUM_RESET` and the affected bar increment is None (not clamped to 0).
 - §A2 Foreign share of trading: `FShare_b = (ΔFB_b + ΔFS_b) / (val_b + ε)`; None if `val_b = 0`.
-- §A3 Flow surprise: `zA_b = rz(ΔNFV_b | Baseline(ΔNFV, slot))`.
-- §A4 Persistence: CUSUM on `zA_b` → `S⁺, S⁻`. Accumulation run when `S⁺ > h`; distribution when `S⁻ > h`.
-- §A5 Price response over the run `[b0, b]` (n bars): `R_run = ln(mid_b / mid_{b0−1})`, `σ_run = σ_1m(slot) · √n`, with `σ_1m` = robust scale `1.4826·MAD` of 1-minute log mid returns in the same baseline.
+- §A3 Flow surprise: `zA_b = rz(ΔNFV_b | Baseline(ΔNFV, slot))` with
+  `s_floor = s_floor_vnd` (config, default 50,000,000 VND; provenance: quiet-minute
+  foreign-flow noise floor so MAD≈0 same-session warm-up cannot produce |z|≫10).
+  MAD=IQR=0 → `DEGENERATE_BASELINE` (no ε denominator).
+- §A4 Persistence: robust CUSUM on winsorized `z̃A_b = clip(zA_b, ±z_clip)`
+  (`z_clip` config, default 5.0; Hawkins & Olwell 1998) → `S⁺, S⁻`.
+  Accumulation when `S⁺ > h`; distribution when `S⁻ > h`.
+- §A5 Price response over the run `[b0, b]` (n bars): `R_run = ln(mid_b / mid_{b0−1})`,
+  `σ_run = σ_1m(slot) · √n`, with `σ_1m` = robust scale `1.4826·MAD` of 1-minute log
+  mid returns. If prior-session returns are insufficient: `σ_1m = σ_d/√225` from
+  SSI `ref.daily_bar` adjusted closes (60 sessions), flag `SIGMA_FROM_DAILY`.
+  If no daily history → flag `NO_SIGMA`; classification alerts suppressed (never σ=0).
 - §A6 Classification at bar b:
   - `STEALTH_ACCUMULATION`: `S⁺ > h` AND `|R_run| ≤ c·σ_run` (c = 1.0) AND `pct(FShare_b) ≥ 0.6`.
   - `AGGRESSIVE_ACCUMULATION`: `S⁺ > h` AND `R_run > c·σ_run`.
@@ -81,7 +96,7 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - `no_trade` bar ⇒ `ΔNFV_b = 0` is a **real observation**: it enters baselines, `zA_b` and the CUSUM update.
   - Bars flagged `FOREIGN_SEED`, `PARTIAL`, `FEED_GAP`, `NO_DATA` ⇒ `ΔNFV_b = None`: excluded from baselines, CUSUM state carried unchanged, no alert. CUSUM resets at session start and carries across the lunch break.
   - Cold start: if fewer than 5 prior sessions, the §0.6 baseline is replaced by prior-session bars pooled ∪ bars of the same session strictly before `b` (expanding window), min 30 points, flag `WARMUP_SAME_SESSION`; alert severity capped at INFO.
-  - `σ_1m(slot)` fallback when prior-session bars are insufficient: `σ_d / √225` (σ_d = robust std of daily log returns on adjusted SSI closes, 60 sessions), flag `SIGMA_FROM_DAILY`.
+  - `σ_1m(slot)` fallback when prior-session bars are insufficient: `σ_d / √225` (σ_d = robust std of daily log returns on adjusted SSI closes, 60 sessions), flag `SIGMA_FROM_DAILY`. Missing daily history → `NO_SIGMA` (no classification; never σ=0).
 - §A10 Alerts:
   - Classification alerts are edge-triggered on entering a §A6 class; cooldown 10 min per symbol & type on event time; re-entry within cooldown reopens the same alert. `ended_at` = first bar where the class no longer holds.
   - Escalation (same direction STEALTH → AGGRESSIVE, or severity increase) bypasses cooldown and links `parent_alert_id`.
@@ -89,7 +104,7 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - Severity: INFO (spike, or any alert during warm-up), WARN (classification), HIGH (classification AND `|zA_day| ≥ 2` in the same direction).
 - §A11 Ranking (per minute, as-of): tier 1 active STEALTH_*, tier 2 active AGGRESSIVE_*, tier 3 others; within tier `max(S⁺, S⁻)` desc, then `|zA_b|` desc, then symbol asc; warm-up/degraded symbols after valid ones of the same tier.
 
-Rationale to cite: foreign investor flows carry information/price pressure in emerging markets (Froot, O'Connell & Seasholes 2001; Richards 2005); CUSUM (Page 1954); robust z (Iglewicz & Hoaglin 1993).
+Rationale to cite: foreign investor flows carry information/price pressure in emerging markets (Froot, O'Connell & Seasholes 2001; Richards 2005); CUSUM (Page 1954); robust CUSUM winsorization (Hawkins & Olwell 1998); robust z (Iglewicz & Hoaglin 1993).
 
 ---
 

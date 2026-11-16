@@ -1,4 +1,4 @@
-"""FORMULAS §A10 — alert lifecycle."""
+"""FORMULAS §A10 — alert lifecycle (in-memory, single flush)."""
 
 from __future__ import annotations
 
@@ -49,6 +49,7 @@ def test_edge_enter_and_no_repeat() -> None:
         cls=STEALTH_ACCUMULATION, ts=T0, explanation=_exp(), severity="WARN"
     )
     assert len(e1) == 1 and e1[0].action == "insert"
+    assert e1[0].alert.direction == "BUY"
     e2 = life.on_bar_class(
         cls=STEALTH_ACCUMULATION,
         ts=T0 + timedelta(minutes=1),
@@ -56,6 +57,7 @@ def test_edge_enter_and_no_repeat() -> None:
         severity="WARN",
     )
     assert e2 == []
+    assert len(life.export()) == 1
 
 
 def test_end_and_reopen_within_cooldown() -> None:
@@ -65,6 +67,7 @@ def test_end_and_reopen_within_cooldown() -> None:
         cls=None, ts=T0 + timedelta(minutes=2), explanation=_exp(), severity="WARN"
     )
     assert end and end[0].action == "end"
+    assert end[0].alert.ended_at is not None
     reopen = life.on_bar_class(
         cls=STEALTH_ACCUMULATION,
         ts=T0 + timedelta(minutes=3),
@@ -72,6 +75,9 @@ def test_end_and_reopen_within_cooldown() -> None:
         severity="WARN",
     )
     assert reopen and reopen[0].action == "reopen"
+    assert reopen[0].alert.ended_at is None
+    # still one object
+    assert len(life.export()) == 1
 
 
 def test_escalation_parent() -> None:
@@ -86,7 +92,8 @@ def test_escalation_parent() -> None:
     kinds = [e.action for e in ev]
     assert "end" in kinds and "escalate" in kinds
     esc = next(e for e in ev if e.action == "escalate")
-    assert esc.parent_alert_id is not None
+    assert esc.alert.parent_alert_id is not None
+    assert len(life.export()) == 2  # stealth + aggressive
 
 
 def test_spike_suppressed_when_class_open() -> None:
@@ -100,9 +107,10 @@ def test_spike_point_alert() -> None:
     life = AlertLifecycle(cooldown_min=10)
     sp = life.on_spike(ts=T0, dnfv=-1e6, explanation=_exp())
     assert len(sp) == 1
-    assert sp[0].alert_type == FLOW_SPIKE
-    assert sp[0].ended_at == T0
-    assert sp[0].explanation.direction == "SELL"
+    assert sp[0].alert.alert_type == FLOW_SPIKE
+    assert sp[0].alert.ended_at == T0
+    assert sp[0].alert.direction == "SELL"
+    assert len(life.export()) == 1
 
 
 def test_severity_warmup_cap() -> None:
@@ -139,3 +147,4 @@ def test_block_insufficient() -> None:
         block_alerts=True,
     )
     assert ev and ev[0].action == "end"
+    assert len(life.export()) == 1

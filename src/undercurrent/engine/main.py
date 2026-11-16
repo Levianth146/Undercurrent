@@ -30,6 +30,7 @@ from undercurrent.store.pipeline import run_pipeline
 from undercurrent.store.repositories import (
     append_engine_run_audit,
     insert_issues,
+    load_sigma_d_by_symbol,
     metrics_alerts_hash,
     replace_alerts_for_config,
     replace_bars_for_config,
@@ -299,18 +300,30 @@ def run_engine(args: argparse.Namespace) -> int:
     )
 
     # Module A on 60 s equity bars (FORMULAS §A1–§A11)
+    sigma_d: dict[str, float] = {}
+    try:
+        eng_sigma = make_engine()
+        with eng_sigma.connect() as conn:
+            eq_syms = sorted({r.symbol for r in ordered if r.symbol[0].isalpha()})
+            sigma_d = load_sigma_d_by_symbol(conn, session_date=d, symbols=eq_syms)
+    except Exception as exc:  # noqa: BLE001
+        print(f"sigma_d load warning: {exc}", file=sys.stderr)
+
     ff = ForeignFlowModule(
         session_date=d,
         config_hash=chash,
         run_id=run_id,
         analytics=analytics,
+        sigma_d_by_symbol=sigma_d,
     )
     ff.process_bars(ordered)
     mahash = metrics_alerts_hash(ff.metrics, ff.alerts)
+    sanity = ff.summary.line() if ff.summary else "module_a_sanity n/a"
     print(
         f"module_a metrics={len(ff.metrics)} alerts={len(ff.alerts)} "
         f"metrics_alerts_hash={mahash}"
     )
+    print(sanity)
 
     if args.dry_run:
         print(f"dry-run bars_hash={bhash} metrics_alerts_hash={mahash}")
@@ -404,7 +417,16 @@ def run_engine(args: argparse.Namespace) -> int:
             out_dir = "reports/foreign"
             format = "both"
 
-        run_report(_Args())  # type: ignore[arg-type]
+        sanity_payload = None
+        if ff.summary is not None:
+            sanity_payload = {
+                "alerts_total": ff.summary.alerts_total,
+                "alerts_per_symbol": ff.summary.alerts_per_symbol,
+                "max_abs_z": ff.summary.max_abs_z,
+                "max_s_pos": ff.summary.max_s_pos,
+                "max_s_neg": ff.summary.max_s_neg,
+            }
+        run_report(_Args(), sanity=sanity_payload)  # type: ignore[arg-type]
     except Exception as exc:  # noqa: BLE001
         print(f"foreign_report warning: {exc}", file=sys.stderr)
 

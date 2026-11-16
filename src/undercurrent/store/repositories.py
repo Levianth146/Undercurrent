@@ -203,7 +203,17 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
           :volume, :value_vnd, :foreign_buy_val, :foreign_sell_val, :foreign_net_val,
           CAST(:meta AS jsonb)
         )
-        ON CONFLICT (symbol, session_date, provider) DO NOTHING
+        ON CONFLICT (symbol, session_date, provider) DO UPDATE SET
+          open_px = EXCLUDED.open_px,
+          high_px = EXCLUDED.high_px,
+          low_px = EXCLUDED.low_px,
+          close_px = EXCLUDED.close_px,
+          volume = EXCLUDED.volume,
+          value_vnd = EXCLUDED.value_vnd,
+          foreign_buy_val = EXCLUDED.foreign_buy_val,
+          foreign_sell_val = EXCLUDED.foreign_sell_val,
+          foreign_net_val = EXCLUDED.foreign_net_val,
+          meta = EXCLUDED.meta
         """
     )
     import json
@@ -372,7 +382,11 @@ def replace_alerts_for_config(
     config_hash: str,
     rows: Sequence[dict[str, Any]],
 ) -> int:
-    """Delete Module A alerts for (session_date, config_hash) then insert."""
+    """Delete Module A alerts for (session_date, config_hash) then insert.
+
+    Rows may carry ``_local_id`` / memory ``parent_alert_id``; parents are
+    remapped to DB ``alert_id`` via INSERT…RETURNING in creation order.
+    """
     import json
 
     conn.execute(
@@ -384,15 +398,6 @@ def replace_alerts_for_config(
     )
     if not rows:
         return 0
-    payload = []
-    for r in rows:
-        exp = r.get("explanation")
-        payload.append(
-            {
-                **r,
-                "explanation": json.dumps(exp) if not isinstance(exp, str) else exp,
-            }
-        )
     sql = text(
         """
         INSERT INTO analytics.alert (
@@ -402,9 +407,85 @@ def replace_alerts_for_config(
           :ts, :session_date, :symbol, :module, :alert_type, :severity,
           CAST(:explanation AS jsonb), :run_id, :config_hash, :ended_at, :parent_alert_id
         )
+        RETURNING alert_id
         """
     )
-    return conn.execute(sql, payload).rowcount or 0
+    local_to_db: dict[int, int] = {}
+    n = 0
+    for r in rows:
+        exp = r.get("explanation")
+        local_id = r.get("_local_id")
+        mem_parent = r.get("parent_alert_id")
+        parent_db = local_to_db.get(int(mem_parent)) if mem_parent is not None else None
+        params = {
+            "ts": r["ts"],
+            "session_date": r["session_date"],
+            "symbol": r["symbol"],
+            "module": r["module"],
+            "alert_type": r["alert_type"],
+            "severity": r["severity"],
+            "explanation": json.dumps(exp) if not isinstance(exp, str) else exp,
+            "run_id": r["run_id"],
+            "config_hash": r["config_hash"],
+            "ended_at": r.get("ended_at"),
+            "parent_alert_id": parent_db,
+        }
+        db_id = conn.execute(sql, params).scalar_one()
+        if local_id is not None:
+            local_to_db[int(local_id)] = int(db_id)
+        n += 1
+    return n
+
+
+def load_sigma_d_by_symbol(
+    conn: Connection,
+    *,
+    session_date: Any,
+    symbols: Sequence[str],
+    n_sessions: int = 60,
+    mad_scale: float = 1.4826,
+) -> dict[str, float]:
+    """Robust σ_d of daily log closes from ref.daily_bar (prior sessions only)."""
+    import math
+
+    from undercurrent.analytics.stats import mad
+
+    out: dict[str, float] = {}
+    if not symbols:
+        return out
+    rows = conn.execute(
+        text(
+            """
+            SELECT symbol, close_px FROM ref.daily_bar
+            WHERE provider = 'SSI'
+              AND session_date < :d
+              AND symbol = ANY(:syms)
+              AND close_px IS NOT NULL AND close_px > 0
+            ORDER BY symbol, session_date DESC
+            """
+        ),
+        {"d": session_date, "syms": list(symbols)},
+    ).fetchall()
+    by: dict[str, list[float]] = {}
+    for sym, px in rows:
+        lst = by.setdefault(str(sym), [])
+        if len(lst) < n_sessions + 1:
+            lst.append(float(px))
+    for sym, closes_desc in by.items():
+        closes = list(reversed(closes_desc))
+        if len(closes) < 3:
+            continue
+        rets = [
+            math.log(closes[i] / closes[i - 1])
+            for i in range(1, len(closes))
+            if closes[i - 1] > 0 and closes[i] > 0
+        ]
+        if len(rets) < 2:
+            continue
+        sd = mad_scale * mad(rets)
+        if sd > 0.0:
+            out[sym] = sd
+    return out
 
 
 def metrics_alerts_hash(

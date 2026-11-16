@@ -7,7 +7,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from undercurrent.analytics.stats import cusum_step, empirical_pct, mad, robust_z
+from undercurrent.analytics.stats import (
+    cusum_step,
+    empirical_pct,
+    mad,
+    robust_z,
+    winsorize_z,
+)
 
 # contracts/metrics.md
 A_DNFV = "A.dnfv"
@@ -218,11 +224,14 @@ class CusumSessionState:
         h: float,
         mid: float | None,
         eligible: bool,
+        z_clip: float = 5.0,
     ) -> tuple[float, float]:
+        """FORMULAS §A4 — winsorize z at ±z_clip before CUSUM (Hawkins & Olwell)."""
         if not eligible or z is None:
             return self.s_pos, self.s_neg
         prev_pos, prev_neg = self.s_pos, self.s_neg
-        self.s_pos, self.s_neg = cusum_step(self.s_pos, self.s_neg, z, k=k)
+        z_w = winsorize_z(z, z_clip)
+        self.s_pos, self.s_neg = cusum_step(self.s_pos, self.s_neg, z_w, k=k)
         # detect run start
         if prev_pos == 0.0 and self.s_pos > 0.0:
             self.run_side = "pos"
@@ -274,8 +283,9 @@ def compute_za(
     mad_scale: float,
     iqr_scale: float,
     eps: float = 1e-12,
+    s_floor_vnd: float | None = None,
 ) -> tuple[float | None, str | None]:
-    """FORMULAS §A3 — zA via robust_z."""
+    """FORMULAS §A3 — zA via robust_z with optional VND scale floor."""
     return robust_z(
         dnfv,
         baseline,
@@ -283,6 +293,7 @@ def compute_za(
         mad_scale=mad_scale,
         iqr_scale=iqr_scale,
         eps=eps,
+        s_floor=s_floor_vnd,
     )
 
 

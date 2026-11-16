@@ -39,11 +39,20 @@ def test_robust_z_hand() -> None:
 
 
 def test_robust_z_mad0_iqr_fallback() -> None:
-    # All equal except one outlier-ish: MAD=0 when all equal
+    # All equal: MAD=0 and IQR=0 → DEGENERATE (never ÷ε)
     base = [2.0, 2.0, 2.0, 2.0]
     rz, flag = robust_z(2.0, base, n_min=4, mad_scale=1.4826, iqr_scale=1.349, eps=1e-12)
     assert rz is None
     assert flag == DEGENERATE_BASELINE
+
+
+def test_robust_z_scale_floor() -> None:
+    # MAD=1 → mad_term=1.4826; floor=10 → scale=10
+    rz, flag = robust_z(
+        6.0, S, n_min=5, mad_scale=1.4826, iqr_scale=1.349, eps=1e-12, s_floor=10.0
+    )
+    assert flag is None
+    assert rz == pytest.approx(3.0 / 10.0, rel=1e-9)
 
 
 def test_robust_z_insufficient() -> None:

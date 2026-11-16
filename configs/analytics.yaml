@@ -12,12 +12,14 @@ robust: {mad_scale: 1.4826, iqr_scale: 1.349}
 extra_equities: []   # unioned when universe is inferred (FR-005a)
 foreign_flow:            # FORMULAS §A
   spike_z: 3.5
-  cusum: {k: 0.5, h: 4.0}
+  cusum: {k: 0.5, h: 4.0, z_clip: 5.0}  # z_clip: Hawkins & Olwell robust CUSUM
   stealth_c: 1.0
   fshare_min_pct: 0.6
   room_tight: 0.95
   day_z_high: 2.0
   cooldown_min: 10
+  # VND floor for ΔNFV robust scale (FORMULAS §A3); provenance: ~quiet-minute noise floor
+  s_floor_vnd: 50000000
 book:                    # FORMULAS §B
   wall_size_pct: 0.90
   pull_removed_frac: 0.8

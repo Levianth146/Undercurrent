@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ from undercurrent.analytics.foreign_flow import (
 )
 
 Severity = Literal["INFO", "WARN", "HIGH"]
+Direction = Literal["BUY", "SELL"]
 
 
 class FuturesContext(BaseModel):
@@ -49,29 +50,29 @@ class AlertExplanation(BaseModel):
     futures_context: FuturesContext = Field(default_factory=FuturesContext)
     warmup: list[str] = Field(default_factory=list)
     suppress_reason: str | None = None
-    direction: Literal["BUY", "SELL"] | None = None
+    direction: Direction | None = None
 
 
 @dataclass
 class OpenAlert:
+    """In-memory alert; mutated in place; flushed once at end of run."""
+
     alert_id: int
     alert_type: str
     ts: datetime
     severity: Severity
+    explanation: AlertExplanation
     ended_at: datetime | None = None
     parent_alert_id: int | None = None
+    direction: Direction | None = None
 
 
 @dataclass
 class AlertEvent:
+    """Test/observability signal — does NOT imply a DB insert."""
+
     action: Literal["insert", "reopen", "end", "escalate"]
-    alert_type: str
-    ts: datetime
-    severity: Severity
-    ended_at: datetime | None
-    parent_alert_id: int | None
-    explanation: AlertExplanation
-    alert_id: int
+    alert: OpenAlert
 
 
 def assign_severity(
@@ -107,6 +108,16 @@ def class_direction(cls: str) -> str | None:
     return None
 
 
+def class_flow_direction(cls: str) -> Direction | None:
+    """BUY for accumulation, SELL for distribution."""
+    d = class_direction(cls)
+    if d == "acc":
+        return "BUY"
+    if d == "dist":
+        return "SELL"
+    return None
+
+
 def is_escalation(prev: str, new: str) -> bool:
     return (prev, new) in {
         (STEALTH_ACCUMULATION, AGGRESSIVE_ACCUMULATION),
@@ -116,10 +127,14 @@ def is_escalation(prev: str, new: str) -> bool:
 
 @dataclass
 class AlertLifecycle:
-    """Per-symbol alert state — FORMULAS §A10."""
+    """Per-symbol alert state — FORMULAS §A10.
+
+    Alerts live as ``OpenAlert`` objects; DB insert happens once via ``export()``.
+    """
 
     cooldown_min: float
     by_type: dict[str, OpenAlert] = field(default_factory=dict)
+    all_alerts: list[OpenAlert] = field(default_factory=list)
     _next_id: int = 1
 
     def _alloc(self) -> int:
@@ -136,6 +151,10 @@ class AlertLifecycle:
                 return a
         return None
 
+    def export(self) -> list[OpenAlert]:
+        """Unique alert objects created this session (one row each)."""
+        return list(self.all_alerts)
+
     def on_bar_class(
         self,
         *,
@@ -145,141 +164,84 @@ class AlertLifecycle:
         severity: Severity,
         block_alerts: bool = False,
     ) -> list[AlertEvent]:
-        """Process classification for one bar. ``cls`` may be None or a §A6 class (not spike)."""
         events: list[AlertEvent] = []
         if block_alerts:
             for t, a in list(self.by_type.items()):
                 if t in CLASSIFICATION_TYPES and a.ended_at is None:
                     a.ended_at = ts
-                    events.append(
-                        AlertEvent(
-                            "end",
-                            t,
-                            a.ts,
-                            a.severity,
-                            ts,
-                            a.parent_alert_id,
-                            explanation.model_copy(
-                                update={"suppress_reason": "INSUFFICIENT_BASELINE"}
-                            ),
-                            a.alert_id,
-                        )
+                    a.explanation = explanation.model_copy(
+                        update={"suppress_reason": "INSUFFICIENT_BASELINE"}
                     )
+                    events.append(AlertEvent("end", a))
             return events
 
         active = self.active_classification()
         class_cls = cls if cls in CLASSIFICATION_TYPES else None
+        direction = class_flow_direction(class_cls) if class_cls else None
+        if direction is not None:
+            explanation = explanation.model_copy(update={"direction": direction})
 
-        # Escalation
         if (
             active is not None
             and class_cls is not None
             and is_escalation(active.alert_type, class_cls)
         ):
             active.ended_at = ts
-            events.append(
-                AlertEvent(
-                    "end",
-                    active.alert_type,
-                    active.ts,
-                    active.severity,
-                    ts,
-                    active.parent_alert_id,
-                    explanation,
-                    active.alert_id,
-                )
-            )
-            aid = self._alloc()
+            events.append(AlertEvent("end", active))
             child = OpenAlert(
-                alert_id=aid,
+                alert_id=self._alloc(),
                 alert_type=class_cls,
                 ts=ts,
                 severity=severity,
+                explanation=explanation,
                 parent_alert_id=active.alert_id,
+                direction=direction,
             )
             self.by_type[class_cls] = child
-            events.append(
-                AlertEvent(
-                    "escalate",
-                    class_cls,
-                    ts,
-                    severity,
-                    None,
-                    active.alert_id,
-                    explanation,
-                    aid,
-                )
-            )
+            self.all_alerts.append(child)
+            events.append(AlertEvent("escalate", child))
             return events
 
-        # Still same open class
         if active is not None and class_cls == active.alert_type:
+            # refresh explanation on the open object (same row)
+            active.explanation = explanation
+            active.severity = severity
             return events
 
-        # Class cleared
         if active is not None and class_cls != active.alert_type:
             active.ended_at = ts
-            events.append(
-                AlertEvent(
-                    "end",
-                    active.alert_type,
-                    active.ts,
-                    active.severity,
-                    ts,
-                    active.parent_alert_id,
-                    explanation,
-                    active.alert_id,
-                )
-            )
+            events.append(AlertEvent("end", active))
 
         if class_cls is None:
             return events
 
         prev = self.by_type.get(class_cls)
-        # Reopen within cooldown
         if (
             prev is not None
             and prev.ended_at is not None
             and self._in_cooldown(prev.ts, ts)
         ):
             prev.ended_at = None
-            events.append(
-                AlertEvent(
-                    "reopen",
-                    class_cls,
-                    prev.ts,
-                    prev.severity,
-                    None,
-                    prev.parent_alert_id,
-                    explanation,
-                    prev.alert_id,
-                )
-            )
+            prev.explanation = explanation
+            prev.severity = severity
+            prev.direction = direction
+            events.append(AlertEvent("reopen", prev))
             return events
 
-        # Cooldown blocks new insert
         if prev is not None and self._in_cooldown(prev.ts, ts):
             return events
 
-        aid = self._alloc()
-        self.by_type[class_cls] = OpenAlert(
-            alert_id=aid,
+        alert = OpenAlert(
+            alert_id=self._alloc(),
             alert_type=class_cls,
             ts=ts,
             severity=severity,
+            explanation=explanation,
+            direction=direction,
         )
-        events.append(
-            AlertEvent(
-                "insert",
-                class_cls,
-                ts,
-                severity,
-                None,
-                None,
-                explanation,
-                aid,
-            )
-        )
+        self.by_type[class_cls] = alert
+        self.all_alerts.append(alert)
+        events.append(AlertEvent("insert", alert))
         return events
 
     def on_spike(
@@ -294,25 +256,45 @@ class AlertLifecycle:
         prev = self.by_type.get(FLOW_SPIKE)
         if prev is not None and self._in_cooldown(prev.ts, ts):
             return []
-        direction: Literal["BUY", "SELL"] = "BUY" if dnfv > 0 else "SELL"
+        direction: Direction = "BUY" if dnfv > 0 else "SELL"
         exp = explanation.model_copy(update={"direction": direction, "dnfv_vnd": dnfv})
-        aid = self._alloc()
-        self.by_type[FLOW_SPIKE] = OpenAlert(
-            alert_id=aid,
+        alert = OpenAlert(
+            alert_id=self._alloc(),
             alert_type=FLOW_SPIKE,
             ts=ts,
             severity="INFO",
+            explanation=exp,
             ended_at=ts,
+            direction=direction,
         )
-        return [
-            AlertEvent(
-                "insert",
-                FLOW_SPIKE,
-                ts,
-                "INFO",
-                ts,
-                None,
-                exp,
-                aid,
-            )
-        ]
+        self.by_type[FLOW_SPIKE] = alert
+        self.all_alerts.append(alert)
+        return [AlertEvent("insert", alert)]
+
+
+def alert_to_row(
+    alert: OpenAlert,
+    *,
+    symbol: str,
+    session_date: Any,
+    run_id: str,
+    config_hash: str,
+) -> dict[str, Any]:
+    exp = alert.explanation.model_dump()
+    if alert.direction is not None:
+        exp["direction"] = alert.direction
+    return {
+        "ts": alert.ts,
+        "session_date": session_date,
+        "symbol": symbol,
+        "module": "A",
+        "alert_type": alert.alert_type,
+        "severity": alert.severity,
+        "explanation": exp,
+        "run_id": run_id,
+        "config_hash": config_hash,
+        "ended_at": alert.ended_at,
+        # memory-local ids; remapped to DB serials in replace_alerts_for_config
+        "parent_alert_id": alert.parent_alert_id,
+        "_local_id": alert.alert_id,
+    }
