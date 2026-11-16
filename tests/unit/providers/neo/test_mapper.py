@@ -23,7 +23,7 @@ def test_map_equity_quote_from_fixture() -> None:
     dec = decode_frame(raw)
     assert isinstance(dec, DecodeSuccess)
     ts = datetime(2026, 11, 16, 2, 15, tzinfo=UTC)
-    q = map_stock_info_quote(
+    q, _events = map_stock_info_quote(
         dec.fields, recv_ts=ts, raw=raw, bronze_ref="f:1", phase="ATO", exchange="HOSE"
     )
     assert q.ts_source == "RECV"

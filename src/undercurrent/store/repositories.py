@@ -143,7 +143,30 @@ def insert_index(conn: Connection, rows: Sequence[IndexSnapshot]) -> int:
         ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
         """
     )
-    payloads = [r.model_dump() for r in rows]
+    payloads = [
+        {
+            "exchange_ts": r.exchange_ts,
+            "symbol": r.symbol,
+            "provider": r.provider,
+            "recv_ts": r.recv_ts,
+            "session_date": r.session_date,
+            "ts_source": r.ts_source,
+            "payload_hash": r.payload_hash,
+            "bronze_ref": r.bronze_ref,
+            "index_value": r.index_value,
+            "change_pct": r.change_pct,
+            "cum_vol": r.cum_vol,
+            "cum_val": r.cum_val,
+            "advances": r.advances,
+            "declines": r.declines,
+            "unchanged": r.unchanged,
+            "ceilings": r.ceilings,
+            "floors": r.floors,
+            "session_state": r.session_state,
+            "quality_flags": r.quality_flags,
+        }
+        for r in rows
+    ]
     return conn.execute(sql, payloads).rowcount or 0
 
 

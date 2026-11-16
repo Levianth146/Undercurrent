@@ -53,7 +53,15 @@ class DecodeFailure:
     branch: int | None = None
 
 
-DecodeResult = DecodeSuccess | DecodeFailure
+@dataclass(frozen=True)
+class DecodeUnsupported:
+    """Known tag in neo_type_ids but no decoder yet (e.g. indexMinute)."""
+
+    topic: str
+    tag: int
+
+
+DecodeResult = DecodeSuccess | DecodeFailure | DecodeUnsupported
 
 
 @lru_cache(maxsize=2)
@@ -190,5 +198,5 @@ def decode_frame(payload: bytes, *, schema_path: str | None = None) -> DecodeRes
     if tag == MARKET_INFO:
         return _decode_market_info(payload)
     if tag == INDEX_MINUTE:
-        return DecodeFailure("index_minute_not_mapped", INDEX_MINUTE)
+        return DecodeUnsupported("indexMinute", INDEX_MINUTE)
     return DecodeFailure(f"unknown_tag=0x{tag:02x}", tag)

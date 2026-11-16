@@ -1,7 +1,9 @@
-"""Read bronze JSONL[.zst] and yield records sorted by (recv_ts, seq)."""
+"""Read bronze JSONL[.zst] via streaming k-way merge on (recv_ts, seq)."""
 
 from __future__ import annotations
 
+import base64
+import heapq
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -70,55 +72,97 @@ def iter_bronze_files(
     return paths
 
 
+def _parse_line(path: Path, line: bytes, provider: str) -> BronzeRecord | None:
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    topic = str(obj.get("topic") or "")
+    if topic.startswith("_conn") or topic == "_conn":
+        return None
+    recv_raw = obj.get("recv_ts")
+    if not recv_raw:
+        return None
+    recv_ts = datetime.fromisoformat(str(recv_raw).replace("Z", "+00:00"))
+    seq = int(obj.get("seq") or 0)
+    encoding = obj.get("encoding")
+    payload: Any
+    if encoding == "b64" or obj.get("payload_b64"):
+        payload = base64.b64decode(obj["payload_b64"])
+    elif "payload_json" in obj:
+        payload = obj["payload_json"]
+        if not isinstance(payload, dict):
+            return None
+    else:
+        payload = obj.get("payload")
+    return BronzeRecord(
+        path=path,
+        recv_ts=recv_ts,
+        seq=seq,
+        topic=topic,
+        provider=str(obj.get("provider") or provider),
+        payload=payload,
+        raw_line=line,
+        encoding=str(encoding) if encoding else None,
+        key=str(obj["key"]) if obj.get("key") else None,
+    )
+
+
+def _file_is_monotonic(path: Path) -> bool:
+    """Single pass: True if non-skipped (recv_ts, seq) keys are non-decreasing."""
+    prov = path.parent.name.upper()
+    prev_key: tuple[datetime, int] | None = None
+    for line in _open_lines(path):
+        rec = _parse_line(path, line, prov)
+        if rec is None:
+            continue
+        key = (rec.recv_ts, rec.seq)
+        if prev_key is not None and key < prev_key:
+            return False
+        prev_key = key
+    return True
+
+
+def _iter_file_records(path: Path) -> Iterator[BronzeRecord]:
+    """Yield records for one file. If (recv_ts, seq) is not monotonic, sort that file only."""
+    prov = path.parent.name.upper()
+    if _file_is_monotonic(path):
+        for line in _open_lines(path):
+            rec = _parse_line(path, line, prov)
+            if rec is not None:
+                yield rec
+        return
+    rows: list[BronzeRecord] = []
+    for line in _open_lines(path):
+        rec = _parse_line(path, line, prov)
+        if rec is not None:
+            rows.append(rec)
+    rows.sort(key=lambda r: (r.recv_ts, r.seq))
+    yield from rows
+
+
+def iter_bronze_merged(
+    bronze_root: Path,
+    session_date: str,
+    *,
+    provider: str = "all",
+) -> Iterator[BronzeRecord]:
+    """Streaming k-way merge of per-file iterators keyed by (recv_ts, seq)."""
+    paths = iter_bronze_files(bronze_root, session_date, provider)
+    if not paths:
+        return
+        yield  # pragma: no cover — make this a generator
+    iters = [_iter_file_records(p) for p in paths]
+    yield from heapq.merge(*iters, key=lambda r: (r.recv_ts, r.seq))
+
+
 def load_bronze_sorted(
     bronze_root: Path,
     session_date: str,
     *,
     provider: str = "all",
 ) -> list[BronzeRecord]:
-    records: list[BronzeRecord] = []
-    for path in iter_bronze_files(bronze_root, session_date, provider):
-        prov = path.parent.name.upper()
-        for line in _open_lines(path):
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(obj, dict):
-                continue
-            topic = str(obj.get("topic") or "")
-            # Skip _conn — may hold legacy non-dict payload_json
-            if topic.startswith("_conn") or topic == "_conn":
-                continue
-            recv_raw = obj.get("recv_ts")
-            if not recv_raw:
-                continue
-            recv_ts = datetime.fromisoformat(str(recv_raw).replace("Z", "+00:00"))
-            seq = int(obj.get("seq") or 0)
-            encoding = obj.get("encoding")
-            payload: Any
-            if encoding == "b64" or obj.get("payload_b64"):
-                import base64
-
-                payload = base64.b64decode(obj["payload_b64"])
-            elif "payload_json" in obj:
-                payload = obj["payload_json"]
-                if not isinstance(payload, dict):
-                    continue
-            else:
-                payload = obj.get("payload")
-            records.append(
-                BronzeRecord(
-                    path=path,
-                    recv_ts=recv_ts,
-                    seq=seq,
-                    topic=topic,
-                    provider=str(obj.get("provider") or prov),
-                    payload=payload,
-                    raw_line=line,
-                    encoding=str(encoding) if encoding else None,
-                    key=str(obj["key"]) if obj.get("key") else None,
-                )
-            )
-    records.sort(key=lambda r: (r.recv_ts, r.seq))
-    return records
+    """Materialize merged stream (tests / small fixtures). Prefer iter_bronze_merged."""
+    return list(iter_bronze_merged(bronze_root, session_date, provider=provider))

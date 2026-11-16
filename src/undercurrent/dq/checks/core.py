@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from undercurrent.dq.state import DupStats, IngestState
+from undercurrent.dq.state import DupStats, IngestState, RegressStats
 from undercurrent.dq.types import Issue
 from undercurrent.market_rules import is_auction_phase, is_continuous_phase, session_phase_at
 
@@ -22,29 +22,45 @@ def check_stale_regress(
     seq: int,
     state: IngestState,
     data_ts: datetime | None = None,
-) -> list[Issue]:
+) -> bool:
+    """Return True if frame must be excluded from silver (regress). Aggregates stats."""
+    del session_date, data_ts  # reserved for callers / finalize
     if cum_vol is None:
-        return []
+        return False
     prev = state.max_cum_vol.get(symbol)
     if prev is not None and cum_vol < prev:
         state.stale_regress += 1
-        return [
+        stats = state.regress_stats.setdefault(symbol, RegressStats())
+        stats.note(bronze_file=bronze_file, seq=seq, seen_max=prev, frame_value=cum_vol)
+        return True
+    state.max_cum_vol[symbol] = cum_vol if prev is None else max(prev, cum_vol)
+    return False
+
+
+def finalize_stale_regress_issues(
+    state: IngestState,
+    *,
+    session_date: Any,
+) -> list[Issue]:
+    out: list[Issue] = []
+    for symbol, stats in state.regress_stats.items():
+        if stats.count <= 0:
+            continue
+        out.append(
             Issue(
                 issue_type="STALE_REGRESS",
                 severity="WARN",
                 symbol=symbol,
                 session_date=session_date,
-                data_ts=data_ts,
                 details={
-                    "bronze_file": bronze_file,
-                    "seq": seq,
-                    "seen_max": prev,
-                    "frame_value": cum_vol,
+                    "count": stats.count,
+                    "min_delta": stats.min_delta,
+                    "max_delta": stats.max_delta,
+                    "samples": list(stats.samples),
                 },
             )
-        ]
-    state.max_cum_vol[symbol] = cum_vol if prev is None else max(prev, cum_vol)
-    return []
+        )
+    return out
 
 
 def check_duplicate_payload(
@@ -55,6 +71,7 @@ def check_duplicate_payload(
     phase: str | None = None,
 ) -> bool:
     """Return True if this frame should be suppressed (byte-identical consecutive)."""
+    del phase
     stats = state.dup_stats.setdefault(symbol, DupStats())
     stats.total += 1
     last = state.last_payload_hash.get(symbol)
@@ -95,6 +112,24 @@ def finalize_duplicate_issues(
     return out
 
 
+def finalize_unsupported_topic_issues(
+    state: IngestState,
+    *,
+    session_date: Any,
+) -> list[Issue]:
+    total = sum(state.unsupported_topics.values())
+    if total <= 0:
+        return []
+    return [
+        Issue(
+            issue_type="UNSUPPORTED_TOPIC",
+            severity="INFO",
+            session_date=session_date,
+            details={"count": total, "by_topic": dict(state.unsupported_topics)},
+        )
+    ]
+
+
 def update_market_session(
     *,
     market: str,
@@ -105,12 +140,8 @@ def update_market_session(
     """Update as-of phase; emit PHASE_MISMATCH if clock disagrees > 60s."""
     issues: list[Issue] = []
     m = market.upper()
-    if m == "FU":
-        mkey = "FU"
-    else:
-        mkey = m
+    mkey = "FU" if m == "FU" else m
     prev = state.market_session.get(mkey)
-    # Map LO → CONT-ish for auction leave detection
     neo_phase = _neo_status_to_phase(status)
     if prev is not None and is_auction_phase(prev) and not is_auction_phase(neo_phase):
         state.last_auction_leave_ts[mkey] = ts
@@ -140,7 +171,6 @@ def update_market_session(
 def _compatible(clock: str, neo: str) -> bool:
     if clock == neo:
         return True
-    # NEO often uses LO for continuous
     if neo in {"LO", "CONT", "CONT_AM", "CONT_PM"} and clock in {"CONT_AM", "CONT_PM", "LO"}:
         return True
     return False
@@ -151,7 +181,7 @@ def _neo_status_to_phase(status: str) -> str:
     if s in {"ATO", "ATC", "BREAK", "CLOSED", "PT", "PLO"}:
         return s
     if s in {"LO", "CONT"}:
-        return "CONT_AM"  # refined by clock if needed
+        return "CONT_AM"
     return s
 
 

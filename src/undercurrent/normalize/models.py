@@ -27,6 +27,7 @@ class QuoteSnapshot(BaseModel):
     last_vol: int | None = None
     cum_vol: int | None = None
     cum_val: Decimal | None = None
+    pct_change: Decimal | None = None  # percentPriceChange, 2 dp (not persisted)
     open_px: Decimal | None = None
     high_px: Decimal | None = None
     low_px: Decimal | None = None
@@ -80,6 +81,7 @@ class IndexSnapshot(BaseModel):
     payload_hash: bytes
     bronze_ref: str | None = None
     index_value: Decimal | None = None
+    change: Decimal | None = None
     change_pct: Decimal | None = None
     cum_vol: int | None = None
     cum_val: Decimal | None = None

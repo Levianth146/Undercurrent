@@ -17,10 +17,9 @@ def test_same_sequence_same_regress_set(vols: list[int]) -> None:
         state = IngestState()
         flagged = []
         for i, v in enumerate(seq_vols):
-            issues = check_stale_regress(
+            if check_stale_regress(
                 symbol="X", session_date=d, cum_vol=v, bronze_file="f", seq=i, state=state
-            )
-            if issues:
+            ):
                 flagged.append(i)
         return flagged
 
