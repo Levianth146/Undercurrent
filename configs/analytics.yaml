@@ -22,6 +22,8 @@ foreign_flow:            # FORMULAS §A
   s_floor_vnd: 50000000
 book:                    # FORMULAS §B
   wall_size_pct: 0.90
+  # FORMULAS §B8: wall must appear in ≥ N consecutive accepted snapshots before t0 (anti-flicker)
+  wall_min_snapshots: 2
   pull_removed_frac: 0.8
   pull_max_seconds: 60
   trap_window_min: 5
