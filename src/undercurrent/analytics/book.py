@@ -26,6 +26,8 @@ B_ZCR_ASK = "B.zcr_ask"
 B_THIN_BOOK = "B.thin_book"
 B_TAU_REC_BID = "B.tau_rec_bid"
 B_TAU_REC_ASK = "B.tau_rec_ask"
+B_PULL_COUNT_BID = "B.pull_count_bid"
+B_PULL_COUNT_ASK = "B.pull_count_ask"
 
 METRIC_NAMES: tuple[str, ...] = (
     B_SPREAD_TICKS,
@@ -41,6 +43,8 @@ METRIC_NAMES: tuple[str, ...] = (
     B_THIN_BOOK,
     B_TAU_REC_BID,
     B_TAU_REC_ASK,
+    B_PULL_COUNT_BID,
+    B_PULL_COUNT_ASK,
 )
 
 AMBIGUOUS_EXEC = "AMBIGUOUS_EXEC"
@@ -508,9 +512,42 @@ class WallRegistry:
     params: BookParams
     _streak: dict[tuple[BookSide, float], int] = field(default_factory=dict)
     _armed: dict[tuple[BookSide, float], WallState] = field(default_factory=dict)
+    # Session diagnostics for 0-pull report
+    armed_ever_bid: int = 0
+    armed_ever_ask: int = 0
+    cancel_touch_bid: int = 0
+    cancel_touch_ask: int = 0
+    _armed_logged: set[tuple[BookSide, float]] = field(default_factory=set)
+    _cancel_logged: set[tuple[BookSide, float]] = field(default_factory=set)
 
     def _wall_qty_min(self) -> float | None:
+        if not self.level_size_baseline:
+            return None
         return _percentile_threshold(self.level_size_baseline, self.params.wall_size_pct)
+
+    def note_cancel_touch(self, side: BookSide, price: float) -> None:
+        key = (side, price)
+        if key in self._cancel_logged:
+            return
+        self._cancel_logged.add(key)
+        if side is BookSide.BID:
+            self.cancel_touch_bid += 1
+        else:
+            self.cancel_touch_ask += 1
+
+    def pull_absence_reason(self, *, side: BookSide, pull_count: int) -> str:
+        """Human-readable why a side has zero pulls (report)."""
+        if pull_count > 0:
+            return "ok"
+        if not self.level_size_baseline:
+            return "no baseline yet"
+        armed = self.armed_ever_bid if side is BookSide.BID else self.armed_ever_ask
+        touched = self.cancel_touch_bid if side is BookSide.BID else self.cancel_touch_ask
+        if armed == 0:
+            return "no wall ≥ pct90 observed"
+        if touched == 0:
+            return "walls seen but none cancelled"
+        return "walls seen but none cancelled"
 
     def on_snapshot(
         self,
@@ -554,6 +591,12 @@ class WallRegistry:
                         dist_t0=dist,
                         consecutive=streak,
                     )
+                    if key not in self._armed_logged:
+                        self._armed_logged.add(key)
+                        if side is BookSide.BID:
+                            self.armed_ever_bid += 1
+                        else:
+                            self.armed_ever_ask += 1
                 elif key in self._armed:
                     prev = self._armed[key]
                     self._armed[key] = WallState(
@@ -603,18 +646,91 @@ def detect_pull(
     )
 
 
+def is_l1_fully_executed(
+    prev: BookSnapshot,
+    *,
+    exec_map: dict[float, int],
+    side: BookSide,
+) -> bool:
+    """True when §B5 allocation consumed the whole t−1 L1 qty on ``side``."""
+    levels = _levels(prev.ask if side is BookSide.ASK else prev.bid)
+    if not levels:
+        return False
+    l1 = levels[0]
+    return exec_map.get(l1.price, 0) >= l1.qty and l1.qty > 0
+
+
+def is_sweep(
+    prev: BookSnapshot,
+    cur: BookSnapshot,
+    *,
+    exec_map: dict[float, int],
+    side: BookSide,
+    ambiguous: bool,
+) -> bool:
+    """FORMULAS §B9 — full L1 exec AND best price moved; never if AMBIGUOUS_EXEC.
+
+    Ask: ``a1_t > a1_{t−1}``. Bid: ``b1_t < b1_{t−1}``.
+    """
+    if ambiguous:
+        return False
+    if not is_l1_fully_executed(prev, exec_map=exec_map, side=side):
+        return False
+    if side is BookSide.ASK:
+        if not prev.ask or not cur.ask:
+            return False
+        return cur.ask[0].price > prev.ask[0].price
+    if not prev.bid or not cur.bid:
+        return False
+    return cur.bid[0].price < prev.bid[0].price
+
+
+def sweep_pre_ref(
+    prev: BookSnapshot,
+    *,
+    side: BookSide,
+    tick_size: float,
+) -> tuple[float, int, float] | None:
+    """Pre-sweep ``(s_pre, Q_pre, l1_price)`` from t−1 snapshot. FORMULAS §B9."""
+    levels = _levels(prev.ask if side is BookSide.ASK else prev.bid)
+    if not levels:
+        return None
+    st = spread_ticks(prev, tick_size=tick_size)
+    if st is None:
+        return None
+    return float(st), int(levels[0].qty), float(levels[0].price)
+
+
+def sweep_recovered(
+    snap: BookSnapshot,
+    *,
+    side: BookSide,
+    s_pre: float,
+    q_pre: int,
+    tick_size: float,
+    params: BookParams,
+) -> bool:
+    """FORMULAS §B9 — spread ≤ s_pre AND best-quote qty ≥ frac·Q_pre."""
+    st = spread_ticks(snap, tick_size=tick_size)
+    if st is None:
+        return False
+    if st > s_pre:
+        return False
+    levels = _levels(snap.ask if side is BookSide.ASK else snap.bid)
+    if not levels:
+        return False
+    return levels[0].qty >= params.resilience_recovery_frac * q_pre
+
+
+# Back-compat alias used by older call sites / tests before §B9 rewrite
 def is_l1_sweep(
     prev: BookSnapshot,
     *,
     exec_map: dict[float, int],
     side: BookSide,
 ) -> bool:
-    """FORMULAS §B9 — True when L1 qty is fully consumed by §B5 allocation."""
-    levels = _levels(prev.ask if side is BookSide.ASK else prev.bid)
-    if not levels:
-        return False
-    l1 = levels[0]
-    return exec_map.get(l1.price, 0) >= l1.qty and l1.qty > 0
+    """Deprecated: L1 fully executed only — prefer :func:`is_sweep`."""
+    return is_l1_fully_executed(prev, exec_map=exec_map, side=side)
 
 
 def tau_lb(

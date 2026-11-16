@@ -1,4 +1,4 @@
-"""FORMULAS §B9 — sweep detection + resilience τ_lb (hand oracles)."""
+"""FORMULAS §B9 — sweep = L1 fully executed AND best moved; τ via spread+L1 queue."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from undercurrent.analytics.book import (
     BookParams,
     BookSide,
     BookSnapshot,
-    is_l1_sweep,
+    is_sweep,
+    sweep_recovered,
     tau_lb,
 )
 
@@ -41,15 +42,127 @@ def _snap(
     )
 
 
-def test_l1_sweep_when_exec_consumes_full_l1() -> None:
-    # prev ask L1 101@15; Exec_ask[101]=15 → sweep on ASK
-    prev = _snap([(100.0, 10)], [(101.0, 15), (102.0, 25)])
-    assert is_l1_sweep(prev, exec_map={101.0: 15}, side=BookSide.ASK) is True
-    assert is_l1_sweep(prev, exec_map={101.0: 14}, side=BookSide.ASK) is False
+def test_sweep_requires_full_l1_exec_and_best_moved() -> None:
+    # Hand: prev a1=101@100; cur a1=102@100; Exec[101]=100 → sweep ASK
+    prev = _snap([(100.0, 10)], [(101.0, 100), (102.0, 50)])
+    cur = _snap([(100.0, 10)], [(102.0, 100), (103.0, 50)])
+    assert (
+        is_sweep(
+            prev,
+            cur,
+            exec_map={101.0: 100},
+            side=BookSide.ASK,
+            ambiguous=False,
+        )
+        is True
+    )
+    # Full exec but best did not move → not a sweep
+    cur_same = _snap([(100.0, 10)], [(101.0, 0), (102.0, 50)])
+    # still a1=101 if qty 0 removed from book — use same best price present
+    cur_same2 = _snap([(100.0, 10)], [(101.0, 1), (102.0, 50)])
+    assert (
+        is_sweep(
+            prev,
+            cur_same2,
+            exec_map={101.0: 100},
+            side=BookSide.ASK,
+            ambiguous=False,
+        )
+        is False
+    )
+    _ = cur_same
+    # Best moved but L1 not fully executed → not a sweep
+    assert (
+        is_sweep(
+            prev,
+            cur,
+            exec_map={101.0: 50},
+            side=BookSide.ASK,
+            ambiguous=False,
+        )
+        is False
+    )
+    # AMBIGUOUS_EXEC → never
+    assert (
+        is_sweep(
+            prev,
+            cur,
+            exec_map={101.0: 100},
+            side=BookSide.ASK,
+            ambiguous=True,
+        )
+        is False
+    )
+
+
+def test_sweep_bid_best_moved_down() -> None:
+    prev = _snap([(100.0, 80), (99.0, 40)], [(101.0, 10)])
+    cur = _snap([(99.0, 40), (98.0, 40)], [(101.0, 10)])
+    assert (
+        is_sweep(
+            prev,
+            cur,
+            exec_map={100.0: 80},
+            side=BookSide.BID,
+            ambiguous=False,
+        )
+        is True
+    )
+
+
+def test_immediate_depth_refill_not_recovered() -> None:
+    """Old §B9 used side depth shares → τ≈0 when L2 scrolls into L1.
+
+    New: recovery needs spread ≤ s_pre AND best-quote qty ≥ 0.8·Q_pre.
+    After sweep, L2 becomes new L1 with full qty but spread is wider → not recovered.
+    """
+    params = _params()
+    # pre: mid 100.5, spread_ticks=1 (tick=1), Q_pre=100 at ask 101
+    # post-sweep: ask 102@100, bid 100 → spread_ticks=2 > s_pre=1 → not recovered
+    # even though visible depth shares may still look "full"
+    s_pre = 1.0
+    q_pre = 100
+    post = _snap([(100.0, 10), (99.0, 20), (98.0, 30)], [(102.0, 100), (103.0, 50), (104.0, 50)])
+    assert (
+        sweep_recovered(
+            post,
+            side=BookSide.ASK,
+            s_pre=s_pre,
+            q_pre=q_pre,
+            tick_size=1.0,
+            params=params,
+        )
+        is False
+    )
+    # True recovery: best ask returns to 101 with qty ≥ 80, spread back to 1
+    recovered = _snap([(100.0, 10)], [(101.0, 80), (102.0, 50)])
+    assert (
+        sweep_recovered(
+            recovered,
+            side=BookSide.ASK,
+            s_pre=s_pre,
+            q_pre=q_pre,
+            tick_size=1.0,
+            params=params,
+        )
+        is True
+    )
+    # Qty short of 0.8·Q_pre even with tight spread → not recovered
+    thin_l1 = _snap([(100.0, 10)], [(101.0, 50), (102.0, 50)])
+    assert (
+        sweep_recovered(
+            thin_l1,
+            side=BookSide.ASK,
+            s_pre=s_pre,
+            q_pre=q_pre,
+            tick_size=1.0,
+            params=params,
+        )
+        is False
+    )
 
 
 def test_tau_lb_recovered() -> None:
-    # Recovered at 12 s → τ_lb = τ_rec = 12
     params = _params()
     assert (
         tau_lb(
@@ -64,7 +177,6 @@ def test_tau_lb_recovered() -> None:
 
 
 def test_tau_lb_censored_cap() -> None:
-    # Not recovered by 120 s → CENSORED_CAP → τ_lb = 120
     params = _params()
     assert (
         tau_lb(
@@ -79,7 +191,6 @@ def test_tau_lb_censored_cap() -> None:
 
 
 def test_tau_lb_censored_phase_uses_elapsed() -> None:
-    # Phase ended at 45 s while still recovering → τ_lb = elapsed (45), not 120
     params = _params()
     assert (
         tau_lb(
@@ -105,13 +216,3 @@ def test_tau_lb_still_recovering_uses_elapsed() -> None:
         )
         == 30.0
     )
-
-
-def test_recovery_threshold_shares() -> None:
-    # D_side(pre)=100; recover when D_side ≥ 0.8*100 = 80 shares
-    params = _params(resilience_recovery_frac=0.8)
-    pre = 100
-    need = params.resilience_recovery_frac * pre
-    assert need == 80.0
-    assert 79 < need
-    assert 80 >= need

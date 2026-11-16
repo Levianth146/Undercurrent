@@ -380,6 +380,55 @@ def run_engine(args: argparse.Namespace) -> int:
         f"module_b metrics={len(book_mod.metrics)} events={len(book_mod.events)} "
         f"alerts={len(book_mod.alerts)} book_events_alerts_hash={bhash_book}"
     )
+    print(book_mod.summary_line())
+
+    # Always write Module B session report (dry-run included)
+    try:
+        from undercurrent.analytics.book_report import build_payload, render_markdown
+
+        diag = book_mod.pull_diagnostics()
+        payload = build_payload(
+            session_date=args.date,
+            alerts=book_mod.alerts,
+            events=book_mod.events,
+            metrics=book_mod.metrics,
+            pull_diagnostics=diag,
+        )
+        md = render_markdown(
+            session_date=args.date,
+            rankings=payload["rankings"],
+            warm=payload["warmup_traps"],
+            validated=payload["validated_traps"],
+            pulls=payload["pulls"],
+            day_rows=payload["day_table"],
+            pull_diagnostics=payload.get("pull_diagnostics"),
+        )
+        out = Path("reports/book")
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"{args.date}.md").write_text(md, encoding="utf-8")
+        (out / f"{args.date}.json").write_text(
+            json.dumps(payload, indent=2, default=str), encoding="utf-8"
+        )
+        print(f"book_report wrote {out / f'{args.date}.md'}")
+        # Equity τ_lb median over closed sweeps (sanity)
+        taus: list[float] = []
+        for e in book_mod.events:
+            if e.get("kind") != "SWEEP":
+                continue
+            raw_tau = (e.get("details") or {}).get("tau_lb")
+            if raw_tau is not None:
+                taus.append(float(raw_tau))
+        if taus:
+            st = sorted(taus)
+            mid = st[len(st) // 2]
+            print(
+                f"module_b_tau n={len(st)} median_tau_lb={mid:.3f}s "
+                f"min={st[0]:.3f} max={st[-1]:.3f}"
+            )
+        pulls_n = sum(1 for e in book_mod.events if e.get("kind") == "PULL")
+        print(f"module_b_pulls={pulls_n}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"book_report warning: {exc}", file=sys.stderr)
 
     if args.dry_run:
         print(

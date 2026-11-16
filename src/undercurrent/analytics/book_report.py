@@ -127,6 +127,7 @@ def render_markdown(
     validated: list[dict[str, Any]],
     pulls: list[dict[str, Any]],
     day_rows: list[dict[str, Any]],
+    pull_diagnostics: list[dict[str, Any]] | None = None,
 ) -> str:
     lines = [
         f"# Toàn vẹn sổ lệnh — {session_date}",
@@ -185,6 +186,25 @@ def render_markdown(
     lines.extend(["", "## Danh sách pull để kiểm tra", ""])
     if not pulls:
         lines.append("_Không có PULL._")
+        if pull_diagnostics:
+            lines.extend(
+                [
+                    "",
+                    "### Vì sao không có pull (theo mã)",
+                    "",
+                    (
+                        "| Mã | PULL BID | PULL ASK | Wall BID | Wall ASK "
+                        "| Why BID | Why ASK |"
+                    ),
+                    "|---|---|---|---|---|---|---|",
+                ]
+            )
+            for d in pull_diagnostics:
+                lines.append(
+                    f"| {d.get('symbol')} | {d.get('pulls_bid')} | {d.get('pulls_ask')} | "
+                    f"{d.get('wall_candidates_bid')} | {d.get('wall_candidates_ask')} | "
+                    f"{d.get('why_bid')} | {d.get('why_ask')} |"
+                )
     else:
         lines.append("| event_id | Mã | Side | t0 | qty_vnd | dist_before | dist_after |")
         lines.append("|---|---|---|---|---|---|---|")
@@ -259,6 +279,7 @@ def build_payload(
     events: list[dict[str, Any]],
     metrics: list[dict[str, Any]] | None = None,
     extra_at: str | None = None,
+    pull_diagnostics: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     d = date.fromisoformat(session_date)
     rankings = build_rankings(alerts, session_date=d, extra_at=extra_at)
@@ -281,6 +302,15 @@ def build_payload(
             sym, {"symbol": sym, "thin": 0, "tau_med": None, "ambiguous": 0, "pulls": 0}
         )
         row["pulls"] += 1
+    # Merge wall diagnostics into day table when provided
+    diag_by = {str(r["symbol"]): r for r in (pull_diagnostics or [])}
+    for sym, drow in by_sym.items():
+        dg = diag_by.get(sym)
+        if dg:
+            drow["wall_candidates_bid"] = dg.get("wall_candidates_bid")
+            drow["wall_candidates_ask"] = dg.get("wall_candidates_ask")
+            drow["why_bid"] = dg.get("why_bid")
+            drow["why_ask"] = dg.get("why_ask")
     return {
         "session_date": session_date,
         "disclaimer": DISCLAIMER,
@@ -289,6 +319,7 @@ def build_payload(
         "warmup_traps": warm,
         "validated_traps": validated,
         "pulls": pulls,
+        "pull_diagnostics": list(pull_diagnostics or []),
         "day_table": sorted(by_sym.values(), key=lambda r: str(r["symbol"])),
     }
 
@@ -339,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         validated=payload["validated_traps"],
         pulls=payload["pulls"],
         day_rows=payload["day_table"],
+        pull_diagnostics=payload.get("pull_diagnostics"),
     )
 
     out_dir: Path = args.out_dir
