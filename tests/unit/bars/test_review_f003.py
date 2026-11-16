@@ -133,19 +133,8 @@ def test_1_foreign_flow_hpg_after_0916_f_buy_val() -> None:
     assert any((r.f_buy_val or 0) > 0 for r in after)
 
 
-def test_1b_fixture_hpg_after_0916_f_buy_val() -> None:
-    """Item 1 (fixture) — dry-run path feeds foreign; HPG bars after 09:16 have f_buy_val > 0."""
-
-    class A:
-        date = "2026-11-16"
-        mode = "REPLAY"
-        speed = 0
-        bronze_root = str(FIXTURE)
-        bars = True
-        config = None
-        dry_run = True
-
-    # Capture closed bars via builder finish by replaying pipeline hook like engine
+def test_1b_fixture_hpg_foreign_seed_not_flow() -> None:
+    """Fixture: first non-NULL foreign is seed (FOREIGN_SEED); not booked as f_buy_val."""
     from undercurrent.bars.builder import BarBuilder as BB
     from undercurrent.bars.instruments import spec_for_symbol as sfs
     from undercurrent.market_rules.rules import is_continuous_phase, session_phase_at
@@ -194,12 +183,10 @@ def test_1b_fixture_hpg_after_0916_f_buy_val() -> None:
     assert code == 0
     assert last_ts is not None
     builder.finish(last_ts)
-    after = [
-        r
-        for r in builder.closed
-        if r.bar_end.astimezone(HCM) > datetime(2026, 11, 16, 9, 16, tzinfo=HCM)
-    ]
-    assert any((r.f_buy_val or 0) > 0 for r in after)
+    assert builder._sym["HPG"].foreign_seeded
+    assert any(i.issue_type == "FOREIGN_SEED_LATE" for i in builder.dq_issues)
+    # Fixture foreign flat after seed → no post-seed flow; seed must not inflate bars
+    assert all((r.f_buy_val or 0) < 613_498_050 for r in builder.closed if r.symbol == "HPG")
 
 
 def test_2_futures_volume_mapped_and_positive() -> None:
@@ -488,8 +475,8 @@ def test_8_universe_from_conn_or_inferred(tmp_path: Path) -> None:
     assert u2[0] == "HPG"
 
 
-def test_foreign_vol_zero_when_value_zero() -> None:
-    """Mapper: omitted foreignBuyVolume + value 0 → cum_buy_vol 0 (seed for Δ)."""
+def test_foreign_null_stays_unknown() -> None:
+    """NEO_FIELDS §5.13 — omitted foreignBuyVolume is NULL/unknown, never coerced to 0."""
     raw = b"x"
     snap = map_stock_info_foreign(
         {
@@ -501,5 +488,5 @@ def test_foreign_vol_zero_when_value_zero() -> None:
         raw=raw,
         bronze_ref="t:1",
     )
-    assert snap.cum_buy_vol == 0
-    assert snap.cum_sell_vol == 0
+    assert snap.cum_buy_vol is None
+    assert snap.cum_sell_vol is None

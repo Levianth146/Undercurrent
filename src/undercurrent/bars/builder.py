@@ -22,6 +22,7 @@ from undercurrent.analytics.book import (
 from undercurrent.bars.flags import is_feed_gap_silence, slot_quality_flags
 from undercurrent.bars.grid import cont_bar_ends, slot_of
 from undercurrent.bars.instruments import InstrumentSpec, spec_for_symbol
+from undercurrent.dq.types import Issue
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +121,9 @@ class _SymState:
     market: str = "HOSE"
     tick: float = 100.0
     multiplier: float = 1.0
+    foreign_seeded: bool = False  # first non-NULL foreign of session booked as seed
+    foreign_seed_buy: int | None = None
+    foreign_seed_sell: int | None = None
 
 
 @dataclass
@@ -211,6 +215,7 @@ class BarBuilder:
         self._grid_idx = {k: 0 for k in self._grids}
         self._bar_acc: dict[tuple[str, int], dict[str, Any]] = {}
         self.closed: list[BarRow] = []
+        self.dq_issues: list[Issue] = []
 
     def ensure_symbol(self, symbol: str, *, last_px: float | None = None) -> None:
         if symbol in self._sym:
@@ -252,6 +257,69 @@ class BarBuilder:
             st.multiplier = sp.multiplier
             st.market = sp.market
 
+    def _maybe_foreign_seed(
+        self,
+        st: _SymState,
+        *,
+        symbol: str,
+        ts: datetime,
+        f_buy_vol: int | None,
+        f_sell_vol: int | None,
+        phase_cont: bool,
+    ) -> bool:
+        """NEO_FIELDS §5.13 — first non-NULL foreign cum is a seed, not a flow."""
+        if st.foreign_seeded:
+            return False
+        if f_buy_vol is None and f_sell_vol is None:
+            return False
+        # Still unknown on both sides in state → this sighting is the session seed
+        if st.f_buy_vol is not None or st.f_sell_vol is not None:
+            return False
+        st.foreign_seeded = True
+        st.foreign_seed_buy = f_buy_vol
+        st.foreign_seed_sell = f_sell_vol
+        self.dq_issues.append(
+            Issue(
+                issue_type="FOREIGN_SEED_LATE",
+                severity="INFO",
+                symbol=symbol,
+                session_date=self.session_date,
+                provider="NEO",
+                data_ts=ts,
+                details={
+                    "seed_buy_vol": f_buy_vol,
+                    "seed_sell_vol": f_sell_vol,
+                    "first_ts": ts.isoformat(),
+                },
+            )
+        )
+        if phase_cont:
+            for sec in self.bar_seconds:
+                key = (symbol, sec)
+                acc = self._bar_acc.setdefault(
+                    key,
+                    {
+                        "n": 0,
+                        "vol": 0,
+                        "val": 0.0,
+                        "fb": 0.0,
+                        "fs": 0.0,
+                        "fb_vol": 0,
+                        "fs_vol": 0,
+                        "ofi": 0,
+                        "eb": 0,
+                        "ea": 0,
+                        "cb": 0,
+                        "ca": 0,
+                        "tw": [],
+                        "had_trade": False,
+                        "cum_reset": False,
+                        "foreign_seed": False,
+                    },
+                )
+                acc["foreign_seed"] = True
+        return True
+
     def on_quote(
         self,
         *,
@@ -270,6 +338,15 @@ class BarBuilder:
         self._close_due(ts)
         st = self._sym[symbol]
         book = _book_from_quote(quote) if quote is not None else st.book
+        # NULL→value foreign (and first non-NULL cum_*) are seeds — no flow booked
+        self._maybe_foreign_seed(
+            st,
+            symbol=symbol,
+            ts=ts,
+            f_buy_vol=f_buy_vol,
+            f_sell_vol=f_sell_vol,
+            phase_cont=phase_cont,
+        )
         if not phase_cont:
             # Pre-CONT: seed carry state only (ATO/subscribe); no CONT bar accrual
             self._seed_state(
@@ -287,6 +364,7 @@ class BarBuilder:
             return
 
         prev_book = st.book
+        # First non-NULL cum_vol/cum_val: prev None → interval_increments returns empty (seed)
         inc = interval_increments(
             prev_cum_vol=st.cum_vol,
             prev_cum_val=st.cum_val,
@@ -336,6 +414,7 @@ class BarBuilder:
                     "tw": [],
                     "had_trade": False,
                     "cum_reset": False,
+                    "foreign_seed": False,
                 },
             )
             acc["n"] += 1
@@ -427,6 +506,8 @@ class BarBuilder:
                 feed_gap=feed_gap and not had_trade,
                 partial=partial,
             )
+            if acc and acc.get("foreign_seed") and "FOREIGN_SEED" not in flags:
+                flags = [*flags, "FOREIGN_SEED"]
             sp_twa = db_twa = da_twa = o_twa = w_twa = None
             if acc and acc["tw"]:
                 tw: list[Any] = acc["tw"]

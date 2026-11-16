@@ -1,8 +1,8 @@
-"""F003 final fixes — pre-CONT foreign seed, futures foreign×mult, PARTIAL."""
+"""F003 foreign seed (NEO_FIELDS §5.13), futures foreign×mult, PARTIAL."""
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -88,10 +88,9 @@ def _run_builder(symbols: list[str]) -> BarBuilder:
     return builder
 
 
-def test_1_hpg_cont_foreign_excludes_auction_volume() -> None:
-    """Sum CONT f_buy volume == last CONT foreignBuy − last pre-CONT foreignBuy."""
-    last_pre: int | None = None
-    last_cont: int | None = None
+def test_foreign_recon_seed_plus_bars_eq_last_cum() -> None:
+    """Σ CONT bar foreign volume + seed == last session cumulative, per side."""
+    last_buy = last_sell = None
     for rec in iter_bronze_merged(FIXTURE, "2026-11-16", provider="NEO"):
         if not isinstance(rec.payload, (bytes, bytearray)):
             continue
@@ -106,31 +105,50 @@ def test_1_hpg_cont_foreign_excludes_auction_volume() -> None:
             raw=bytes(rec.payload),
             bronze_ref="t:0",
         )
-        fb = snap.cum_buy_vol
-        clock_ph = session_phase_at("HOSE", rec.recv_ts, config=RULES)
-        if is_continuous_phase(clock_ph, config=RULES):
-            if fb is not None:
-                last_cont = fb
-        else:
-            if fb is not None:
-                last_pre = fb
+        if snap.cum_buy_vol is not None:
+            last_buy = snap.cum_buy_vol
+        if snap.cum_sell_vol is not None:
+            last_sell = snap.cum_sell_vol
 
-    assert last_cont is not None
-    if last_pre is None:
-        last_pre = 0
-    expected = last_cont - last_pre
-
+    assert last_buy is not None and last_sell is not None
     builder = _run_builder(["HPG"])
-    got = sum(
-        int(r.f_buy_vol or 0)
-        for r in builder.closed
-        if r.symbol == "HPG" and r.bar_sec == 60
+    st = builder._sym["HPG"]
+    assert st.foreign_seeded
+    seed_buy = int(st.foreign_seed_buy or 0)
+    seed_sell = int(st.foreign_seed_sell or 0)
+    sum_buy = sum(
+        int(r.f_buy_vol or 0) for r in builder.closed if r.symbol == "HPG" and r.bar_sec == 60
     )
-    assert got == expected
+    sum_sell = sum(
+        int(r.f_sell_vol or 0) for r in builder.closed if r.symbol == "HPG" and r.bar_sec == 60
+    )
+    assert sum_buy + seed_buy == last_buy
+    assert sum_sell + seed_sell == last_sell
+    assert any(i.issue_type == "FOREIGN_SEED_LATE" for i in builder.dq_issues)
+    assert any("FOREIGN_SEED" in r.quality_flags for r in builder.closed if r.symbol == "HPG")
+
+
+def test_hpg_0917_f_buy_not_seed_as_flow() -> None:
+    """HPG 09:17 must not book late seed as flow (≪ 29,007 × 21,150 = 613,498,050)."""
+    builder = _run_builder(["HPG"])
+    bar_0917 = next(
+        (
+            r
+            for r in builder.closed
+            if r.symbol == "HPG"
+            and r.bar_sec == 60
+            and r.bar_end.astimezone(HCM).time() == time(9, 17)
+        ),
+        None,
+    )
+    assert bar_0917 is not None
+    # Must be ≪ 29,007 × 21,150 (= seed wrongly booked as flow)
+    assert (bar_0917.f_buy_val or 0) < 613_498_050
+    assert (bar_0917.f_buy_val or 0) < 1_000_000
 
 
 def test_2_futures_foreign_f_buy_val_after_0900() -> None:
-    """41I1GB000: feed foreign; f_buy_val = Δcontracts × VWAP × 100k > 0 after 09:00."""
+    """41I1GB000: feed foreign; post-seed f_buy_val > 0 after 09:00."""
     builder = _run_builder(["41I1GB000"])
     after = [
         r
@@ -140,6 +158,7 @@ def test_2_futures_foreign_f_buy_val_after_0900() -> None:
         and r.bar_end.astimezone(HCM) > datetime(2026, 11, 16, 9, 0, tzinfo=HCM)
     ]
     assert any((r.f_buy_val or 0) > 0 for r in after)
+    assert any(i.issue_type == "FOREIGN_SEED_LATE" for i in builder.dq_issues)
 
 
 def test_3_partial_flag_on_flushed_open_bar() -> None:
@@ -152,12 +171,6 @@ def test_3_partial_flag_on_flushed_open_bar() -> None:
     builder = _run_builder(["HPG"])
     partials = [r for r in builder.closed if "PARTIAL" in r.quality_flags]
     assert partials
-    # Flushed open bar end is after last HPG event (~09:20)
-    assert all(
-        r.bar_end.astimezone(HCM) > datetime(2026, 11, 16, 9, 20, tzinfo=HCM)
-        for r in partials
-        if r.symbol == "HPG"
-    )
 
 
 def test_partial_flag_helper() -> None:

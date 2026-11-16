@@ -26,7 +26,11 @@ from undercurrent.market_rules.rules import is_continuous_phase, session_phase_a
 from undercurrent.store.bronze_reader import BronzeRecord, iter_bronze_merged
 from undercurrent.store.db import make_engine
 from undercurrent.store.pipeline import run_pipeline
-from undercurrent.store.repositories import append_engine_run_audit, replace_bars_for_config
+from undercurrent.store.repositories import (
+    append_engine_run_audit,
+    insert_issues,
+    replace_bars_for_config,
+)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -236,7 +240,7 @@ def run_engine(args: argparse.Namespace) -> int:
             last_ts = future.recv_ts
 
     speed = int(args.speed) if args.mode == "REPLAY" else 0
-    code, state, _issues = run_pipeline(
+    code, state, issues = run_pipeline(
         session_date=args.date,
         bronze_root=root,
         provider="NEO",
@@ -248,6 +252,7 @@ def run_engine(args: argparse.Namespace) -> int:
     )
     if code != 0:
         return code
+    _ = issues  # pipeline issues already flushed; bar DQ inserted below if not dry-run
 
     if not args.bars:
         print(f"engine mode={args.mode} run_id={run_id} bars=off frames={state.frames_seen}")
@@ -280,11 +285,13 @@ def run_engine(args: argparse.Namespace) -> int:
     n_hpg = sum(1 for r in ordered if r.symbol == "HPG")
     n_fu = sum(1 for r in ordered if r.symbol == "41I1GB000")
     traded = sum(1 for r in ordered if (r.vol or 0) > 0)
+    n_seed = sum(1 for i in builder.dq_issues if i.issue_type == "FOREIGN_SEED_LATE")
     print(
         f"engine mode={args.mode} run_id={run_id} clock={clock.now} "
         f"frames={state.frames_seen} bars={len(ordered)} traded_bars={traded} "
         f"bars_hash={bhash} universe={universe_src} "
-        f"universe_n={len(builder.universe)} HPG_bars={n_hpg} FU_bars={n_fu}"
+        f"universe_n={len(builder.universe)} HPG_bars={n_hpg} FU_bars={n_fu} "
+        f"FOREIGN_SEED_LATE={n_seed}"
     )
 
     if args.dry_run:
@@ -327,6 +334,8 @@ def run_engine(args: argparse.Namespace) -> int:
                 print("refused: LIVE run active for date", file=sys.stderr)
                 return 5
             replace_bars_for_config(conn, session_date=d, config_hash=chash, rows=dicts)
+            if builder.dq_issues:
+                insert_issues(conn, builder.dq_issues, run_id=run_id)
             upsert_engine_state(
                 conn,
                 run_id=run_id,
