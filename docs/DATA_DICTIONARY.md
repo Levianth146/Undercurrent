@@ -18,7 +18,7 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | mkt.index_snapshot | ts_source | enum | — | NEO | EXCHANGE when indexTime present |
 | deriv.future_snapshot | open_interest | contracts | openInterest | NEO REST bronze | As-of join |
 | ops.dq_issue | issue_type | — | — | — | MALFORMED, STALE_REGRESS, DUPLICATE_SUPPRESSED, … |
-| ops.dq_issue | source | — | — | — | F003: `aggregate` (upsert) vs `frame` / `pipeline` (append) |
+| ops.dq_issue | source | — | — | — | `pipeline` / `aggregate`; unique with (session_date, issue_type, coalesce(symbol,''), source) — ON CONFLICT DO UPDATE |
 | analytics.bar | config_hash | — | — | — | F003 replace partition; in PK with symbol/bar_sec/bar_end |
 | analytics.bar | open_interest | contracts | openInterest | NEO | Futures as-of; NULL for equities |
 | analytics.metric | config_hash | — | — | — | F004 replace partition; in PK with symbol/name/ts |

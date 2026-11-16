@@ -58,6 +58,7 @@ class IngestState:
     stale_regress: int = 0
     suppressed_identical: int = 0
     oi_non_null: int = 0
+    last_malformed: dict[str, Any] | None = None
     exchange_latencies_ms: list[float] = field(default_factory=list)
     peak_rss_mb: float | None = None
 

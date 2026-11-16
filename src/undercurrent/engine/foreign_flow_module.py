@@ -169,6 +169,7 @@ class ForeignFlowModule:
         if rt is not None:
             st.room_total = rt
         ru = room_utilization(st.room_remaining, st.room_total)
+        is_room_tight = room_tight(ru, threshold=room_thr)
 
         warmup: list[str] = []
         slot = int(bar.slot)
@@ -258,12 +259,19 @@ class ForeignFlowModule:
                     spike_z=spike_z,
                 )
 
+        if is_room_tight and "ROOM_TIGHT" not in flags:
+            flags.append("ROOM_TIGHT")
+
         details: dict[str, Any] = {}
         if cls == FLOW_SPIKE and dnfv is not None:
             details["spike_z"] = z_a
             details["spike_dir"] = "BUY" if dnfv > 0 else "SELL"
         if no_sigma:
             details["suppress_reason"] = NO_SIGMA
+        if ru is not None:
+            details["ru"] = ru
+        if is_room_tight:
+            details["room_tight"] = True
 
         if z_a is not None:
             st.max_abs_z = max(st.max_abs_z, abs(z_a))
@@ -309,7 +317,7 @@ class ForeignFlowModule:
             stealth_c=stealth_c,
             fshare_pct=fpct,
             ru=ru,
-            room_tight=room_tight(ru, threshold=room_thr),
+            room_tight=is_room_tight,
             baseline_n=len(sample),
             baseline_window=(
                 "WARMUP_SAME_SESSION" if "WARMUP_SAME_SESSION" in warmup else "slot_prior_sessions"

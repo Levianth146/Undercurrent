@@ -1,0 +1,108 @@
+"""Resolve front-month futures context for Module A alerts (FORMULAS §A10)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from undercurrent.analytics.alerts import FuturesContext
+from undercurrent.bars.builder import BarRow
+from undercurrent.collector.bronze_writer import read_bronze_file
+from undercurrent.collector.universe import pick_front_next_futures
+from undercurrent.providers.neo.mapper import (
+    is_futures_oi_snapshot,
+    iter_fu_stock_detail_rows,
+)
+
+
+def _rest_snapshot_paths(bronze_root: Path, session_date: str) -> list[Path]:
+    day = bronze_root / session_date / "NEO"
+    if not day.is_dir():
+        return []
+    return sorted(day.glob("rest_snapshot-*.jsonl.zst"))
+
+
+def latest_futures_detail_rows(
+    bronze_root: Path, session_date: str
+) -> list[dict[str, Any]]:
+    """Latest futures_oi / futures_fallback REST body content rows for the day."""
+    latest: tuple[datetime, list[dict[str, Any]]] | None = None
+    for path in _rest_snapshot_paths(bronze_root, session_date):
+        for rec in read_bronze_file(path):
+            if not isinstance(rec, dict):
+                continue
+            pl = rec.get("payload_json")
+            if not isinstance(pl, dict) or not is_futures_oi_snapshot(pl):
+                continue
+            rows = iter_fu_stock_detail_rows(pl)
+            if not rows:
+                continue
+            recv = rec.get("recv_ts")
+            if isinstance(recv, str):
+                ts = datetime.fromisoformat(recv.replace("Z", "+00:00"))
+            elif isinstance(recv, datetime):
+                ts = recv
+            else:
+                continue
+            if latest is None or ts >= latest[0]:
+                latest = (ts, rows)
+    return list(latest[1]) if latest else []
+
+
+def resolve_front_month(
+    *,
+    session_date: date,
+    universe_futures: list[str],
+    detail_rows: list[dict[str, Any]],
+) -> str | None:
+    """Smallest lastTradingDate ≥ session_date; prefer REST dates, else universe order."""
+    if detail_rows:
+        picked = pick_front_next_futures(
+            {"data": {"content": detail_rows}}, today=session_date
+        )
+        if picked:
+            return picked[0].code
+    return universe_futures[0] if universe_futures else None
+
+
+def net_over_bars(bars: list[BarRow], *, symbol: str) -> tuple[float | None, float | None]:
+    """Σ(Δbuy−Δsell) contracts and VND over the run window for one futures code."""
+    net_c = 0.0
+    net_v = 0.0
+    saw_c = False
+    saw_v = False
+    for b in bars:
+        if b.symbol != symbol:
+            continue
+        if b.f_buy_vol is not None or b.f_sell_vol is not None:
+            net_c += float(b.f_buy_vol or 0) - float(b.f_sell_vol or 0)
+            saw_c = True
+        if b.f_buy_val is not None or b.f_sell_val is not None:
+            net_v += float(b.f_buy_val or 0.0) - float(b.f_sell_val or 0.0)
+            saw_v = True
+    return (net_c if saw_c else None, net_v if saw_v else None)
+
+
+def build_futures_context(
+    *,
+    session_date: date,
+    bronze_root: Path,
+    universe_futures: list[str],
+    bars: list[BarRow],
+) -> FuturesContext:
+    rows = latest_futures_detail_rows(bronze_root, session_date.isoformat())
+    front = resolve_front_month(
+        session_date=session_date,
+        universe_futures=universe_futures,
+        detail_rows=rows,
+    )
+    if front is None:
+        return FuturesContext()
+    net_c, net_v = net_over_bars(bars, symbol=front)
+    return FuturesContext(
+        symbol=front,
+        net_contracts=net_c,
+        net_vnd=net_v,
+        note="context_only",
+    )

@@ -17,8 +17,8 @@ from undercurrent.normalize.models import (
     QuoteSnapshot,
 )
 
-# Re-insert policy for ops.dq_issue: no natural unique key — callers may delete
-# by (session_date, run_id) before insert, or accept append-only issues per run.
+# ops.dq_issue: unique (session_date, issue_type, coalesce(symbol,''), source)
+# — insert_issues upserts so re-ingest replaces details/count.
 
 
 def insert_quotes(conn: Connection, rows: Sequence[QuoteSnapshot]) -> int:
@@ -240,20 +240,36 @@ def ensure_instrument(conn: Connection, symbol: str, exchange: str, instrument_t
 
 
 def insert_issues(conn: Connection, issues: Sequence[Issue], *, run_id: str) -> int:
+    """Upsert on natural key; replaces details/severity/run_id (F002 close-out)."""
     if not issues:
         return 0
+    import json
+
+    # Collapse same-batch collisions (last wins) before upsert.
+    by_key: dict[tuple[Any, str, str, str], Issue] = {}
+    for i in issues:
+        key = (i.session_date, i.issue_type, i.symbol or "", i.source or "pipeline")
+        by_key[key] = i
+
     sql = text(
         """
         INSERT INTO ops.dq_issue (
-          data_ts, session_date, provider, symbol, issue_type, severity, details, run_id
+          data_ts, session_date, provider, symbol, issue_type, severity,
+          details, run_id, source
         ) VALUES (
           :data_ts, :session_date, :provider, :symbol, :issue_type, :severity,
-          CAST(:details AS jsonb), :run_id
+          CAST(:details AS jsonb), :run_id, :source
         )
+        ON CONFLICT (session_date, issue_type, (COALESCE(symbol, '')), source)
+        DO UPDATE SET
+          details = EXCLUDED.details,
+          severity = EXCLUDED.severity,
+          run_id = EXCLUDED.run_id,
+          data_ts = EXCLUDED.data_ts,
+          provider = EXCLUDED.provider,
+          detected_at = now()
         """
     )
-    import json
-
     payloads = [
         {
             "data_ts": i.data_ts,
@@ -264,8 +280,9 @@ def insert_issues(conn: Connection, issues: Sequence[Issue], *, run_id: str) -> 
             "severity": i.severity,
             "details": json.dumps(i.details),
             "run_id": run_id,
+            "source": i.source or "pipeline",
         }
-        for i in issues
+        for i in by_key.values()
     ]
     return conn.execute(sql, payloads).rowcount or 0
 

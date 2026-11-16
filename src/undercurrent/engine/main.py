@@ -20,6 +20,7 @@ from undercurrent.bars.instruments import spec_for_symbol
 from undercurrent.common.clock import EventClock
 from undercurrent.common.settings import get_settings
 from undercurrent.engine.foreign_flow_module import ForeignFlowModule
+from undercurrent.engine.futures_context import build_futures_context
 from undercurrent.engine.run_id import bars_hash, config_hash, git_sha, make_run_id
 from undercurrent.engine.state import live_running_for_date, upsert_engine_state
 from undercurrent.market_rules.loader import load_market_rules
@@ -164,11 +165,11 @@ def run_engine(args: argparse.Namespace) -> int:
 
     conn_detail = read_conn_universe(root, args.date)
     conn_syms: list[str] | None = None
+    fus_norm: list[str] = []
     if conn_detail is not None:
         eqs = [str(x) for x in (conn_detail.get("equities") or []) if x]
-        fus = [str(x) for x in (conn_detail.get("futures") or []) if x]
+        fus = list(conn_detail.get("futures") or [])
         # futures detail may be list[str] or list[dict]
-        fus_norm: list[str] = []
         for x in fus:
             if isinstance(x, dict):
                 code = x.get("code") or x.get("symbol")
@@ -199,12 +200,22 @@ def run_engine(args: argparse.Namespace) -> int:
     clock = EventClock()
     last_ts: datetime | None = None
     inferred: set[str] = set()
+    room_asof: dict[str, tuple[float | None, float | None]] = {}
 
     def on_accepted(**kwargs: Any) -> None:
         nonlocal last_ts
         quote = kwargs.get("quote")
         foreign = kwargs.get("foreign")
         future = kwargs.get("future")
+        if foreign is not None:
+            rr = getattr(foreign, "room_remaining", None)
+            rt = getattr(foreign, "room_total", None)
+            if rr is not None or rt is not None:
+                prev = room_asof.get(foreign.symbol, (None, None))
+                room_asof[foreign.symbol] = (
+                    float(rr) if rr is not None else prev[0],
+                    float(rt) if rt is not None else prev[1],
+                )
         if quote is not None:
             inferred.add(quote.symbol)
             builder.ensure_symbol(quote.symbol, last_px=_dec(quote.last_px))
@@ -309,12 +320,20 @@ def run_engine(args: argparse.Namespace) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"sigma_d load warning: {exc}", file=sys.stderr)
 
+    fut_ctx = build_futures_context(
+        session_date=d,
+        bronze_root=root,
+        universe_futures=fus_norm,
+        bars=ordered,
+    )
     ff = ForeignFlowModule(
         session_date=d,
         config_hash=chash,
         run_id=run_id,
         analytics=analytics,
         sigma_d_by_symbol=sigma_d,
+        room_asof=room_asof,
+        futures_context=fut_ctx,
     )
     ff.process_bars(ordered)
     mahash = metrics_alerts_hash(ff.metrics, ff.alerts)

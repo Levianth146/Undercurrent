@@ -14,6 +14,8 @@ from undercurrent.dq.checks.core import (
     check_stale_regress,
     effective_phase,
     finalize_duplicate_issues,
+    finalize_malformed_issues,
+    finalize_pipeline_stats_issue,
     finalize_stale_regress_issues,
     finalize_unsupported_topic_issues,
     update_market_session,
@@ -132,22 +134,14 @@ def _handle_neo_bin(
         return
     if isinstance(result, DecodeFailure):
         state.malformed_decode += 1
-        issues.append(
-            Issue(
-                issue_type="MALFORMED",
-                severity="ERROR",
-                session_date=d,
-                provider="NEO",
-                data_ts=rec.recv_ts,
-                details={
-                    "error": result.error,
-                    "field": result.field,
-                    "branch": result.branch,
-                    "bronze_file": str(rec.path),
-                    "seq": rec.seq,
-                },
-            )
-        )
+        # Aggregated at finalize (natural-key upsert); keep last sample in state.
+        state.last_malformed = {
+            "error": result.error,
+            "field": result.field,
+            "branch": result.branch,
+            "bronze_file": str(rec.path),
+            "seq": rec.seq,
+        }
         return
     assert isinstance(result, DecodeSuccess)
     topic = result.topic
@@ -337,6 +331,8 @@ def run_pipeline(
         issues.extend(finalize_duplicate_issues(state, session_date=d))
         issues.extend(finalize_stale_regress_issues(state, session_date=d))
         issues.extend(finalize_unsupported_topic_issues(state, session_date=d))
+        issues.extend(finalize_malformed_issues(state, session_date=d))
+        issues.extend(finalize_pipeline_stats_issue(state, session_date=d))
 
         pending = len(quotes) + len(foreigns) + len(indexes) + len(futures) + len(daily)
         if conn is not None:

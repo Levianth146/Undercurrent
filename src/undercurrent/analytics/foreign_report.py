@@ -73,6 +73,40 @@ def _count_alerts(alerts: Any) -> dict[str, int]:
     return out
 
 
+def _round2(x: Any) -> float | None:
+    if x is None:
+        return None
+    return round(float(x), 2)
+
+
+def _s_display(row: dict[str, Any]) -> tuple[str, float | None]:
+    """S⁻ for *_DISTRIBUTION, S⁺ for accumulation, max(S⁺,S⁻) for neutral."""
+    cls = row.get("class") or ""
+    sp = row.get("s_pos")
+    sn = row.get("s_neg")
+    if isinstance(cls, str) and cls.endswith("DISTRIBUTION"):
+        return "S−", _round2(sn)
+    if isinstance(cls, str) and cls.endswith("ACCUMULATION"):
+        return "S+", _round2(sp)
+    spf = float(sp or 0.0)
+    snf = float(sn or 0.0)
+    return "S", _round2(max(spf, snf))
+
+
+def _fmt_hcm(ts: Any) -> str:
+    if ts is None:
+        return ""
+    if isinstance(ts, str):
+        try:
+            parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            return ts
+        return parsed.astimezone(HCM).isoformat()
+    if isinstance(ts, datetime):
+        return ts.astimezone(HCM).isoformat()
+    return str(ts)
+
+
 def _render_md(payload: dict[str, Any], rankings: dict[str, list[dict[str, Any]]]) -> str:
     lines = [
         f"# Radar dòng ngoại — {payload['session_date']}",
@@ -86,17 +120,19 @@ def _render_md(payload: dict[str, Any], rankings: dict[str, list[dict[str, Any]]
         lines.append(f"### {t}")
         for i, r in enumerate(rows, 1):
             mark = " [warmup]" if r.get("warmup") else ""
+            label, sval = _s_display(r)
+            za = _round2(r.get("abs_z"))
             lines.append(
                 f"{i}. {r['symbol']} class={r.get('class')} "
-                f"S+= {r.get('s_pos')} |zA|={r.get('abs_z')}{mark}"
+                f"{label}= {sval} |zA|={za}{mark}"
             )
         lines.append("")
     lines.append("## Cảnh báo")
     lines.append("")
     for a in payload["alerts"]:
         lines.append(
-            f"- {a['ts']} {a['symbol']} {a['alert_type']} {a['severity']} "
-            f"ended={a.get('ended_at')}"
+            f"- {_fmt_hcm(a['ts'])} {a['symbol']} {a['alert_type']} {a['severity']} "
+            f"ended={_fmt_hcm(a.get('ended_at')) or None}"
         )
     lines.append("")
     lines.append("## Số lượng cảnh báo")
@@ -165,17 +201,21 @@ def _ranking_from_db(session_date: str, as_of: datetime) -> list[dict[str, Any]]
             for s in by_sym.values()
         ]
     )
-    return [
-        {
-            "symbol": r.symbol,
-            "class": r.class_name,
-            "s_pos": r.s_pos,
-            "s_neg": r.s_neg,
-            "abs_z": abs(r.z_a) if r.z_a is not None else None,
-            "warmup": r.warmup_or_degraded,
+    out: list[dict[str, Any]] = []
+    for rr in ranked:
+        row: dict[str, Any] = {
+            "symbol": rr.symbol,
+            "class": rr.class_name,
+            "s_pos": _round2(rr.s_pos),
+            "s_neg": _round2(rr.s_neg),
+            "abs_z": _round2(abs(rr.z_a) if rr.z_a is not None else None),
+            "warmup": rr.warmup_or_degraded,
         }
-        for r in ranked
-    ]
+        label, sval = _s_display(row)
+        row["s_label"] = label
+        row["s_display"] = sval
+        out.append(row)
+    return out
 
 
 def _sanity_from_db(session_date: str) -> dict[str, Any]:
@@ -241,11 +281,19 @@ def run_report(
     rankings = {t: _ranking_from_db(args.date, _as_of(d, t)) for t in times}
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    body = {**payload, "rankings": rankings}
-    # JSON-serialize datetimes
+    # Alert timestamps → Asia/Ho_Chi_Minh ISO strings for both md and json
+    alerts_hcm = []
+    for a in payload["alerts"]:
+        row = dict(a)
+        row["ts"] = _fmt_hcm(a["ts"])
+        row["ended_at"] = _fmt_hcm(a.get("ended_at")) if a.get("ended_at") else None
+        alerts_hcm.append(row)
+    payload = {**payload, "alerts": alerts_hcm}
+    body = {**payload, "rankings": rankings, "timezone": "Asia/Ho_Chi_Minh"}
+
     def _ser(o: Any) -> Any:
         if isinstance(o, datetime):
-            return o.isoformat()
+            return o.astimezone(HCM).isoformat()
         if isinstance(o, date):
             return o.isoformat()
         raise TypeError(type(o))

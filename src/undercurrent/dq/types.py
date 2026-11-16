@@ -19,3 +19,4 @@ class Issue:
     data_ts: datetime | None = None
     details: dict[str, Any] = field(default_factory=dict)
     run_id: str | None = None
+    source: str = "pipeline"

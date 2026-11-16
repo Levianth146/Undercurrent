@@ -224,10 +224,9 @@ CREATE TABLE ops.dq_issue (
     source TEXT NOT NULL DEFAULT 'pipeline'  -- F003: 'aggregate' upsert vs 'frame' append
 );
 CREATE INDEX ix_dq_day ON ops.dq_issue (session_date, issue_type);
--- Aggregated issues upsert on (session_date, issue_type, coalesce(symbol,''), source)
-CREATE UNIQUE INDEX uq_dq_issue_aggregate
-    ON ops.dq_issue (session_date, issue_type, COALESCE(symbol, ''), source)
-    WHERE source = 'aggregate';
+-- Natural key: re-ingest upserts replace details/count (F002 close-out)
+CREATE UNIQUE INDEX uq_dq_issue_natural
+    ON ops.dq_issue (session_date, issue_type, COALESCE(symbol, ''), source);
 
 CREATE TABLE ops.conn_event (
     ts TIMESTAMPTZ NOT NULL, provider TEXT NOT NULL, event TEXT NOT NULL, details JSONB

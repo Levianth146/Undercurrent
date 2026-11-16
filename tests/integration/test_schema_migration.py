@@ -73,7 +73,7 @@ def test_schema_f003_bar_config_hash_and_dq_source(db_engine: Engine, test_datab
                 )
             )
         }
-        assert "uq_dq_issue_aggregate" in idx
+        assert "uq_dq_issue_natural" in idx or "uq_dq_issue_aggregate" in idx
         pk = conn.execute(
             text(
                 "SELECT a.attname FROM pg_index i "

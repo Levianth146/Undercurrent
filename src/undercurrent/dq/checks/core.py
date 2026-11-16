@@ -130,6 +130,50 @@ def finalize_unsupported_topic_issues(
     ]
 
 
+def finalize_malformed_issues(
+    state: IngestState,
+    *,
+    session_date: Any,
+) -> list[Issue]:
+    if state.malformed_decode <= 0:
+        return []
+    details: dict[str, Any] = {"count": state.malformed_decode}
+    if state.last_malformed:
+        details["sample"] = dict(state.last_malformed)
+    return [
+        Issue(
+            issue_type="MALFORMED",
+            severity="ERROR",
+            session_date=session_date,
+            provider="NEO",
+            details=details,
+        )
+    ]
+
+
+def finalize_pipeline_stats_issue(
+    state: IngestState,
+    *,
+    session_date: Any,
+) -> list[Issue]:
+    """Session coverage for DQ report (frames_seen from one run, upserted)."""
+    return [
+        Issue(
+            issue_type="PIPELINE_STATS",
+            severity="INFO",
+            session_date=session_date,
+            source="aggregate",
+            details={
+                "frames_seen": state.frames_seen,
+                "silver_written": state.silver_written,
+                "malformed_decode": state.malformed_decode,
+                "stale_regress": state.stale_regress,
+                "suppressed_identical": state.suppressed_identical,
+            },
+        )
+    ]
+
+
 def update_market_session(
     *,
     market: str,
