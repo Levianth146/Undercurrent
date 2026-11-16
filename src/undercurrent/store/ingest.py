@@ -30,6 +30,7 @@ from undercurrent.providers.neo.decode import (
 from undercurrent.providers.neo.mapper import (
     apply_rest_snapshot_oi,
     compose_market_info_exchange_ts,
+    is_futures_oi_snapshot,
     is_futures_symbol,
     map_market_info,
     map_stock_info_foreign,
@@ -142,7 +143,8 @@ def run_ingest(
             elif isinstance(rec.payload, dict) and (
                 "rest" in rec.topic.lower() or rec.topic == "rest_snapshot"
             ):
-                apply_rest_snapshot_oi(rec.payload, recv_ts=rec.recv_ts, state=state)
+                if is_futures_oi_snapshot(rec.payload):
+                    apply_rest_snapshot_oi(rec.payload, recv_ts=rec.recv_ts, state=state)
             elif isinstance(rec.payload, dict) and "trading_date" in rec.payload:
                 _handle_ssi(rec, daily)
 

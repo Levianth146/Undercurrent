@@ -13,6 +13,10 @@ import yaml
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 CONT_PHASES = frozenset({"CONT_AM", "CONT_PM"})
 LO_ALIASES = frozenset({"LO", "CONT", "CONT_AM", "CONT_PM"})
+# marketSession FU statuses that arm the periodic OI REST poll
+FU_OI_POLL_STATUSES = frozenset({"ATO", "LO", "ATC"}) | LO_ALIASES
+FU_OI_CLOCK_START = time(8, 45)
+FU_OI_CLOCK_END = time(14, 45)
 
 
 def _parse_hhmm(s: str) -> time:
@@ -86,6 +90,15 @@ class SessionPhaseBook:
         if not status:
             return False
         return status.upper() in LO_ALIASES or status.upper() in self.continuous_phases
+
+    def fu_oi_poll_active(self, ts: datetime, *, fu_market_status: str | None) -> bool:
+        """True while FU is ATO/LO/ATC (stream status), else weekday clock 08:45–14:45."""
+        if fu_market_status:
+            return fu_market_status.upper() in FU_OI_POLL_STATUSES
+        if not self.is_trading_day(ts):
+            return False
+        local = ts.astimezone(self.timezone).time()
+        return FU_OI_CLOCK_START <= local < FU_OI_CLOCK_END
 
 
 def is_continuous(phase: str | None) -> bool:

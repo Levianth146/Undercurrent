@@ -295,6 +295,15 @@ def map_market_info(
     )
 
 
+# rest_snapshot kinds that carry fuStockDetail OI (data.content[].openInterest)
+FUTURES_OI_KINDS = frozenset({"futures_oi", "futures_fallback", "futures"})
+
+
+def is_futures_oi_snapshot(payload: dict[str, Any]) -> bool:
+    """True for futures_oi / futures_fallback (and reconnect label ``futures``)."""
+    return str(payload.get("kind") or "") in FUTURES_OI_KINDS
+
+
 def iter_fu_stock_detail_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Unwrap rest_snapshot {kind, body:{data:{content:[...]}}} (and shallow variants)."""
     body = payload
@@ -321,7 +330,13 @@ def extract_open_interest(fu_stock_detail: dict[str, Any]) -> int | None:
 
 
 def apply_rest_snapshot_oi(payload: dict[str, Any], *, recv_ts: datetime, state: Any) -> int:
-    """Set OI for every symbol in unwrapped content. Returns rows with OI set."""
+    """Set OI for every symbol in unwrapped content. Returns rows with OI set.
+
+    Accepts ``futures_oi`` exactly like ``futures_fallback`` (and reconnect ``futures``).
+    Other kinds are ignored (0).
+    """
+    if not is_futures_oi_snapshot(payload):
+        return 0
     n = 0
     for row in iter_fu_stock_detail_rows(payload):
         sym = str(row.get("symbol") or row.get("stockId") or "")

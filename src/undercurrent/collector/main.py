@@ -35,6 +35,7 @@ from undercurrent.common.clock import now_hcm, session_date_of
 from undercurrent.common.logging import configure_logging, get_logger
 from undercurrent.common.settings import Settings, get_settings
 from undercurrent.providers.neo.auth import ProviderSession, login
+from undercurrent.providers.neo.decode import DecodeSuccess, decode_frame
 from undercurrent.providers.neo.peek import peek_frame
 from undercurrent.providers.neo.rest import NeoRestClient
 from undercurrent.providers.neo.stream import (
@@ -304,6 +305,8 @@ class CollectorApp:
         self.streaming = False
         self._disconnect_started: datetime | None = None
         self._last_fut_poll: datetime | None = None
+        self._last_oi_poll: datetime | None = None
+        self._fu_market_status: str | None = None
         self._coverage_slot: str | None = None
         self._universe_day: date | None = None
         self._force_cont: bool | None = None  # None = phase-aware
@@ -578,6 +581,7 @@ class CollectorApp:
                 async for frame in stream.frames():
                     await self._on_frame(frame, conn_id)
                     await self._coverage_tick(stream, rest, conn_id)
+                    await self._oi_poll_tick(rest, conn_id)
                     await self._maybe_refresh_universe(rest, stream, conn_id, now_hcm())
                     if self._stop:
                         break
@@ -659,11 +663,13 @@ class CollectorApp:
             set(self.universe.equities) if self.universe else None,
         )
         # Re-arm coverage window before noting keys (first frame in a slot must count).
-        if topic == "marketSession" and self.phases.should_arm_coverage(ts):
-            ms_slot = self.phases.coverage_slot(ts)
-            if ms_slot and self._coverage_slot != ms_slot:
-                self.coverage.reset_window(ts)
-                self._coverage_slot = ms_slot
+        if topic == "marketSession":
+            self._note_fu_market_session(raw)
+            if self.phases.should_arm_coverage(ts):
+                ms_slot = self.phases.coverage_slot(ts)
+                if ms_slot and self._coverage_slot != ms_slot:
+                    self.coverage.reset_window(ts)
+                    self._coverage_slot = ms_slot
         clock_slot = self.phases.coverage_slot(ts)
         if clock_slot and clock_slot != self._coverage_slot:
             self.coverage.reset_window(ts)
@@ -771,6 +777,67 @@ class CollectorApp:
                 meta={"reason": "fut_stream_missing"},
             )
             self.writer.write(rec)
+
+    def _note_fu_market_session(self, raw: bytes) -> None:
+        """Update as-of FU marketStatus from a marketSession frame (best-effort)."""
+        try:
+            result = decode_frame(raw)
+        except Exception:  # noqa: BLE001 — never break the stream on decode
+            return
+        if not isinstance(result, DecodeSuccess):
+            return
+        code = str(
+            result.fields.get("marketCode") or result.fields.get("rawMarketCode") or ""
+        ).upper()
+        if code not in {"FU", "FUTURE"}:
+            return
+        status = str(
+            result.fields.get("marketStatus") or result.fields.get("rawMarketStatus") or ""
+        ).strip()
+        if status:
+            self._fu_market_status = status.upper()
+
+    async def _oi_poll_tick(self, rest: NeoRestClient, conn_id: str) -> None:
+        """Poll fuStockDetail every FUTURES_OI_POLL_SEC while FU is ATO/LO/ATC.
+
+        Independent of stream health. Failures emit REST_ERROR and never affect the WS.
+        """
+        now = now_hcm()
+        if not self.phases.fu_oi_poll_active(now, fu_market_status=self._fu_market_status):
+            return
+        due = (
+            self._last_oi_poll is None
+            or (now - self._last_oi_poll).total_seconds() >= self.settings.futures_oi_poll_sec
+        )
+        if not due:
+            return
+        self._last_oi_poll = now
+        try:
+            body = await rest.fu_stock_detail("FUVN30")
+        except Exception as exc:  # noqa: BLE001 — isolate REST; stream continues
+            code = "RATE_LIMITED" if "RATE_LIMITED" in str(exc) else "REST_ERROR"
+            self.dq.emit(
+                DqIssue(
+                    code=code,  # type: ignore[arg-type]
+                    ts=now,
+                    session_date=session_date_of(now),
+                    severity="warn",
+                    detail={"where": "oi_poll", "error": type(exc).__name__},
+                )
+            )
+            return
+        rec = BronzeFrameRecord(
+            provider="NEO",
+            topic="rest_snapshot",
+            recv_ts=now,
+            session_date=session_date_of(now),
+            conn_id=conn_id,
+            seq=self.writer.next_seq(conn_id),
+            encoding="json",
+            payload_json={"kind": "futures_oi", "body": _scrub_json(body)},
+            meta={"reason": "oi_poll"},
+        )
+        self.writer.write(rec)
 
     def _publish_health(self) -> None:
         now = now_hcm()

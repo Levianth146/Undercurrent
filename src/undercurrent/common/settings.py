@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     coverage_window_sec: int = Field(default=60, alias="COVERAGE_WINDOW_SEC")
     stall_threshold_sec: int = Field(default=60, alias="STALL_THRESHOLD_SEC")
     futures_rest_poll_sec: float = Field(default=5.0, alias="FUTURES_REST_POLL_SEC")
+    futures_oi_poll_sec: float = Field(default=300.0, alias="FUTURES_OI_POLL_SEC")
 
     ssi_client_id: str = Field(default="", alias="SSI_CLIENT_ID")
     ssi_api_key: str = Field(default="", alias="SSI_API_KEY")
