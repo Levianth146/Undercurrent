@@ -49,7 +49,12 @@ class IngestState:
     market_session: dict[str, str] = field(default_factory=dict)  # market → phase
     market_session_ts: dict[str, datetime] = field(default_factory=dict)
     last_auction_leave_ts: dict[str, datetime] = field(default_factory=dict)
-    phase_mismatch_open: dict[str, datetime] = field(default_factory=dict)
+    # market → (opened_at, from_status)
+    phase_mismatch_open: dict[str, tuple[datetime, str]] = field(default_factory=dict)
+    # (session_date, market) → transition dicts for PHASE_MISMATCH aggregate
+    phase_mismatch_transitions: dict[tuple[Any, str], list[dict[str, Any]]] = field(
+        default_factory=dict
+    )
     oi_by_symbol: dict[str, tuple[datetime, int]] = field(default_factory=dict)
     unsupported_topics: dict[str, int] = field(default_factory=dict)
     frames_seen: int = 0

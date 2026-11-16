@@ -239,17 +239,58 @@ def ensure_instrument(conn: Connection, symbol: str, exchange: str, instrument_t
     )
 
 
+def _phase_transitions(details: dict[str, Any]) -> list[dict[str, Any]]:
+    if "transitions" in details and isinstance(details["transitions"], list):
+        return [dict(t) for t in details["transitions"] if isinstance(t, dict)]
+    keys = ("from_status", "to_status", "clock_phase", "lag_s", "at")
+    if any(k in details for k in keys):
+        return [{k: details[k] for k in keys if k in details}]
+    return []
+
+
+def _merge_same_key_issues(existing: Issue, new: Issue) -> Issue:
+    """Merge aggregate collisions; raise if non-aggregate details diverge."""
+    from undercurrent.dq.types import AGGREGATE_ISSUE_TYPES
+
+    if existing.issue_type == "PHASE_MISMATCH" or new.issue_type == "PHASE_MISMATCH":
+        transitions = _phase_transitions(existing.details) + _phase_transitions(new.details)
+        return Issue(
+            issue_type="PHASE_MISMATCH",
+            severity=new.severity,
+            session_date=new.session_date,
+            symbol=new.symbol,
+            provider=new.provider or existing.provider,
+            data_ts=new.data_ts or existing.data_ts,
+            details={"transitions": transitions},
+            run_id=new.run_id or existing.run_id,
+            source=new.source or existing.source or "aggregate",
+        )
+    if existing.issue_type in AGGREGATE_ISSUE_TYPES:
+        return new
+    if existing.details == new.details and existing.severity == new.severity:
+        return new
+    msg = (
+        f"conflicting dq_issue natural key "
+        f"({existing.session_date!r}, {existing.issue_type!r}, "
+        f"{existing.symbol!r}, {existing.source!r}) with differing details"
+    )
+    raise ValueError(msg)
+
+
 def insert_issues(conn: Connection, issues: Sequence[Issue], *, run_id: str) -> int:
     """Upsert on natural key; replaces details/severity/run_id (F002 close-out)."""
     if not issues:
         return 0
     import json
 
-    # Collapse same-batch collisions (last wins) before upsert.
-    by_key: dict[tuple[Any, str, str, str], Issue] = {}
+    by_key: dict[tuple[Any, str, str | None, str], Issue] = {}
     for i in issues:
-        key = (i.session_date, i.issue_type, i.symbol or "", i.source or "pipeline")
-        by_key[key] = i
+        if i.session_date is None:
+            msg = "insert_issues: Issue.session_date is required"
+            raise ValueError(msg)
+        key = (i.session_date, i.issue_type, i.symbol, i.source or "pipeline")
+        prev = by_key.get(key)
+        by_key[key] = _merge_same_key_issues(prev, i) if prev is not None else i
 
     sql = text(
         """
@@ -260,7 +301,7 @@ def insert_issues(conn: Connection, issues: Sequence[Issue], *, run_id: str) -> 
           :data_ts, :session_date, :provider, :symbol, :issue_type, :severity,
           CAST(:details AS jsonb), :run_id, :source
         )
-        ON CONFLICT (session_date, issue_type, (COALESCE(symbol, '')), source)
+        ON CONFLICT (session_date, issue_type, symbol, source)
         DO UPDATE SET
           details = EXCLUDED.details,
           severity = EXCLUDED.severity,

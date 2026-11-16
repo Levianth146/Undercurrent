@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from undercurrent.common.clock import session_date_of
 from undercurrent.dq.state import DupStats, IngestState, RegressStats
 from undercurrent.dq.types import Issue
 from undercurrent.market_rules import is_auction_phase, is_continuous_phase, session_phase_at
 
 AUCTION_GRACE = timedelta(seconds=10)
 PHASE_MISMATCH_AFTER = timedelta(seconds=60)
+HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def check_stale_regress(
@@ -181,8 +184,7 @@ def update_market_session(
     ts: datetime,
     state: IngestState,
 ) -> list[Issue]:
-    """Update as-of phase; emit PHASE_MISMATCH if clock disagrees > 60s."""
-    issues: list[Issue] = []
+    """Update as-of phase; record PHASE_MISMATCH transitions (finalized at end)."""
     m = market.upper()
     mkey = "FU" if m == "FU" else m
     prev = state.market_session.get(mkey)
@@ -196,20 +198,55 @@ def update_market_session(
     if clock and neo_phase and clock != neo_phase and not _compatible(clock, neo_phase):
         opened = state.phase_mismatch_open.get(mkey)
         if opened is None:
-            state.phase_mismatch_open[mkey] = ts
-        elif ts - opened >= PHASE_MISMATCH_AFTER:
-            issues.append(
-                Issue(
-                    issue_type="PHASE_MISMATCH",
-                    severity="INFO",
-                    data_ts=ts,
-                    details={"market": mkey, "neo": neo_phase, "clock": clock},
-                )
-            )
-            state.phase_mismatch_open.pop(mkey, None)
+            state.phase_mismatch_open[mkey] = (ts, neo_phase)
+        else:
+            opened_at, from_status = opened
+            if ts - opened_at >= PHASE_MISMATCH_AFTER:
+                sd = session_date_of(ts)
+                transition = {
+                    "from_status": from_status,
+                    "to_status": neo_phase,
+                    "clock_phase": clock,
+                    "lag_s": (ts - opened_at).total_seconds(),
+                    "at": ts.astimezone(HCM).isoformat(),
+                }
+                key = (sd, mkey)
+                state.phase_mismatch_transitions.setdefault(key, []).append(transition)
+                state.phase_mismatch_open.pop(mkey, None)
     else:
         state.phase_mismatch_open.pop(mkey, None)
-    return issues
+    return []
+
+
+def finalize_phase_mismatch_issues(state: IngestState) -> list[Issue]:
+    """One PHASE_MISMATCH per (session_date, market) with all transitions."""
+    out: list[Issue] = []
+    for (sd, market), transitions in sorted(
+        state.phase_mismatch_transitions.items(),
+        key=lambda kv: (str(kv[0][0]), kv[0][1]),
+    ):
+        if not transitions:
+            continue
+        last_at = transitions[-1].get("at")
+        data_ts: datetime | None = None
+        if isinstance(last_at, str):
+            try:
+                data_ts = datetime.fromisoformat(last_at)
+            except ValueError:
+                data_ts = None
+        out.append(
+            Issue(
+                issue_type="PHASE_MISMATCH",
+                severity="INFO",
+                session_date=sd,
+                symbol=market,
+                provider="NEO",
+                data_ts=data_ts,
+                source="aggregate",
+                details={"transitions": list(transitions)},
+            )
+        )
+    return out
 
 
 def _compatible(clock: str, neo: str) -> bool:

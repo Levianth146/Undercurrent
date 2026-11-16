@@ -28,3 +28,48 @@ def test_reingest_no_new_quotes(db_engine: Engine, test_database: str) -> None:
     with db_engine.connect() as conn:
         after = int(conn.execute(text("SELECT count(*) FROM mkt.quote_snapshot")).scalar_one())
     assert after == before
+
+
+def test_reingest_dq_issue_count_stable(db_engine: Engine, test_database: str) -> None:
+    """Re-ingest fixture slice twice → identical dq_issue count; PHASE_MISMATCH dated."""
+    assert database_name(test_database) == TEST_DB_NAME
+    run_ingest(session_date="2026-11-16", bronze_root=SLICE)
+    with db_engine.connect() as conn:
+        n1 = int(
+            conn.execute(
+                text("SELECT count(*) FROM ops.dq_issue WHERE session_date = :d"),
+                {"d": "2026-11-16"},
+            ).scalar_one()
+        )
+        null_pm = int(
+            conn.execute(
+                text(
+                    "SELECT count(*) FROM ops.dq_issue "
+                    "WHERE issue_type = 'PHASE_MISMATCH' AND session_date IS NULL"
+                )
+            ).scalar_one()
+        )
+        pm = conn.execute(
+            text(
+                "SELECT symbol, session_date, details FROM ops.dq_issue "
+                "WHERE session_date = :d AND issue_type = 'PHASE_MISMATCH'"
+            ),
+            {"d": "2026-11-16"},
+        ).mappings().all()
+    assert n1 > 0
+    assert null_pm == 0
+    for row in pm:
+        assert row["session_date"] is not None
+        assert row["symbol"] in {"HOSE", "FU", "HNX"}
+        det = row["details"] or {}
+        assert "transitions" in det
+
+    run_ingest(session_date="2026-11-16", bronze_root=SLICE)
+    with db_engine.connect() as conn:
+        n2 = int(
+            conn.execute(
+                text("SELECT count(*) FROM ops.dq_issue WHERE session_date = :d"),
+                {"d": "2026-11-16"},
+            ).scalar_one()
+        )
+    assert n2 == n1

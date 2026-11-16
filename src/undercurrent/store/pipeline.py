@@ -15,6 +15,7 @@ from undercurrent.dq.checks.core import (
     effective_phase,
     finalize_duplicate_issues,
     finalize_malformed_issues,
+    finalize_phase_mismatch_issues,
     finalize_pipeline_stats_issue,
     finalize_stale_regress_issues,
     finalize_unsupported_topic_issues,
@@ -332,6 +333,7 @@ def run_pipeline(
         issues.extend(finalize_stale_regress_issues(state, session_date=d))
         issues.extend(finalize_unsupported_topic_issues(state, session_date=d))
         issues.extend(finalize_malformed_issues(state, session_date=d))
+        issues.extend(finalize_phase_mismatch_issues(state))
         issues.extend(finalize_pipeline_stats_issue(state, session_date=d))
 
         pending = len(quotes) + len(foreigns) + len(indexes) + len(futures) + len(daily)

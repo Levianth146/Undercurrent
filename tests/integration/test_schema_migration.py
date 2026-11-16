@@ -73,7 +73,15 @@ def test_schema_f003_bar_config_hash_and_dq_source(db_engine: Engine, test_datab
                 )
             )
         }
-        assert "uq_dq_issue_natural" in idx or "uq_dq_issue_aggregate" in idx
+        assert "uq_dq_issue_natural" in idx
+        nn = conn.execute(
+            text(
+                "SELECT is_nullable FROM information_schema.columns "
+                "WHERE table_schema='ops' AND table_name='dq_issue' "
+                "AND column_name='session_date'"
+            )
+        ).scalar_one()
+        assert nn == "NO"
         pk = conn.execute(
             text(
                 "SELECT a.attname FROM pg_index i "

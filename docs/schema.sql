@@ -215,7 +215,7 @@ CREATE TABLE exec.sim_fill (
 -- ───────────────────────── ops ─────────────────────────
 CREATE TABLE ops.dq_issue (
     issue_id BIGSERIAL PRIMARY KEY, detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    data_ts TIMESTAMPTZ, session_date DATE, provider TEXT, symbol TEXT,
+    data_ts TIMESTAMPTZ, session_date DATE NOT NULL, provider TEXT, symbol TEXT,
     issue_type TEXT NOT NULL,   -- DUPLICATE, GAP, STALE, OUT_OF_ORDER, LATE, MALFORMED, UNIT_SUSPECT,
                                 -- CUM_RESET, CROSSED_OR_LOCKED_BOOK, OFF_TICK, BAND_MISMATCH, WS_DISCONNECT,
                                 -- AUTH_EXPIRED, RATE_LIMITED, RECON_MISMATCH
@@ -224,9 +224,9 @@ CREATE TABLE ops.dq_issue (
     source TEXT NOT NULL DEFAULT 'pipeline'  -- F003: 'aggregate' upsert vs 'frame' append
 );
 CREATE INDEX ix_dq_day ON ops.dq_issue (session_date, issue_type);
--- Natural key: re-ingest upserts replace details/count (F002 close-out)
+-- Natural key: re-ingest upserts replace details/count (NULLS NOT DISTINCT, PG16)
 CREATE UNIQUE INDEX uq_dq_issue_natural
-    ON ops.dq_issue (session_date, issue_type, COALESCE(symbol, ''), source);
+    ON ops.dq_issue (session_date, issue_type, symbol, source) NULLS NOT DISTINCT;
 
 CREATE TABLE ops.conn_event (
     ts TIMESTAMPTZ NOT NULL, provider TEXT NOT NULL, event TEXT NOT NULL, details JSONB
