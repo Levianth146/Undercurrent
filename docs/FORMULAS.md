@@ -73,8 +73,21 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - `STEALTH_DISTRIBUTION` / `AGGRESSIVE_DISTRIBUTION`: mirrored with `S⁻`, `R_run < 0`.
   - `FLOW_SPIKE` (info): `|zA_b| ≥ 3.5` without CUSUM run.
 - §A7 Room utilization: `RU = 1 − room_remaining / room_total` (None if total ≤ 0). Context flag `ROOM_TIGHT` if `RU ≥ 0.95` (buy-side constrained; accumulation signal less meaningful).
-- §A8 Session-level: `NFV_d = FBVal_close − FSVal_close`; `zA_day = rz(NFV_d | prior 60 daily NFV from SSI history)`.
-Alert cooldown per symbol & type: 10 minutes. Severity: INFO (spike), WARN (classification), HIGH (classification AND zA_day ≥ 2).
+- §A8 Session-level net foreign value `NFV_d` (VND). NEO value fields are **not** used (they oscillate, NEO_FIELDS §5.11):
+  - finished session: `NFV_d = foreign_buy_val_d − foreign_sell_val_d` from SSI `ref.daily_bar`;
+  - current session (provisional): `NFV_d = Σ_b ΔNFV_b + Seed_d`, where `Seed_d = (seed_buy_vol − seed_sell_vol) · VWAP_first`, `VWAP_first` = interval VWAP of the first bar after the seed (NEO_FIELDS §5.13); flag `PROVISIONAL`.
+  - `zA_day = rz(NFV_d | prior 60 finished-session NFV from SSI)`.
+- §A9 Observation rules (what counts as a data point):
+  - `no_trade` bar ⇒ `ΔNFV_b = 0` is a **real observation**: it enters baselines, `zA_b` and the CUSUM update.
+  - Bars flagged `FOREIGN_SEED`, `PARTIAL`, `FEED_GAP`, `NO_DATA` ⇒ `ΔNFV_b = None`: excluded from baselines, CUSUM state carried unchanged, no alert. CUSUM resets at session start and carries across the lunch break.
+  - Cold start: if fewer than 5 prior sessions, the §0.6 baseline is replaced by prior-session bars pooled ∪ bars of the same session strictly before `b` (expanding window), min 30 points, flag `WARMUP_SAME_SESSION`; alert severity capped at INFO.
+  - `σ_1m(slot)` fallback when prior-session bars are insufficient: `σ_d / √225` (σ_d = robust std of daily log returns on adjusted SSI closes, 60 sessions), flag `SIGMA_FROM_DAILY`.
+- §A10 Alerts:
+  - Classification alerts are edge-triggered on entering a §A6 class; cooldown 10 min per symbol & type on event time; re-entry within cooldown reopens the same alert. `ended_at` = first bar where the class no longer holds.
+  - Escalation (same direction STEALTH → AGGRESSIVE, or severity increase) bypasses cooldown and links `parent_alert_id`.
+  - `FLOW_SPIKE` is a point alert (`ended_at = started_at`), suppressed while the symbol has an active classification alert; stores direction and ΔNFV.
+  - Severity: INFO (spike, or any alert during warm-up), WARN (classification), HIGH (classification AND `|zA_day| ≥ 2` in the same direction).
+- §A11 Ranking (per minute, as-of): tier 1 active STEALTH_*, tier 2 active AGGRESSIVE_*, tier 3 others; within tier `max(S⁺, S⁻)` desc, then `|zA_b|` desc, then symbol asc; warm-up/degraded symbols after valid ones of the same tier.
 
 Rationale to cite: foreign investor flows carry information/price pressure in emerging markets (Froot, O'Connell & Seasholes 2001; Richards 2005); CUSUM (Page 1954); robust z (Iglewicz & Hoaglin 1993).
 

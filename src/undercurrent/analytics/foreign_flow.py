@@ -1,0 +1,357 @@
+"""FORMULAS §A1–§A11 — Foreign Flow Radar pure functions (no DB, no wall clock)."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from undercurrent.analytics.stats import cusum_step, empirical_pct, mad, robust_z
+
+# contracts/metrics.md
+A_DNFV = "A.dnfv"
+A_Z = "A.z"
+A_CUSUM_POS = "A.cusum_pos"
+A_CUSUM_NEG = "A.cusum_neg"
+A_R_RUN = "A.r_run"
+A_SIGMA_RUN = "A.sigma_run"
+A_FSHARE_PCT = "A.fshare_pct"
+A_RU = "A.ru"
+
+METRIC_NAMES: tuple[str, ...] = (
+    A_DNFV,
+    A_Z,
+    A_CUSUM_POS,
+    A_CUSUM_NEG,
+    A_R_RUN,
+    A_SIGMA_RUN,
+    A_FSHARE_PCT,
+    A_RU,
+)
+
+MISSING_DATA_FLAGS = frozenset(
+    {"FOREIGN_SEED", "PARTIAL", "FEED_GAP", "NO_DATA", "CUM_RESET"}
+)
+
+STEALTH_ACCUMULATION = "STEALTH_ACCUMULATION"
+AGGRESSIVE_ACCUMULATION = "AGGRESSIVE_ACCUMULATION"
+STEALTH_DISTRIBUTION = "STEALTH_DISTRIBUTION"
+AGGRESSIVE_DISTRIBUTION = "AGGRESSIVE_DISTRIBUTION"
+FLOW_SPIKE = "FLOW_SPIKE"
+
+CLASSIFICATION_TYPES = frozenset(
+    {
+        STEALTH_ACCUMULATION,
+        AGGRESSIVE_ACCUMULATION,
+        STEALTH_DISTRIBUTION,
+        AGGRESSIVE_DISTRIBUTION,
+    }
+)
+
+
+def is_missing_data(quality_flags: Sequence[str] | None) -> bool:
+    """FORMULAS §A9 — missing-data bars (not no_trade)."""
+    if not quality_flags:
+        return False
+    return bool(MISSING_DATA_FLAGS.intersection(quality_flags))
+
+
+def dnfv_from_bar(
+    f_buy_val: float | None,
+    f_sell_val: float | None,
+    *,
+    quality_flags: Sequence[str] | None = None,
+    no_trade: bool = False,
+) -> float | None:
+    """FORMULAS §A1 / §A9 — ΔNFV from F003 bar foreign values only."""
+    if is_missing_data(quality_flags):
+        return None
+    if no_trade or (quality_flags and "no_trade" in quality_flags):
+        return 0.0
+    if f_buy_val is None or f_sell_val is None:
+        return None
+    return float(f_buy_val) - float(f_sell_val)
+
+
+def fshare(
+    f_buy_val: float | None,
+    f_sell_val: float | None,
+    val_b: float | None,
+    *,
+    eps: float = 1e-12,
+) -> float | None:
+    """FORMULAS §A2 — foreign share of trading; None if val_b = 0."""
+    if val_b is None or val_b == 0.0:
+        return None
+    if f_buy_val is None or f_sell_val is None:
+        return None
+    return (float(f_buy_val) + float(f_sell_val)) / (float(val_b) + eps)
+
+
+def room_utilization(
+    room_remaining: float | None,
+    room_total: float | None,
+) -> float | None:
+    """FORMULAS §A7 — RU = 1 − remaining/total; None if total ≤ 0 or incomplete."""
+    if room_remaining is None or room_total is None:
+        return None
+    if room_total <= 0:
+        return None
+    return 1.0 - float(room_remaining) / float(room_total)
+
+
+def room_tight(ru: float | None, *, threshold: float) -> bool:
+    """FORMULAS §A7 — ROOM_TIGHT when RU ≥ threshold."""
+    return ru is not None and ru >= threshold
+
+
+def za_day_nfv_finished(foreign_buy_val: float, foreign_sell_val: float) -> float:
+    """FORMULAS §A8 finished session NFV_d from SSI daily."""
+    return float(foreign_buy_val) - float(foreign_sell_val)
+
+
+def provisional_nfv_d(
+    eligible_dnfv_sum: float,
+    *,
+    seed_buy_vol: float,
+    seed_sell_vol: float,
+    vwap_first: float,
+) -> tuple[float, str]:
+    """FORMULAS §A8 provisional NFV_d = ΣΔNFV + Seed_d."""
+    seed = (float(seed_buy_vol) - float(seed_sell_vol)) * float(vwap_first)
+    return eligible_dnfv_sum + seed, "PROVISIONAL"
+
+
+def sigma_from_daily(sigma_d: float, *, bars_per_day: float = 225.0) -> float:
+    """FORMULAS §A9 — σ_1m fallback σ_d/√225."""
+    return float(sigma_d) / math.sqrt(bars_per_day)
+
+
+def classify(
+    *,
+    s_pos: float,
+    s_neg: float,
+    z_a: float | None,
+    r_run: float | None,
+    sigma_run: float | None,
+    fshare_pct: float | None,
+    h: float,
+    stealth_c: float,
+    fshare_min_pct: float,
+    spike_z: float,
+) -> str | None:
+    """FORMULAS §A6 — return active class or None (FLOW_SPIKE when |z|≥spike without run)."""
+    in_acc = s_pos > h
+    in_dist = s_neg > h
+    if in_acc and r_run is not None and sigma_run is not None:
+        thr = stealth_c * sigma_run
+        if abs(r_run) <= thr:
+            if fshare_pct is not None and fshare_pct >= fshare_min_pct:
+                return STEALTH_ACCUMULATION
+            return None
+        if r_run > thr:
+            return AGGRESSIVE_ACCUMULATION
+        return None
+    if in_dist and r_run is not None and sigma_run is not None:
+        thr = stealth_c * sigma_run
+        if abs(r_run) <= thr:
+            if fshare_pct is not None and fshare_pct >= fshare_min_pct:
+                return STEALTH_DISTRIBUTION
+            return None
+        if r_run < -thr:
+            return AGGRESSIVE_DISTRIBUTION
+        return None
+    if z_a is not None and abs(z_a) >= spike_z and not in_acc and not in_dist:
+        return FLOW_SPIKE
+    return None
+
+
+def _rank_tier(cls: str | None) -> int:
+    """FORMULAS §A11 — 1 STEALTH_*, 2 AGGRESSIVE_*, 3 others."""
+    if cls in (STEALTH_ACCUMULATION, STEALTH_DISTRIBUTION):
+        return 1
+    if cls in (AGGRESSIVE_ACCUMULATION, AGGRESSIVE_DISTRIBUTION):
+        return 2
+    return 3
+
+
+@dataclass(frozen=True, slots=True)
+class RankRow:
+    symbol: str
+    class_name: str | None
+    s_pos: float
+    s_neg: float
+    z_a: float | None
+    warmup_or_degraded: bool = False
+
+
+def rank_equities(rows: Sequence[RankRow]) -> list[RankRow]:
+    """FORMULAS §A11 — tiered ranking; warmup/degraded after valid peers in same tier."""
+
+    def key(r: RankRow) -> tuple[int, int, float, float, str]:
+        tier = _rank_tier(r.class_name)
+        degraded = 1 if r.warmup_or_degraded else 0
+        mx = max(r.s_pos, r.s_neg)
+        za = abs(r.z_a) if r.z_a is not None else -1.0
+        return (tier, degraded, -mx, -za, r.symbol)
+
+    return sorted(rows, key=key)
+
+
+@dataclass
+class CusumSessionState:
+    """FORMULAS §A4 / §A9 — per-symbol CUSUM; reset at session start; lunch carry."""
+
+    s_pos: float = 0.0
+    s_neg: float = 0.0
+    run_side: str | None = None  # 'pos' | 'neg' | None
+    run_start_mid: float | None = None
+    run_bars: int = 0
+    mid_before_run: float | None = None
+
+    def step(
+        self,
+        z: float | None,
+        *,
+        k: float,
+        h: float,
+        mid: float | None,
+        eligible: bool,
+    ) -> tuple[float, float]:
+        if not eligible or z is None:
+            return self.s_pos, self.s_neg
+        prev_pos, prev_neg = self.s_pos, self.s_neg
+        self.s_pos, self.s_neg = cusum_step(self.s_pos, self.s_neg, z, k=k)
+        # detect run start
+        if prev_pos == 0.0 and self.s_pos > 0.0:
+            self.run_side = "pos"
+            self.run_bars = 1
+            self.mid_before_run = mid
+            self.run_start_mid = mid
+        elif prev_neg == 0.0 and self.s_neg > 0.0:
+            self.run_side = "neg"
+            self.run_bars = 1
+            self.mid_before_run = mid
+            self.run_start_mid = mid
+        elif self.s_pos > h or self.s_neg > h:
+            self.run_bars += 1
+        if self.s_pos == 0.0 and self.s_neg == 0.0:
+            self.run_side = None
+            self.run_bars = 0
+            self.mid_before_run = None
+            self.run_start_mid = None
+        return self.s_pos, self.s_neg
+
+
+def r_run_sigma(
+    *,
+    mid_now: float | None,
+    mid_before_run: float | None,
+    n_bars: int,
+    sigma_1m: float | None,
+) -> tuple[float | None, float | None]:
+    """FORMULAS §A5 — R_run = ln(mid_b / mid_{b0−1}); σ_run = σ_1m · √n."""
+    if (
+        mid_now is None
+        or mid_before_run is None
+        or mid_before_run <= 0
+        or mid_now <= 0
+        or n_bars <= 0
+    ):
+        return None, None
+    r = math.log(mid_now / mid_before_run)
+    if sigma_1m is None:
+        return r, None
+    return r, float(sigma_1m) * math.sqrt(float(n_bars))
+
+
+def compute_za(
+    dnfv: float,
+    baseline: Sequence[float],
+    *,
+    n_min: int,
+    mad_scale: float,
+    iqr_scale: float,
+    eps: float = 1e-12,
+) -> tuple[float | None, str | None]:
+    """FORMULAS §A3 — zA via robust_z."""
+    return robust_z(
+        dnfv,
+        baseline,
+        n_min=n_min,
+        mad_scale=mad_scale,
+        iqr_scale=iqr_scale,
+        eps=eps,
+    )
+
+
+def fshare_percentile(fshare_b: float | None, sample: Sequence[float]) -> float | None:
+    if fshare_b is None or not sample:
+        return None
+    return empirical_pct(fshare_b, sample)
+
+
+def sigma_1m_from_returns(
+    log_returns: Sequence[float],
+    *,
+    mad_scale: float,
+) -> float | None:
+    """Robust σ_1m = mad_scale · MAD of 1m log mid returns."""
+    if len(log_returns) < 2:
+        return None
+    return mad_scale * mad(list(log_returns))
+
+
+@dataclass
+class BarMetricResult:
+    dnfv: float | None
+    z_a: float | None
+    s_pos: float
+    s_neg: float
+    r_run: float | None
+    sigma_run: float | None
+    fshare: float | None
+    fshare_pct: float | None
+    ru: float | None
+    class_name: str | None
+    quality_flags: list[str] = field(default_factory=list)
+    warmup: list[str] = field(default_factory=list)
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def metric_rows(
+        self,
+        *,
+        ts: Any,
+        symbol: str,
+        session_date: Any,
+        config_hash: str,
+    ) -> list[dict[str, Any]]:
+        pairs: list[tuple[str, float | None]] = [
+            (A_DNFV, self.dnfv),
+            (A_Z, self.z_a),
+            (A_CUSUM_POS, self.s_pos),
+            (A_CUSUM_NEG, self.s_neg),
+            (A_R_RUN, self.r_run),
+            (A_SIGMA_RUN, self.sigma_run),
+            (A_FSHARE_PCT, self.fshare_pct),
+            (A_RU, self.ru),
+        ]
+        details = {
+            **self.details,
+            "quality_flags": self.quality_flags,
+            "warmup": self.warmup,
+            "class": self.class_name,
+        }
+        return [
+            {
+                "ts": ts,
+                "symbol": symbol,
+                "name": name,
+                "value": value,
+                "session_date": session_date,
+                "config_hash": config_hash,
+                "details": details,
+            }
+            for name, value in pairs
+        ]

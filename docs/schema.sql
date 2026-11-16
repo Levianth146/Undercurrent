@@ -147,8 +147,10 @@ SELECT create_hypertable('analytics.bar', 'bar_end', chunk_time_interval => INTE
 CREATE TABLE analytics.metric (
     ts TIMESTAMPTZ NOT NULL, symbol TEXT NOT NULL, name TEXT NOT NULL,
     value DOUBLE PRECISION, session_date DATE NOT NULL, details JSONB,
-    PRIMARY KEY (symbol, name, ts)
+    config_hash TEXT NOT NULL,                       -- F004: replace partition (like bars)
+    PRIMARY KEY (symbol, name, ts, config_hash)
 );
+CREATE INDEX ix_metric_session_config ON analytics.metric (session_date, config_hash);
 SELECT create_hypertable('analytics.metric', 'ts', chunk_time_interval => INTERVAL '7 days');
 
 CREATE TABLE analytics.book_event (               -- pull events, sweeps (FORMULAS §B8, §B9)
@@ -168,9 +170,13 @@ CREATE TABLE analytics.alert (
     severity TEXT NOT NULL CHECK (severity IN ('INFO','WARN','HIGH')),
     explanation JSONB NOT NULL,                    -- values, thresholds, confirmations, source
     run_id TEXT NOT NULL,                          -- engine run (LIVE-… / REPLAY-…)
-    UNIQUE (run_id, symbol, alert_type, ts)
+    config_hash TEXT NOT NULL,                     -- F004: replace partition (like bars)
+    ended_at TIMESTAMPTZ,                          -- F004: class clear / spike point
+    parent_alert_id BIGINT REFERENCES analytics.alert(alert_id),
+    UNIQUE (run_id, symbol, alert_type, ts, config_hash)
 );
 CREATE INDEX ix_alert_day ON analytics.alert (session_date, module, severity);
+CREATE INDEX ix_alert_session_config ON analytics.alert (session_date, config_hash);
 
 -- ───────────────────────── risk & execution (simulated) ─────────────────────────
 CREATE TABLE risk.portfolio (

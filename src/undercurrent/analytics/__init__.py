@@ -1,1 +1,1 @@
-"""F003 stub — implemented in later tasks."""
+"""Analytics package — FORMULAS §A / §B."""

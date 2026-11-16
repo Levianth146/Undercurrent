@@ -4,6 +4,8 @@
 - Order book: only 3 visible levels as snapshots; order-by-order events, hidden/iceberg orders and removals outside the visible window are unobservable (affects §B6–B11).
 - Trade side attribution is approximate (Lee-Ready on snapshots).
 - Foreign flow: provider definitions/latency may differ; if polled via REST it is near-real-time (~15 s).
+- Module A (F004): ΔNFV uses F003 bar Δvol×VWAP only (NEO foreign value fields ignored); cold-start `WARMUP_SAME_SESSION` / `SIGMA_FROM_DAILY` caps severity; room fields are as-of carries and may be NULL; day NFV is PROVISIONAL until SSI daily settles; futures foreign is explanation context only.
+
 - Impact model: square-root law with literature κ range, not calibrated on own executions; visible-book walk only covers 3 levels.
 - Simulation: taker-only fills, no queue position, no market reaction to our own simulated orders.
 - Not investment advice; no real orders are ever placed.

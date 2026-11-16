@@ -39,6 +39,7 @@ undercurrent-ssi-backfill = "undercurrent.collector.ssi_backfill:main"
 undercurrent-ingest = "undercurrent.store.ingest:main"
 undercurrent-engine = "undercurrent.engine.main:main"
 undercurrent-dq-report = "undercurrent.dq.report:main"
+undercurrent-foreign-report = "undercurrent.analytics.foreign_report:main"
 
 [build-system]
 requires = ["hatchling"]

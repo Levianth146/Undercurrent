@@ -21,4 +21,9 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | ops.dq_issue | source | — | — | — | F003: `aggregate` (upsert) vs `frame` / `pipeline` (append) |
 | analytics.bar | config_hash | — | — | — | F003 replace partition; in PK with symbol/bar_sec/bar_end |
 | analytics.bar | open_interest | contracts | openInterest | NEO | Futures as-of; NULL for equities |
+| analytics.metric | config_hash | — | — | — | F004 replace partition; in PK with symbol/name/ts |
+| analytics.metric | name | — | — | — | e.g. A.dnfv, A.z, A.cusum_pos, … |
+| analytics.alert | config_hash | — | — | — | F004 replace partition; in UNIQUE with run_id/symbol/type/ts |
+| analytics.alert | ended_at | timestamptz | — | — | F004 class clear or FLOW_SPIKE point |
+| analytics.alert | parent_alert_id | — | — | — | F004 escalation link |
 

@@ -19,6 +19,7 @@ from undercurrent.bars.grid import read_conn_universe, resolve_universe
 from undercurrent.bars.instruments import spec_for_symbol
 from undercurrent.common.clock import EventClock
 from undercurrent.common.settings import get_settings
+from undercurrent.engine.foreign_flow_module import ForeignFlowModule
 from undercurrent.engine.run_id import bars_hash, config_hash, git_sha, make_run_id
 from undercurrent.engine.state import live_running_for_date, upsert_engine_state
 from undercurrent.market_rules.loader import load_market_rules
@@ -29,7 +30,10 @@ from undercurrent.store.pipeline import run_pipeline
 from undercurrent.store.repositories import (
     append_engine_run_audit,
     insert_issues,
+    metrics_alerts_hash,
+    replace_alerts_for_config,
     replace_bars_for_config,
+    replace_metrics_for_config,
 )
 
 
@@ -294,8 +298,22 @@ def run_engine(args: argparse.Namespace) -> int:
         f"FOREIGN_SEED_LATE={n_seed}"
     )
 
+    # Module A on 60 s equity bars (FORMULAS §A1–§A11)
+    ff = ForeignFlowModule(
+        session_date=d,
+        config_hash=chash,
+        run_id=run_id,
+        analytics=analytics,
+    )
+    ff.process_bars(ordered)
+    mahash = metrics_alerts_hash(ff.metrics, ff.alerts)
+    print(
+        f"module_a metrics={len(ff.metrics)} alerts={len(ff.alerts)} "
+        f"metrics_alerts_hash={mahash}"
+    )
+
     if args.dry_run:
-        print(f"dry-run bars_hash={bhash}")
+        print(f"dry-run bars_hash={bhash} metrics_alerts_hash={mahash}")
         for sym in ("HPG", "41I1GB000"):
             sample = next(
                 (
@@ -334,6 +352,12 @@ def run_engine(args: argparse.Namespace) -> int:
                 print("refused: LIVE run active for date", file=sys.stderr)
                 return 5
             replace_bars_for_config(conn, session_date=d, config_hash=chash, rows=dicts)
+            replace_metrics_for_config(
+                conn, session_date=d, config_hash=chash, rows=ff.metrics
+            )
+            replace_alerts_for_config(
+                conn, session_date=d, config_hash=chash, rows=ff.alerts
+            )
             if builder.dq_issues:
                 insert_issues(conn, builder.dq_issues, run_id=run_id)
             upsert_engine_state(
@@ -361,11 +385,29 @@ def run_engine(args: argparse.Namespace) -> int:
                     "git_sha": gsha,
                     "bars_count": len(ordered),
                     "bars_hash": bhash,
+                    "metrics_count": len(ff.metrics),
+                    "alerts_count": len(ff.alerts),
+                    "metrics_alerts_hash": mahash,
                 },
             )
     except Exception as exc:  # noqa: BLE001
         print(f"db failure: {exc}", file=sys.stderr)
         return 4
+
+    # Session report (FR-018)
+    try:
+        from undercurrent.analytics.foreign_report import run_report
+
+        class _Args:
+            date = args.date
+            at = None
+            out_dir = "reports/foreign"
+            format = "both"
+
+        run_report(_Args())  # type: ignore[arg-type]
+    except Exception as exc:  # noqa: BLE001
+        print(f"foreign_report warning: {exc}", file=sys.stderr)
+
     return 0
 
 

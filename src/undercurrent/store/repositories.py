@@ -323,3 +323,112 @@ def append_engine_run_audit(
         ),
         {"eid": session_date, "after": json.dumps(after_state)},
     )
+
+
+def replace_metrics_for_config(
+    conn: Connection,
+    *,
+    session_date: Any,
+    config_hash: str,
+    rows: Sequence[dict[str, Any]],
+) -> int:
+    """Delete Module A metrics for (session_date, config_hash) then insert."""
+    import json
+
+    conn.execute(
+        text(
+            "DELETE FROM analytics.metric WHERE session_date = :d AND config_hash = :h "
+            "AND name LIKE 'A.%'"
+        ),
+        {"d": session_date, "h": config_hash},
+    )
+    if not rows:
+        return 0
+    payload = []
+    for r in rows:
+        details = r.get("details")
+        payload.append(
+            {
+                **r,
+                "details": json.dumps(details) if details is not None else None,
+            }
+        )
+    sql = text(
+        """
+        INSERT INTO analytics.metric (
+          ts, symbol, name, value, session_date, details, config_hash
+        ) VALUES (
+          :ts, :symbol, :name, :value, :session_date, CAST(:details AS jsonb), :config_hash
+        )
+        """
+    )
+    return conn.execute(sql, payload).rowcount or 0
+
+
+def replace_alerts_for_config(
+    conn: Connection,
+    *,
+    session_date: Any,
+    config_hash: str,
+    rows: Sequence[dict[str, Any]],
+) -> int:
+    """Delete Module A alerts for (session_date, config_hash) then insert."""
+    import json
+
+    conn.execute(
+        text(
+            "DELETE FROM analytics.alert WHERE session_date = :d AND config_hash = :h "
+            "AND module = 'A'"
+        ),
+        {"d": session_date, "h": config_hash},
+    )
+    if not rows:
+        return 0
+    payload = []
+    for r in rows:
+        exp = r.get("explanation")
+        payload.append(
+            {
+                **r,
+                "explanation": json.dumps(exp) if not isinstance(exp, str) else exp,
+            }
+        )
+    sql = text(
+        """
+        INSERT INTO analytics.alert (
+          ts, session_date, symbol, module, alert_type, severity, explanation,
+          run_id, config_hash, ended_at, parent_alert_id
+        ) VALUES (
+          :ts, :session_date, :symbol, :module, :alert_type, :severity,
+          CAST(:explanation AS jsonb), :run_id, :config_hash, :ended_at, :parent_alert_id
+        )
+        """
+    )
+    return conn.execute(sql, payload).rowcount or 0
+
+
+def metrics_alerts_hash(
+    metrics: Sequence[dict[str, Any]],
+    alerts: Sequence[dict[str, Any]],
+) -> str:
+    """Canonical SHA256 of metrics+alerts for audit (F004)."""
+    import hashlib
+    import json
+    from datetime import datetime
+
+    def _norm(obj: Any) -> Any:
+        if isinstance(obj, datetime):
+            return obj.isoformat()
+        if isinstance(obj, dict):
+            return {k: _norm(obj[k]) for k in sorted(obj)}
+        if isinstance(obj, list):
+            return [_norm(x) for x in obj]
+        return obj
+
+    m = sorted((_norm(dict(r)) for r in metrics), key=lambda r: (r["symbol"], r["name"], r["ts"]))
+    a = sorted(
+        (_norm(dict(r)) for r in alerts),
+        key=lambda r: (r["symbol"], r["alert_type"], r["ts"]),
+    )
+    blob = json.dumps({"metrics": m, "alerts": a}, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()

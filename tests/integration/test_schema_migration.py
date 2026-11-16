@@ -84,3 +84,40 @@ def test_schema_f003_bar_config_hash_and_dq_source(db_engine: Engine, test_datab
         ).fetchall()
         pk_names = {r[0] for r in pk}
         assert "config_hash" in pk_names
+
+
+@pytest.mark.usefixtures("test_database")
+def test_schema_f004_metric_alert_config_hash(db_engine: Engine, test_database: str) -> None:
+    assert database_name(test_database) == TEST_DB_NAME
+    with db_engine.connect() as conn:
+        mcols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='analytics' AND table_name='metric'"
+                )
+            )
+        }
+        assert "config_hash" in mcols
+        acols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='analytics' AND table_name='alert'"
+                )
+            )
+        }
+        assert "config_hash" in acols
+        assert "ended_at" in acols
+        assert "parent_alert_id" in acols
+        pk = conn.execute(
+            text(
+                "SELECT a.attname FROM pg_index i "
+                "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+                "WHERE i.indrelid = 'analytics.metric'::regclass AND i.indisprimary "
+                "ORDER BY a.attnum"
+            )
+        ).fetchall()
+        assert "config_hash" in {r[0] for r in pk}
