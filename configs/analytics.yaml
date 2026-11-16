@@ -1,7 +1,15 @@
 # Every threshold referenced in docs/FORMULAS.md. Changing a value here must not require code changes.
-bars: {seconds: [15, 60]}
-baseline: {sessions: 10, min_sessions: 5, slot_halfwidth: 2, min_points: 30}
+# FORMULAS §0.4 / §0.5 / §0.6 — F003 engine/bars/baselines read these keys (never literals in code).
+bars:
+  seconds: [15, 60]
+  feed_gap_sec: 60   # CONT slot FEED_GAP silence (default = STALL_THRESHOLD_SEC)
+baseline:
+  sessions: 10       # N prior sessions
+  min_sessions: 5    # below → WARMUP_BASELINE pooled
+  slot_halfwidth: 2  # w
+  min_points: 30     # n_min → INSUFFICIENT_BASELINE
 robust: {mad_scale: 1.4826, iqr_scale: 1.349}
+extra_equities: []   # unioned when universe is inferred (FR-005a)
 foreign_flow:            # FORMULAS §A
   spike_z: 3.5
   cusum: {k: 0.5, h: 4.0}

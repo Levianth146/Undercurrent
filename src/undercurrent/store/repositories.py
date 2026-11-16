@@ -268,3 +268,58 @@ def count_quotes(engine: Engine, session_date: Any) -> int:
                 {"d": session_date},
             ).scalar_one()
         )
+
+
+def replace_bars_for_config(
+    conn: Connection,
+    *,
+    session_date: Any,
+    config_hash: str,
+    rows: Sequence[dict[str, Any]],
+) -> int:
+    """Delete bars for (session_date, config_hash) then insert ``rows`` (one txn)."""
+    conn.execute(
+        text(
+            "DELETE FROM analytics.bar WHERE session_date = :d AND config_hash = :h"
+        ),
+        {"d": session_date, "h": config_hash},
+    )
+    if not rows:
+        return 0
+    sql = text(
+        """
+        INSERT INTO analytics.bar (
+          bar_end, symbol, bar_sec, session_date, slot, config_hash,
+          last_px, mid_px, vol, val, f_buy_val, f_sell_val,
+          spread_ticks_twa, depth_bid_vnd_twa, depth_ask_vnd_twa,
+          obi_twa, wobi_twa, ofi, cancel_bid, cancel_ask, exec_bid, exec_ask,
+          open_interest, n_snapshots, quality_flags
+        ) VALUES (
+          :bar_end, :symbol, :bar_sec, :session_date, :slot, :config_hash,
+          :last_px, :mid_px, :vol, :val, :f_buy_val, :f_sell_val,
+          :spread_ticks_twa, :depth_bid_vnd_twa, :depth_ask_vnd_twa,
+          :obi_twa, :wobi_twa, :ofi, :cancel_bid, :cancel_ask, :exec_bid, :exec_ask,
+          :open_interest, :n_snapshots, :quality_flags
+        )
+        """
+    )
+    return conn.execute(sql, list(rows)).rowcount or 0
+
+
+def append_engine_run_audit(
+    conn: Connection,
+    *,
+    session_date: str,
+    after_state: dict[str, Any],
+) -> None:
+    import json
+
+    conn.execute(
+        text(
+            """
+            INSERT INTO ops.audit_log (actor, action, entity, entity_id, after_state)
+            VALUES ('SYSTEM', 'ENGINE_RUN', 'session_date', :eid, CAST(:after AS jsonb))
+            """
+        ),
+        {"eid": session_date, "after": json.dumps(after_state)},
+    )

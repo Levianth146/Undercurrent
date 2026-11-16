@@ -126,16 +126,20 @@ CREATE TABLE analytics.bar (
     bar_sec          SMALLINT NOT NULL CHECK (bar_sec IN (15, 60)),
     session_date     DATE NOT NULL,
     slot             SMALLINT NOT NULL,
+    config_hash      TEXT NOT NULL,                 -- F003: partition for replace coexistence
     last_px NUMERIC(18,2), mid_px NUMERIC(18,2),
     vol BIGINT, val NUMERIC(22,2),
     f_buy_val NUMERIC(22,2), f_sell_val NUMERIC(22,2),
     spread_ticks_twa DOUBLE PRECISION, depth_bid_vnd_twa DOUBLE PRECISION, depth_ask_vnd_twa DOUBLE PRECISION,
     obi_twa DOUBLE PRECISION, wobi_twa DOUBLE PRECISION, ofi BIGINT,
     cancel_bid BIGINT, cancel_ask BIGINT, exec_bid BIGINT, exec_ask BIGINT,
+    open_interest    BIGINT,                        -- futures as-of OI; NULL for equities / unknown
     n_snapshots INT NOT NULL,
     quality_flags TEXT[] NOT NULL DEFAULT '{}',
-    PRIMARY KEY (symbol, bar_sec, bar_end)
+    PRIMARY KEY (symbol, bar_sec, bar_end, config_hash)
 );
+CREATE INDEX ix_bar_session_config ON analytics.bar (session_date, config_hash);
+CREATE INDEX ix_bar_symbol_slot ON analytics.bar (symbol, session_date, slot, bar_sec);
 SELECT create_hypertable('analytics.bar', 'bar_end', chunk_time_interval => INTERVAL '7 days');
 
 -- long-format metric store (zA, zCR, CUSUM, percentiles…)
@@ -209,9 +213,14 @@ CREATE TABLE ops.dq_issue (
                                 -- CUM_RESET, CROSSED_OR_LOCKED_BOOK, OFF_TICK, BAND_MISMATCH, WS_DISCONNECT,
                                 -- AUTH_EXPIRED, RATE_LIMITED, RECON_MISMATCH
     severity TEXT NOT NULL CHECK (severity IN ('INFO','WARN','ERROR')),
-    details JSONB, run_id TEXT
+    details JSONB, run_id TEXT,
+    source TEXT NOT NULL DEFAULT 'pipeline'  -- F003: 'aggregate' upsert vs 'frame' append
 );
 CREATE INDEX ix_dq_day ON ops.dq_issue (session_date, issue_type);
+-- Aggregated issues upsert on (session_date, issue_type, coalesce(symbol,''), source)
+CREATE UNIQUE INDEX uq_dq_issue_aggregate
+    ON ops.dq_issue (session_date, issue_type, COALESCE(symbol, ''), source)
+    WHERE source = 'aggregate';
 
 CREATE TABLE ops.conn_event (
     ts TIMESTAMPTZ NOT NULL, provider TEXT NOT NULL, event TEXT NOT NULL, details JSONB

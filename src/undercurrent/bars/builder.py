@@ -1,0 +1,382 @@
+"""Incremental CONT bar builder — FORMULAS §0.4 / §B (event-time only)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+
+from undercurrent.analytics.book import (
+    BookLevel,
+    BookSide,
+    BookSnapshot,
+    cancellations,
+    depth_vnd,
+    obi,
+    ofi_l1_l3,
+    removed_depth,
+    spread_ticks,
+    trade_side_exec,
+    wobi,
+)
+from undercurrent.bars.flags import is_feed_gap_silence, slot_quality_flags
+from undercurrent.bars.grid import cont_bar_ends, slot_of
+
+
+@dataclass(frozen=True, slots=True)
+class IntervalIncrements:
+    vol: int | None
+    val: float | None
+    vwap: float | None
+    f_buy_val: float | None
+    f_sell_val: float | None
+    cum_reset: bool
+
+
+def interval_increments(
+    *,
+    prev_cum_vol: int | None,
+    prev_cum_val: float | None,
+    cur_cum_vol: int | None,
+    cur_cum_val: float | None,
+    prev_f_buy_vol: int | None,
+    prev_f_sell_vol: int | None,
+    cur_f_buy_vol: int | None,
+    cur_f_sell_vol: int | None,
+) -> IntervalIncrements:
+    """Δ totalTrading* and foreign = ΔforeignVol × VWAP. CUM_RESET → None."""
+    if (
+        prev_cum_vol is None
+        or cur_cum_vol is None
+        or prev_cum_val is None
+        or cur_cum_val is None
+    ):
+        return IntervalIncrements(None, None, None, None, None, cum_reset=False)
+    dvol = cur_cum_vol - prev_cum_vol
+    dval = cur_cum_val - prev_cum_val
+    fb = None
+    fs = None
+    reset = False
+    if dvol < 0 or dval < 0:
+        reset = True
+        return IntervalIncrements(None, None, None, None, None, cum_reset=True)
+    vwap = (dval / dvol) if dvol > 0 else None
+    if (
+        prev_f_buy_vol is not None
+        and cur_f_buy_vol is not None
+        and prev_f_sell_vol is not None
+        and cur_f_sell_vol is not None
+    ):
+        dfb = cur_f_buy_vol - prev_f_buy_vol
+        dfs = cur_f_sell_vol - prev_f_sell_vol
+        if dfb < 0 or dfs < 0:
+            reset = True
+            return IntervalIncrements(None, None, None, None, None, cum_reset=True)
+        if vwap is not None:
+            fb = dfb * vwap
+            fs = dfs * vwap
+        else:
+            fb = 0.0
+            fs = 0.0
+    return IntervalIncrements(dvol, float(dval), vwap, fb, fs, cum_reset=reset)
+
+
+@dataclass
+class _SymState:
+    ever_seen: bool = False
+    last_px: float | None = None
+    mid_px: float | None = None
+    cum_vol: int | None = None
+    cum_val: float | None = None
+    f_buy_vol: int | None = None
+    f_sell_vol: int | None = None
+    book: BookSnapshot | None = None
+    open_interest: int | None = None
+    last_ts: datetime | None = None
+
+
+@dataclass
+class BarRow:
+    symbol: str
+    bar_sec: int
+    bar_end: datetime
+    session_date: date
+    slot: int
+    last_px: float | None
+    mid_px: float | None
+    vol: int | None
+    val: float | None
+    f_buy_val: float | None
+    f_sell_val: float | None
+    spread_ticks_twa: float | None
+    depth_bid_vnd_twa: float | None
+    depth_ask_vnd_twa: float | None
+    obi_twa: float | None
+    wobi_twa: float | None
+    ofi: int | None
+    cancel_bid: int | None
+    cancel_ask: int | None
+    exec_bid: int | None
+    exec_ask: int | None
+    open_interest: int | None
+    n_snapshots: int
+    quality_flags: list[str] = field(default_factory=list)
+
+
+def _book_from_quote(q: Any) -> BookSnapshot | None:
+    """Build L1–L3 snapshot from F002 quote row (`bid_px_1` …)."""
+    bids: list[BookLevel] = []
+    asks: list[BookLevel] = []
+    for i in range(1, 4):
+        bp = getattr(q, f"bid_px_{i}", None)
+        bq = getattr(q, f"bid_qty_{i}", None)
+        ap = getattr(q, f"ask_px_{i}", None)
+        aq = getattr(q, f"ask_qty_{i}", None)
+        if bp is not None and bq is not None:
+            bids.append(BookLevel(float(bp), int(bq)))
+        if ap is not None and aq is not None:
+            asks.append(BookLevel(float(ap), int(aq)))
+    if not bids and not asks:
+        return None
+    return BookSnapshot(bid=bids, ask=asks)
+
+class BarBuilder:
+    """Per-symbol state machine closing CONT bars on event time."""
+
+    def __init__(
+        self,
+        *,
+        session_date: date,
+        universe: list[str],
+        bar_seconds: list[int],
+        feed_gap_sec: int,
+        tick_size: float = 100.0,
+        market: str = "HOSE",
+    ) -> None:
+        self.session_date = session_date
+        self.universe = list(universe)
+        self.bar_seconds = list(bar_seconds)
+        self.feed_gap_sec = feed_gap_sec
+        self.tick_size = tick_size
+        self.market = market
+        self._sym: dict[str, _SymState] = {s: _SymState() for s in universe}
+        self._last_any: datetime | None = None
+        self._grids = {
+            sec: cont_bar_ends(session_date, bar_sec=sec, market=market) for sec in bar_seconds
+        }
+        self._grid_idx = {sec: 0 for sec in bar_seconds}
+        self._bar_acc: dict[tuple[str, int], dict[str, Any]] = {}
+        self.closed: list[BarRow] = []
+
+    def ensure_symbol(self, symbol: str) -> None:
+        if symbol not in self._sym:
+            self.universe.append(symbol)
+            self._sym[symbol] = _SymState()
+
+    def on_quote(
+        self,
+        *,
+        symbol: str,
+        ts: datetime,
+        cum_vol: int | None,
+        cum_val: float | None,
+        f_buy_vol: int | None,
+        f_sell_vol: int | None,
+        last_px: float | None,
+        quote: Any | None = None,
+        open_interest: int | None = None,
+        phase_cont: bool = True,
+    ) -> None:
+        if symbol not in self._sym:
+            self._sym[symbol] = _SymState()
+            if symbol not in self.universe:
+                self.universe.append(symbol)
+        self._close_due(ts)
+        if not phase_cont:
+            return
+        st = self._sym[symbol]
+        book = _book_from_quote(quote) if quote is not None else st.book
+        prev_book = st.book
+        inc = interval_increments(
+            prev_cum_vol=st.cum_vol,
+            prev_cum_val=st.cum_val,
+            cur_cum_vol=cum_vol,
+            cur_cum_val=cum_val,
+            prev_f_buy_vol=st.f_buy_vol,
+            prev_f_sell_vol=st.f_sell_vol,
+            cur_f_buy_vol=f_buy_vol,
+            cur_f_sell_vol=f_sell_vol,
+        )
+        ofi_v = 0
+        eb = ea = cb = ca = 0
+        if prev_book is not None and book is not None and st.ever_seen:
+            ofi_v = ofi_l1_l3(prev_book, book)
+            dvol = (cum_vol - st.cum_vol) if (cum_vol is not None and st.cum_vol is not None) else 0
+            if dvol > 0 and last_px is not None and st.last_px is not None:
+                eb, ea = trade_side_exec(
+                    prev=prev_book,
+                    last_px=last_px,
+                    prev_last=st.last_px,
+                    delta_vol=dvol,
+                )
+            rb = removed_depth(prev_book, book, side=BookSide.BID)
+            ra = removed_depth(prev_book, book, side=BookSide.ASK)
+            cb, ca = cancellations(
+                removed_bid=rb, removed_ask=ra, exec_bid=eb, exec_ask=ea
+            )
+        # weight until next snap capped later at bar end
+        for sec in self.bar_seconds:
+            key = (symbol, sec)
+            acc = self._bar_acc.setdefault(
+                key,
+                {
+                    "n": 0,
+                    "vol": 0,
+                    "val": 0.0,
+                    "fb": 0.0,
+                    "fs": 0.0,
+                    "ofi": 0,
+                    "eb": 0,
+                    "ea": 0,
+                    "cb": 0,
+                    "ca": 0,
+                    "tw": [],
+                    "had_trade": False,
+                    "cum_reset": False,
+                },
+            )
+            acc["n"] += 1
+            if inc.cum_reset:
+                acc["cum_reset"] = True
+            elif inc.vol is not None:
+                acc["vol"] += inc.vol
+                acc["val"] += inc.val or 0.0
+                acc["fb"] += inc.f_buy_val or 0.0
+                acc["fs"] += inc.f_sell_val or 0.0
+                if inc.vol > 0:
+                    acc["had_trade"] = True
+            acc["ofi"] += ofi_v
+            acc["eb"] += eb
+            acc["ea"] += ea
+            acc["cb"] += cb
+            acc["ca"] += ca
+            if book is not None:
+                sp = spread_ticks(book, tick_size=self.tick_size)
+                dv = depth_vnd(book)
+                o = obi(book)
+                w = wobi(book)
+                acc["tw"].append((ts, sp, dv, o, w))
+
+        st.ever_seen = True
+        st.last_px = last_px if last_px is not None else st.last_px
+        if book is not None and book.bid and book.ask:
+            st.mid_px = (book.bid[0].price + book.ask[0].price) / 2.0
+        st.cum_vol = cum_vol if cum_vol is not None else st.cum_vol
+        st.cum_val = cum_val if cum_val is not None else st.cum_val
+        st.f_buy_vol = f_buy_vol if f_buy_vol is not None else st.f_buy_vol
+        st.f_sell_vol = f_sell_vol if f_sell_vol is not None else st.f_sell_vol
+        st.book = book if book is not None else st.book
+        if open_interest is not None:
+            st.open_interest = open_interest
+        st.last_ts = ts
+        self._last_any = ts
+
+    def _close_due(self, ts: datetime) -> None:
+        for sec, grid in self._grids.items():
+            idx = self._grid_idx[sec]
+            while idx < len(grid) and grid[idx] <= ts:
+                self._emit_bar(sec, grid[idx])
+                idx += 1
+            self._grid_idx[sec] = idx
+
+    def finish(self, final_ts: datetime) -> list[BarRow]:
+        self._close_due(final_ts)
+        # close any remaining bars whose end <= final_ts already handled;
+        # emit rest of grid only if final_ts past them
+        for sec, grid in self._grids.items():
+            idx = self._grid_idx[sec]
+            while idx < len(grid) and grid[idx] <= final_ts:
+                self._emit_bar(sec, grid[idx])
+                idx += 1
+            self._grid_idx[sec] = idx
+        return self.closed
+
+    def _emit_bar(self, bar_sec: int, bar_end: datetime) -> None:
+        feed_gap = is_feed_gap_silence(
+            last_any_symbol_ts=self._last_any,
+            bar_end=bar_end,
+            feed_gap_sec=self.feed_gap_sec,
+        )
+        for symbol in self.universe:
+            st = self._sym.setdefault(symbol, _SymState())
+            key = (symbol, bar_sec)
+            acc = self._bar_acc.pop(key, None)
+            n = int(acc["n"]) if acc else 0
+            had_trade = bool(acc and acc["had_trade"])
+            flags = slot_quality_flags(
+                ever_seen=st.ever_seen,
+                had_trade=had_trade,
+                feed_gap=feed_gap and not had_trade,
+            )
+            # time-weight book stats inside bar
+            sp_twa = db_twa = da_twa = o_twa = w_twa = None
+            if acc and acc["tw"]:
+                tw: list[Any] = acc["tw"]
+                # weight each snap until next or bar_end
+                wsum = 0.0
+                sp_s = db_s = da_s = o_s = w_s = 0.0
+                for i, (t0, sp, dv, o, w) in enumerate(tw):
+                    t1 = tw[i + 1][0] if i + 1 < len(tw) else bar_end
+                    wt = max(0.0, (min(t1, bar_end) - t0).total_seconds())
+                    if wt <= 0:
+                        continue
+                    wsum += wt
+                    if sp is not None:
+                        sp_s += sp * wt
+                    if dv is not None:
+                        db_s += dv[0] * wt
+                        da_s += dv[1] * wt
+                    if o is not None:
+                        o_s += o * wt
+                    if w is not None:
+                        w_s += w * wt
+                if wsum > 0:
+                    sp_twa = sp_s / wsum if sp_s else None
+                    db_twa = db_s / wsum
+                    da_twa = da_s / wsum
+                    o_twa = o_s / wsum
+                    w_twa = w_s / wsum
+            vol = None if (acc and acc["cum_reset"]) else (int(acc["vol"]) if acc else 0)
+            val = None if (acc and acc["cum_reset"]) else (float(acc["val"]) if acc else 0.0)
+            fb = None if (acc and acc["cum_reset"]) else (float(acc["fb"]) if acc else 0.0)
+            fs = None if (acc and acc["cum_reset"]) else (float(acc["fs"]) if acc else 0.0)
+            if not st.ever_seen:
+                vol = val = fb = fs = None
+            self.closed.append(
+                BarRow(
+                    symbol=symbol,
+                    bar_sec=bar_sec,
+                    bar_end=bar_end,
+                    session_date=self.session_date,
+                    slot=slot_of(bar_end, market=self.market),
+                    last_px=st.last_px,
+                    mid_px=st.mid_px,
+                    vol=vol,
+                    val=val,
+                    f_buy_val=fb,
+                    f_sell_val=fs,
+                    spread_ticks_twa=sp_twa,
+                    depth_bid_vnd_twa=db_twa,
+                    depth_ask_vnd_twa=da_twa,
+                    obi_twa=o_twa,
+                    wobi_twa=w_twa,
+                    ofi=int(acc["ofi"]) if acc else 0,
+                    cancel_bid=int(acc["cb"]) if acc else 0,
+                    cancel_ask=int(acc["ca"]) if acc else 0,
+                    exec_bid=int(acc["eb"]) if acc else 0,
+                    exec_ask=int(acc["ea"]) if acc else 0,
+                    open_interest=st.open_interest,
+                    n_snapshots=n,
+                    quality_flags=flags,
+                )
+            )

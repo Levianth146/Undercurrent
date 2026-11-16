@@ -37,6 +37,7 @@ undercurrent-collector = "undercurrent.collector.main:main"
 undercurrent-health = "undercurrent.collector.health_cli:main"
 undercurrent-ssi-backfill = "undercurrent.collector.ssi_backfill:main"
 undercurrent-ingest = "undercurrent.store.ingest:main"
+undercurrent-engine = "undercurrent.engine.main:main"
 undercurrent-dq-report = "undercurrent.dq.report:main"
 
 [build-system]

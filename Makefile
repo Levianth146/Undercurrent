@@ -1,4 +1,8 @@
-.PHONY: lint test collector health demo ssi-backfill dq-report ingest
+.PHONY: lint test collector health demo ssi-backfill dq-report ingest replay
+
+DATE ?=
+SPEED ?= 0
+BRONZE_ROOT ?= ./bronze
 
 lint:
 	uv run ruff check src tests
@@ -18,6 +22,10 @@ ssi-backfill:
 
 ingest:
 	uv run python -m undercurrent.store.ingest --date $(DATE) --bronze-root $(BRONZE_ROOT)
+
+# F003: REPLAY engine (bars on). SPEED: 0=as-fast, 1=realtime, 10=10x.
+replay:
+	uv run python -m undercurrent.engine.main --mode REPLAY --date $(DATE) --speed $(SPEED) --bronze-root $(BRONZE_ROOT)
 
 dq-report:
 	uv run python -m undercurrent.dq.report --date $(DATE)

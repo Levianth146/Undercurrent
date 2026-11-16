@@ -54,7 +54,15 @@ Bars on a fixed grid of length Δ ∈ {15 s, 60 s}, aligned to the local clock, 
 
 Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VND), `room_remaining`, `room_total` (if available).
 
-- §A1 Per-bar flows: `ΔFB_b = FBVal(end_b) − FBVal(end_{b−1})`, `ΔFS_b` analogous; `ΔNFV_b = ΔFB_b − ΔFS_b`. Negative increments of cumulative fields ⇒ DQ `CUM_RESET`.
+- §A1 Per-bar flows (NEO wire): bar foreign **value** increments use monotonic
+  share deltas × interval VWAP — not Δ of NEO `foreignBuyValue` /
+  `foreignSellValue` (those fields oscillate; see NEO_FIELDS §5.11):
+  `ΔFBVol_b = foreignBuyVolume(end_b) − foreignBuyVolume(end_{b−1})` (shares),
+  `ΔFSVol_b` analogous; interval VWAP =
+  `Δ totalTradingValue / Δ totalTradingVolume` when Δvolume > 0;
+  `ΔFB_b = ΔFBVol_b · VWAP_b`, `ΔFS_b = ΔFSVol_b · VWAP_b` (VND);
+  `ΔNFV_b = ΔFB_b − ΔFS_b`. Negative increments of cumulative volume fields ⇒
+  DQ `CUM_RESET` and the affected bar increment is None (not clamped to 0).
 - §A2 Foreign share of trading: `FShare_b = (ΔFB_b + ΔFS_b) / (val_b + ε)`; None if `val_b = 0`.
 - §A3 Flow surprise: `zA_b = rz(ΔNFV_b | Baseline(ΔNFV, slot))`.
 - §A4 Persistence: CUSUM on `zA_b` → `S⁺, S⁻`. Accumulation run when `S⁺ > h`; distribution when `S⁻ > h`.
@@ -78,9 +86,12 @@ Per snapshot t (continuous phases only), levels k = 1..3.
 - §B1 `mid = (bid1 + ask1)/2`; `spread_ticks` per §0.1; `spread_bps = (ask1 − bid1)/mid · 1e4` (display).
 - §B2 Depth: `Dbid = Σ_k qb_k`, `Dask = Σ_k qa_k` (shares); `Dbid_vnd = Σ_k pb_k·qb_k`, `Dask_vnd` analogous.
 - §B3 Imbalance: `OBI = (Dbid − Dask)/(Dbid + Dask + ε)`; `WOBI` with weights `w_k = 1/k`. Both ∈ [−1, 1].
-- §B4 Order flow imbalance (Cont, Kukanov & Stoikov 2014), level 1, between t−1 and t:
-  `e_b = 1[b1_t ≥ b1_{t−1}]·qb1_t − 1[b1_t ≤ b1_{t−1}]·qb1_{t−1}`;
-  `e_a = 1[a1_t ≤ a1_{t−1}]·qa1_t − 1[a1_t ≥ a1_{t−1}]·qa1_{t−1}`; `OFI_t = e_b − e_a`. Bar OFI = sum.
+- §B4 Order flow imbalance (Cont, Kukanov & Stoikov 2014) on **each of L1–L3**,
+  between t−1 and t. For level k (bid price/qty `bk`, ask `ak`):
+  `e_b,k = 1[bk_t ≥ bk_{t−1}]·qbk_t − 1[bk_t ≤ bk_{t−1}]·qbk_{t−1}`;
+  `e_a,k = 1[ak_t ≤ ak_{t−1}]·qak_t − 1[ak_t ≥ ak_{t−1}]·qak_{t−1}`;
+  `OFI_t = Σ_{k=1..3} (e_b,k − e_a,k)`. Bar OFI = sum of `OFI_t` over
+  intervals in the bar. (Levels beyond 3 are ignored.)
 - §B5 Trade side attribution between t−1 and t: `ΔV = cumvol_t − cumvol_{t−1}` at `last_t`. Ask-side (buyer-initiated) if `last_t ≥ a1_{t−1}`; bid-side if `last_t ≤ b1_{t−1}`; else split by tick rule vs previous last (Lee & Ready 1991). → `Exec_ask_t`, `Exec_bid_t`.
 - §B6 Removed depth (ask side; bid mirrored). Let `L_{t−1}` = ask price levels at t−1, `amax_t` = highest visible ask at t. For each p ∈ L_{t−1} with `p ≤ amax_t` (still inside the visible window): `Rem_p = max(0, q_{t−1}(p) − q_t(p))`, with `q_t(p) = 0` if p absent. `Removed_ask_t = Σ_p Rem_p`.
 - §B7 Cancellations: `Cancel_ask_t = max(0, Removed_ask_t − Exec_ask_t)`. Bar cancel ratio: `CR_ask_b = Σ Cancel_ask / Σ Dask_{t−1}` over the bar. `zCR = rz(CR | Baseline(CR, slot))`.

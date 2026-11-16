@@ -37,3 +37,50 @@ def test_schema_has_ts_source_and_foreign_net(db_engine: Engine, test_database: 
         # Safety: connected DB must be the test database
         current = conn.execute(text("SELECT current_database()")).scalar_one()
         assert current == TEST_DB_NAME
+
+
+@pytest.mark.usefixtures("test_database")
+def test_schema_f003_bar_config_hash_and_dq_source(db_engine: Engine, test_database: str) -> None:
+    assert database_name(test_database) == TEST_DB_NAME
+    with db_engine.connect() as conn:
+        bcols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='analytics' AND table_name='bar'"
+                )
+            )
+        }
+        assert "config_hash" in bcols
+        assert "open_interest" in bcols
+        dcols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='ops' AND table_name='dq_issue'"
+                )
+            )
+        }
+        assert "source" in dcols
+        idx = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname='ops' AND tablename='dq_issue'"
+                )
+            )
+        }
+        assert "uq_dq_issue_aggregate" in idx
+        pk = conn.execute(
+            text(
+                "SELECT a.attname FROM pg_index i "
+                "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+                "WHERE i.indrelid = 'analytics.bar'::regclass AND i.indisprimary "
+                "ORDER BY a.attnum"
+            )
+        ).fetchall()
+        pk_names = {r[0] for r in pk}
+        assert "config_hash" in pk_names

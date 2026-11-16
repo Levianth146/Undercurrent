@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     market_rules_config: str = Field(
         default="configs/market_rules.yaml", alias="MARKET_RULES_CONFIG"
     )
+    analytics_config: str = Field(
+        default="configs/analytics.yaml", alias="ANALYTICS_CONFIG"
+    )
+    replay_speed: int = Field(default=0, alias="REPLAY_SPEED")
     coverage_window_sec: int = Field(default=60, alias="COVERAGE_WINDOW_SEC")
     stall_threshold_sec: int = Field(default=60, alias="STALL_THRESHOLD_SEC")
     futures_rest_poll_sec: float = Field(default=5.0, alias="FUTURES_REST_POLL_SEC")
