@@ -48,8 +48,10 @@ CREATE TABLE ref.daily_bar (
     open_px NUMERIC(18,2), high_px NUMERIC(18,2), low_px NUMERIC(18,2), close_px NUMERIC(18,2),
     volume           BIGINT,
     value_vnd        NUMERIC(22,2),
-    foreign_buy_val  NUMERIC(22,2),
-    foreign_sell_val NUMERIC(22,2),
+    foreign_buy_val  NUMERIC(22,2),                  -- equities: SSI total_foreign_buy; indexes: NULL (0 on wire = unknown)
+    foreign_sell_val NUMERIC(22,2),                  -- equities: SSI total_foreign_sell; indexes: NULL
+    foreign_net_val  NUMERIC(22,2),                  -- equities: buy-sell; indexes: SSI net_purchases_foreign_value
+    meta             JSONB,                          -- provider extras (e.g. SSI index prop-trading fields)
     PRIMARY KEY (symbol, session_date, provider)
 );
 
@@ -61,8 +63,9 @@ CREATE TABLE mkt.quote_snapshot (
     recv_ts          TIMESTAMPTZ NOT NULL,
     session_date     DATE        NOT NULL,
     phase            TEXT        NOT NULL,             -- ATO, CONT_AM, BREAK, CONT_PM, ATC, PT, CLOSED
+    ts_source        TEXT        NOT NULL CHECK (ts_source IN ('RECV','EXCHANGE')),
     payload_hash     BYTEA       NOT NULL,             -- sha256 of canonical raw payload
-    bronze_ref       TEXT,                             -- file:line for lineage
+    bronze_ref       TEXT,                             -- file:seq for lineage
     last_px NUMERIC(18,2), last_vol BIGINT,
     cum_vol BIGINT, cum_val NUMERIC(22,2),
     open_px NUMERIC(18,2), high_px NUMERIC(18,2), low_px NUMERIC(18,2),
@@ -81,7 +84,9 @@ CREATE TABLE flow.foreign_snapshot (
     provider         TEXT        NOT NULL,
     recv_ts          TIMESTAMPTZ NOT NULL,
     session_date     DATE        NOT NULL,
+    ts_source        TEXT        NOT NULL CHECK (ts_source IN ('RECV','EXCHANGE')),
     payload_hash     BYTEA       NOT NULL,
+    bronze_ref       TEXT,
     cum_buy_vol BIGINT, cum_sell_vol BIGINT,           -- intraday cumulative
     cum_buy_val NUMERIC(22,2), cum_sell_val NUMERIC(22,2),
     room_remaining BIGINT, room_total BIGINT,
@@ -92,7 +97,9 @@ CREATE UNIQUE INDEX uq_foreign_dedup ON flow.foreign_snapshot (provider, symbol,
 
 CREATE TABLE mkt.index_snapshot (
     exchange_ts TIMESTAMPTZ NOT NULL, symbol TEXT NOT NULL, provider TEXT NOT NULL,
-    recv_ts TIMESTAMPTZ NOT NULL, session_date DATE NOT NULL, payload_hash BYTEA NOT NULL,
+    recv_ts TIMESTAMPTZ NOT NULL, session_date DATE NOT NULL,
+    ts_source TEXT NOT NULL CHECK (ts_source IN ('RECV','EXCHANGE')),
+    payload_hash BYTEA NOT NULL, bronze_ref TEXT,
     index_value NUMERIC(14,4), change_pct NUMERIC(10,6), cum_vol BIGINT, cum_val NUMERIC(22,2),
     advances INT, declines INT, unchanged INT, ceilings INT, floors INT, session_state TEXT,
     quality_flags TEXT[] NOT NULL DEFAULT '{}'
@@ -102,7 +109,9 @@ CREATE UNIQUE INDEX uq_index_dedup ON mkt.index_snapshot (provider, symbol, exch
 
 CREATE TABLE deriv.future_snapshot (
     exchange_ts TIMESTAMPTZ NOT NULL, symbol TEXT NOT NULL, provider TEXT NOT NULL,
-    recv_ts TIMESTAMPTZ NOT NULL, session_date DATE NOT NULL, payload_hash BYTEA NOT NULL,
+    recv_ts TIMESTAMPTZ NOT NULL, session_date DATE NOT NULL,
+    ts_source TEXT NOT NULL CHECK (ts_source IN ('RECV','EXCHANGE')),
+    payload_hash BYTEA NOT NULL, bronze_ref TEXT,
     underlying TEXT, last_px NUMERIC(12,2), cum_vol BIGINT, open_interest BIGINT,
     bid_px_1 NUMERIC(12,2), bid_qty_1 BIGINT, ask_px_1 NUMERIC(12,2), ask_qty_1 BIGINT,
     quality_flags TEXT[] NOT NULL DEFAULT '{}'
