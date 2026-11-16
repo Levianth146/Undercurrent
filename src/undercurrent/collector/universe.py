@@ -75,3 +75,13 @@ def diff_universe(old: WatchedUniverse, new: WatchedUniverse) -> dict[str, list[
         "futures_added": sorted(new_fu - old_fu),
         "futures_removed": sorted(old_fu - new_fu),
     }
+
+
+def full_universe_detail(universe: WatchedUniverse) -> dict[str, Any]:
+    """Payload detail for `_conn` event=universe (F001 → F003/F013)."""
+    return {
+        "equities": list(universe.equities),
+        "futures": list(universe.futures_codes),
+        "indices": list(universe.indices),
+        "source": "NEO",
+    }

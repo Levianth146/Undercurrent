@@ -29,6 +29,7 @@ from undercurrent.collector.universe import (
     WatchedUniverse,
     diff_universe,
     equities_from_stock_detail_by_index,
+    full_universe_detail,
     pick_front_next_futures,
 )
 from undercurrent.common.clock import now_hcm, session_date_of
@@ -214,6 +215,21 @@ def _conn_record(
     writer.write(rec)
 
 
+def _emit_full_universe(
+    writer: BronzeWriter,
+    *,
+    conn_id: str,
+    universe: WatchedUniverse,
+) -> None:
+    """Write `_conn` event=universe with full lists for F003/F013 readers."""
+    _conn_record(
+        writer,
+        conn_id=conn_id,
+        event="universe",
+        detail=full_universe_detail(universe),
+    )
+
+
 async def write_reconnect_snapshot(
     rest: NeoRestClient,
     writer: BronzeWriter,
@@ -350,6 +366,8 @@ class CollectorApp:
             self._universe_day = today
             self.coverage.expected_equity_keys = set(self.universe.equities)
             self.coverage.expected_futures_keys = set(self.universe.futures_codes)
+            # Full membership snapshot for F003/F013 (in addition to later refresh diffs)
+            _emit_full_universe(self.writer, conn_id="boot", universe=self.universe)
             await self._stream_loop(rest, seconds=seconds)
         finally:
             await rest.aclose()
@@ -508,6 +526,8 @@ class CollectorApp:
         self._universe_day = local.date()
         self.coverage.expected_equity_keys = set(new_u.equities)
         self.coverage.expected_futures_keys = set(new_u.futures_codes)
+        # Always emit full universe after a successful refresh (F003/F013 readers)
+        _emit_full_universe(self.writer, conn_id=conn_id, universe=new_u)
 
     async def _stream_loop(
         self, rest: NeoRestClient, *, seconds: float | None
