@@ -173,7 +173,8 @@ async def test_refresh_no_diff_still_emits_full_universe(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
-async def test_empty_refresh_does_not_emit_universe(tmp_path: Path) -> None:
+async def test_empty_refresh_emits_kept_universe(tmp_path: Path) -> None:
+    """F001 review: UNIVERSE_EMPTY_REJECTED still emits full kept universe (not empty)."""
     app = _app(tmp_path)
     empty = WatchedUniverse(equities=[], futures=[], resolved_at=None)
     stream = MagicMock()
@@ -198,4 +199,7 @@ async def test_empty_refresh_does_not_emit_universe(tmp_path: Path) -> None:
         app.writer.close()
 
     events = _conn_events(Path(app.settings.bronze_dir))
-    assert all(e["event"] != "universe" for e in events)
+    full = [e for e in events if e["event"] == "universe"]
+    assert full
+    assert full[0]["detail"]["equities"] == ["HPG", "SSI"]
+    assert "41I1GB000" in full[0]["detail"]["futures"]

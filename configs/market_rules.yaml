@@ -7,6 +7,8 @@ tick_size:
   HNX:  [{below: null, tick: 100}]
   UPCOM: [{below: null, tick: 100}]
   FUTURE_INDEX_POINTS: 0.1
+# VN30 futures: 1 index point = 100,000 VND (value/depth in VND)
+futures_multiplier_vnd_per_point: 100000
 price_band: {HOSE: 0.07, HNX: 0.10, UPCOM: 0.15, FUTURE: 0.07}
 sessions:
   HOSE:  [[ATO,"09:00","09:15"],[CONT_AM,"09:15","11:30"],[BREAK,"11:30","13:00"],[CONT_PM,"13:00","14:30"],[ATC,"14:30","14:45"],[PT,"14:45","15:00"]]

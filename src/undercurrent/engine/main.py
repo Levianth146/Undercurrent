@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
+import json
 import sys
+import time
+from collections.abc import Iterator
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -13,12 +15,15 @@ from typing import Any
 import yaml
 
 from undercurrent.bars.builder import BarBuilder, BarRow
-from undercurrent.bars.grid import resolve_universe
+from undercurrent.bars.grid import read_conn_universe, resolve_universe
+from undercurrent.bars.instruments import spec_for_symbol
 from undercurrent.common.clock import EventClock
 from undercurrent.common.settings import get_settings
 from undercurrent.engine.run_id import bars_hash, config_hash, git_sha, make_run_id
 from undercurrent.engine.state import live_running_for_date, upsert_engine_state
-from undercurrent.store.bronze_reader import iter_bronze_merged
+from undercurrent.market_rules.loader import load_market_rules
+from undercurrent.market_rules.rules import is_continuous_phase, session_phase_at
+from undercurrent.store.bronze_reader import BronzeRecord, iter_bronze_merged
 from undercurrent.store.db import make_engine
 from undercurrent.store.pipeline import run_pipeline
 from undercurrent.store.repositories import append_engine_run_audit, replace_bars_for_config
@@ -79,12 +84,52 @@ def _bar_row_dict(row: BarRow, *, config_hash_s: str) -> dict[str, Any]:
     }
 
 
-async def _pace_sleep(prev: datetime | None, ts: datetime, *, speed: int) -> None:
+def _pace_sleep(prev: datetime | None, ts: datetime, *, speed: int) -> None:
+    """Sleep before processing: Δevent_time / SPEED; SPEED=0 → none."""
     if speed <= 0 or prev is None:
         return
     delta = (ts - prev).total_seconds()
     if delta > 0:
-        await asyncio.sleep(delta / float(speed))
+        time.sleep(delta / float(speed))
+
+
+def _paced_records(
+    root: Path,
+    session_date: str,
+    *,
+    speed: int,
+    clock: EventClock,
+) -> Iterator[BronzeRecord]:
+    """Single-pass merge with SPEED pacing interleaved (no list materialization)."""
+    prev: datetime | None = None
+    for rec in iter_bronze_merged(root, session_date, provider="NEO"):
+        _pace_sleep(prev, rec.recv_ts, speed=speed)
+        try:
+            clock.advance(rec.recv_ts)
+        except ValueError:
+            pass
+        prev = rec.recv_ts
+        yield rec
+
+
+def _bar_summary_line(row: BarRow) -> str:
+    payload = {
+        "symbol": row.symbol,
+        "bar_sec": row.bar_sec,
+        "bar_end": row.bar_end.isoformat(),
+        "slot": row.slot,
+        "last_px": row.last_px,
+        "vol": row.vol,
+        "val": row.val,
+        "f_buy_val": row.f_buy_val,
+        "f_sell_val": row.f_sell_val,
+        "spread_ticks_twa": row.spread_ticks_twa,
+        "n_snapshots": row.n_snapshots,
+        "quality_flags": row.quality_flags,
+        "open_interest": row.open_interest,
+        "market": row.market,
+    }
+    return json.dumps(payload, default=str)
 
 
 def run_engine(args: argparse.Namespace) -> int:
@@ -97,6 +142,7 @@ def run_engine(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config) if args.config else Path(settings.analytics_config)
     mr_path = Path(settings.market_rules_config)
     analytics = _load_analytics(cfg_path)
+    rules = load_market_rules(str(mr_path))
     bars_cfg = analytics.get("bars") or {}
     bar_seconds = list(bars_cfg.get("seconds") or [15, 60])
     feed_gap_sec = int(bars_cfg.get("feed_gap_sec") or settings.stall_threshold_sec)
@@ -107,80 +153,87 @@ def run_engine(args: argparse.Namespace) -> int:
     run_id = make_run_id(mode=args.mode, session_date=args.date, git=gsha, cfg_hash=chash)
     d = date.fromisoformat(args.date)
 
-    _, universe_src = resolve_universe(
-        conn_universe=None, inferred_symbols=set(), extra_equities=extra
-    )
+    conn_detail = read_conn_universe(root, args.date)
+    conn_syms: list[str] | None = None
+    if conn_detail is not None:
+        eqs = [str(x) for x in (conn_detail.get("equities") or []) if x]
+        fus = [str(x) for x in (conn_detail.get("futures") or []) if x]
+        # futures detail may be list[str] or list[dict]
+        fus_norm: list[str] = []
+        for x in fus:
+            if isinstance(x, dict):
+                code = x.get("code") or x.get("symbol")
+                if code:
+                    fus_norm.append(str(code))
+            else:
+                fus_norm.append(str(x))
+        conn_syms = eqs + fus_norm
 
+    inferred_seed: set[str] = set()
+    universe, universe_src = resolve_universe(
+        conn_universe=conn_syms,
+        inferred_symbols=inferred_seed,
+        extra_equities=extra,
+    )
+    if universe_src == "INFERRED":
+        universe_src = "UNIVERSE_INFERRED"
+
+    specs = {s: spec_for_symbol(s, config=rules) for s in universe}
     builder = BarBuilder(
         session_date=d,
-        universe=[],
+        universe=universe,
         bar_seconds=bar_seconds,
         feed_gap_sec=feed_gap_sec,
-        market="HOSE",
+        symbol_specs=specs,
+        market_rules=rules,
     )
     clock = EventClock()
     last_ts: datetime | None = None
+    inferred: set[str] = set()
 
     def on_accepted(**kwargs: Any) -> None:
         nonlocal last_ts
-        quotes = kwargs.get("quotes") or []
-        futures = kwargs.get("futures") or []
-        if quotes:
-            q = quotes[-1]
-            builder.ensure_symbol(q.symbol)
-            phase_cont = str(q.phase).upper().startswith("CONT") or q.phase in {
-                "CONT_AM",
-                "CONT_PM",
-                "LO",
-            }
+        quote = kwargs.get("quote")
+        foreign = kwargs.get("foreign")
+        future = kwargs.get("future")
+        if quote is not None:
+            inferred.add(quote.symbol)
+            builder.ensure_symbol(quote.symbol, last_px=_dec(quote.last_px))
+            fb = getattr(foreign, "cum_buy_vol", None) if foreign is not None else None
+            fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
+            clock_ph = session_phase_at("HOSE", quote.recv_ts, config=rules)
             builder.on_quote(
-                symbol=q.symbol,
-                ts=q.recv_ts,
-                cum_vol=q.cum_vol,
-                cum_val=_dec(q.cum_val),
+                symbol=quote.symbol,
+                ts=quote.recv_ts,
+                cum_vol=quote.cum_vol,
+                cum_val=_dec(quote.cum_val),
+                f_buy_vol=fb,
+                f_sell_vol=fs,
+                last_px=_dec(quote.last_px),
+                quote=quote,
+                phase_cont=is_continuous_phase(clock_ph, config=rules),
+            )
+            last_ts = quote.recv_ts
+        if future is not None:
+            inferred.add(future.symbol)
+            builder.ensure_symbol(future.symbol, last_px=_dec(future.last_px))
+            # FU CONT window from market rules (09:00); grid is FU, not HOSE
+            clock_ph = session_phase_at("FU", future.recv_ts, config=rules)
+            builder.on_quote(
+                symbol=future.symbol,
+                ts=future.recv_ts,
+                cum_vol=future.cum_vol,
+                cum_val=_dec(future.cum_val),
                 f_buy_vol=None,
                 f_sell_vol=None,
-                last_px=_dec(q.last_px),
-                quote=q,
-                phase_cont=phase_cont,
+                last_px=_dec(future.last_px),
+                quote=future,
+                open_interest=future.open_interest,
+                phase_cont=is_continuous_phase(clock_ph, config=rules),
             )
-            last_ts = q.recv_ts
-        if futures:
-            f = futures[-1]
-            builder.ensure_symbol(f.symbol)
-            builder.on_quote(
-                symbol=f.symbol,
-                ts=f.recv_ts,
-                cum_vol=getattr(f, "cum_vol", None),
-                cum_val=_dec(getattr(f, "cum_val", None)),
-                f_buy_vol=None,
-                f_sell_vol=None,
-                last_px=_dec(getattr(f, "last_px", None)),
-                quote=f,
-                open_interest=getattr(f, "open_interest", None),
-                phase_cont=True,
-            )
-            last_ts = f.recv_ts
+            last_ts = future.recv_ts
 
-    records = list(iter_bronze_merged(root, args.date, provider="NEO"))
-
-    # SPEED pacing: sleep on event-time deltas only (outputs unchanged)
-    if args.mode == "REPLAY" and args.speed > 0:
-
-        async def _pace_all() -> None:
-            prev: datetime | None = None
-            for rec in records:
-                await _pace_sleep(prev, rec.recv_ts, speed=args.speed)
-                prev = rec.recv_ts
-
-        asyncio.run(_pace_all())
-
-    for rec in records:
-        try:
-            clock.advance(rec.recv_ts)
-        except ValueError:
-            pass
-
+    speed = int(args.speed) if args.mode == "REPLAY" else 0
     code, state, _issues = run_pipeline(
         session_date=args.date,
         bronze_root=root,
@@ -188,7 +241,7 @@ def run_engine(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         run_id=run_id,
         bars_enabled=bool(args.bars),
-        records=iter(records),
+        records=_paced_records(root, args.date, speed=speed, clock=clock),
         on_accepted=on_accepted if args.bars else None,
     )
     if code != 0:
@@ -198,32 +251,71 @@ def run_engine(args: argparse.Namespace) -> int:
         print(f"engine mode={args.mode} run_id={run_id} bars=off frames={state.frames_seen}")
         return 0
 
-    final_ts = last_ts or clock.now or (records[-1].recv_ts if records else None)
+    if not conn_syms:
+        for s in sorted(inferred):
+            builder.ensure_symbol(s)
+        universe_src = "UNIVERSE_INFERRED"
+
+    final_ts = last_ts or clock.now
     if final_ts is not None:
         builder.finish(final_ts)
 
-    if builder.universe:
-        universe_src = "INFERRED"
-
-    ordered = sorted(builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat()))
+    ordered = sorted(
+        builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
+    )
     dicts = [_bar_row_dict(r, config_hash_s=chash) for r in ordered]
     hash_rows: list[dict[str, object]] = [
         {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()}
         for row in dicts
     ]
+
     def _sort_key(r: dict[str, object]) -> tuple[str, int, str]:
         return str(r["symbol"]), int(str(r["bar_sec"])), str(r["bar_end"])
 
     hash_rows.sort(key=_sort_key)
     bhash = bars_hash(hash_rows)
 
+    n_hpg = sum(1 for r in ordered if r.symbol == "HPG")
+    n_fu = sum(1 for r in ordered if r.symbol == "41I1GB000")
+    traded = sum(1 for r in ordered if (r.vol or 0) > 0)
     print(
         f"engine mode={args.mode} run_id={run_id} clock={clock.now} "
-        f"bars={len(ordered)} bars_hash={bhash} universe={universe_src}"
+        f"frames={state.frames_seen} bars={len(ordered)} traded_bars={traded} "
+        f"bars_hash={bhash} universe={universe_src} "
+        f"universe_n={len(builder.universe)} HPG_bars={n_hpg} FU_bars={n_fu}"
     )
 
     if args.dry_run:
         print(f"dry-run bars_hash={bhash}")
+        for sym in ("HPG", "41I1GB000"):
+            sample = next(
+                (
+                    r
+                    for r in ordered
+                    if r.symbol == sym
+                    and r.bar_sec == 60
+                    and (r.f_buy_val or 0) > 0
+                ),
+                None,
+            )
+            if sample is None:
+                sample = next(
+                    (
+                        r
+                        for r in ordered
+                        if r.symbol == sym and r.bar_sec == 60 and (r.vol or 0) > 0
+                    ),
+                    None,
+                )
+            if sample is None:
+                sample = next(
+                    (r for r in ordered if r.symbol == sym and r.bar_sec == 60),
+                    None,
+                )
+            if sample is not None:
+                print(f"sample_60s {sym}: {_bar_summary_line(sample)}")
+            else:
+                print(f"sample_60s {sym}: none")
         return 0
 
     eng = make_engine()
@@ -244,7 +336,7 @@ def run_engine(args: argparse.Namespace) -> int:
                     "config_hash": chash,
                     "speed": args.speed,
                     "universe_source": universe_src,
-                    "UNIVERSE_INFERRED": universe_src == "INFERRED",
+                    "UNIVERSE_INFERRED": universe_src == "UNIVERSE_INFERRED",
                 },
             )
             append_engine_run_audit(

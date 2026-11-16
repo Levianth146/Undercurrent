@@ -279,10 +279,29 @@ def run_pipeline(
                 _handle_ssi(rec, daily)
             elif isinstance(rec.payload, (bytes, bytearray)):
                 before_q = len(quotes)
-                before_f = len(futures)
+                before_fo = len(foreigns)
+                before_fu = len(futures)
                 _handle_neo_bin(rec, state, issues, quotes, foreigns, indexes, futures, d)
-                if on_accepted is not None and (len(quotes) > before_q or len(futures) > before_f):
-                    on_accepted(rec=rec, state=state, quotes=quotes, futures=futures)
+                if on_accepted is not None and (
+                    len(quotes) > before_q or len(futures) > before_fu
+                ):
+                    # Pass only snapshots produced by THIS frame (not batch lists)
+                    phase = None
+                    if len(quotes) > before_q:
+                        phase = getattr(quotes[-1], "phase", None)
+                    elif len(futures) > before_fu:
+                        # Futures phase from FU marketSession as-of (same as mapper path)
+                        phase = effective_phase(
+                            market="FU", ts=rec.recv_ts, state=state
+                        )
+                    on_accepted(
+                        rec=rec,
+                        state=state,
+                        quote=quotes[-1] if len(quotes) > before_q else None,
+                        foreign=foreigns[-1] if len(foreigns) > before_fo else None,
+                        future=futures[-1] if len(futures) > before_fu else None,
+                        phase=phase,
+                    )
             elif isinstance(rec.payload, dict) and (
                 "rest" in rec.topic.lower() or rec.topic == "rest_snapshot"
             ):

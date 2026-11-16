@@ -177,11 +177,11 @@ def insert_futures(conn: Connection, rows: Sequence[FutureSnapshot]) -> int:
         """
         INSERT INTO deriv.future_snapshot (
           exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
-          payload_hash, bronze_ref, underlying, last_px, cum_vol, open_interest,
+          payload_hash, bronze_ref, underlying, last_px, cum_vol, cum_val, open_interest,
           bid_px_1, bid_qty_1, ask_px_1, ask_qty_1, quality_flags
         ) VALUES (
           :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
-          :payload_hash, :bronze_ref, :underlying, :last_px, :cum_vol, :open_interest,
+          :payload_hash, :bronze_ref, :underlying, :last_px, :cum_vol, :cum_val, :open_interest,
           :bid_px_1, :bid_qty_1, :ask_px_1, :ask_qty_1, :quality_flags
         )
         ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING

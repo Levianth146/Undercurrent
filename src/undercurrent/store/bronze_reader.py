@@ -166,3 +166,59 @@ def load_bronze_sorted(
 ) -> list[BronzeRecord]:
     """Materialize merged stream (tests / small fixtures). Prefer iter_bronze_merged."""
     return list(iter_bronze_merged(bronze_root, session_date, provider=provider))
+
+
+def _parse_conn_line(path: Path, line: bytes, provider: str) -> BronzeRecord | None:
+    """Parse `_conn` control-plane lines (skipped by `_parse_line` / market merge)."""
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    topic = str(obj.get("topic") or "")
+    if topic != "_conn" and not topic.startswith("_conn"):
+        return None
+    recv_raw = obj.get("recv_ts")
+    if not recv_raw:
+        return None
+    recv_ts = datetime.fromisoformat(str(recv_raw).replace("Z", "+00:00"))
+    seq = int(obj.get("seq") or 0)
+    encoding = obj.get("encoding")
+    if "payload_json" in obj and isinstance(obj["payload_json"], dict):
+        payload: Any = obj["payload_json"]
+    else:
+        payload = obj.get("payload")
+        if not isinstance(payload, dict):
+            return None
+    return BronzeRecord(
+        path=path,
+        recv_ts=recv_ts,
+        seq=seq,
+        topic="_conn",
+        provider=str(obj.get("provider") or provider),
+        payload=payload,
+        raw_line=line,
+        encoding=str(encoding) if encoding else None,
+        key=str(obj["key"]) if obj.get("key") else None,
+    )
+
+
+def iter_conn_records(
+    bronze_root: Path,
+    session_date: str,
+    *,
+    provider: str = "NEO",
+) -> Iterator[BronzeRecord]:
+    """Yield `_conn` bronze records (universe / refresh / token) for a session date."""
+    paths = [
+        p
+        for p in iter_bronze_files(bronze_root, session_date, provider)
+        if p.name.startswith("_conn")
+    ]
+    for path in paths:
+        prov = path.parent.name.upper()
+        for line in _open_lines(path):
+            rec = _parse_conn_line(path, line, prov)
+            if rec is not None:
+                yield rec

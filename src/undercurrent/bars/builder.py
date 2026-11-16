@@ -21,6 +21,7 @@ from undercurrent.analytics.book import (
 )
 from undercurrent.bars.flags import is_feed_gap_silence, slot_quality_flags
 from undercurrent.bars.grid import cont_bar_ends, slot_of
+from undercurrent.bars.instruments import InstrumentSpec, spec_for_symbol
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,24 +44,34 @@ def interval_increments(
     prev_f_sell_vol: int | None,
     cur_f_buy_vol: int | None,
     cur_f_sell_vol: int | None,
+    last_px: float | None = None,
+    multiplier: float = 1.0,
 ) -> IntervalIncrements:
-    """Δ totalTrading* and foreign = ΔforeignVol × VWAP. CUM_RESET → None."""
-    if (
-        prev_cum_vol is None
-        or cur_cum_vol is None
-        or prev_cum_val is None
-        or cur_cum_val is None
-    ):
+    """Δ totalTrading* and foreign = ΔforeignVol × VWAP (fallback last_px)."""
+    if prev_cum_vol is None or cur_cum_vol is None:
         return IntervalIncrements(None, None, None, None, None, cum_reset=False)
     dvol = cur_cum_vol - prev_cum_vol
-    dval = cur_cum_val - prev_cum_val
-    fb = None
-    fs = None
-    reset = False
-    if dvol < 0 or dval < 0:
-        reset = True
+    if dvol < 0:
         return IntervalIncrements(None, None, None, None, None, cum_reset=True)
-    vwap = (dval / dvol) if dvol > 0 else None
+
+    dval: float | None
+    if prev_cum_val is not None and cur_cum_val is not None:
+        dval = float(cur_cum_val - prev_cum_val)
+        if dval < 0:
+            return IntervalIncrements(None, None, None, None, None, cum_reset=True)
+    elif dvol > 0 and last_px is not None:
+        dval = float(dvol) * float(last_px) * float(multiplier)
+    else:
+        dval = 0.0 if dvol == 0 else None
+
+    if dvol > 0 and prev_cum_val is not None and cur_cum_val is not None and dval is not None:
+        vwap: float | None = dval / dvol
+    elif last_px is not None:
+        vwap = float(last_px)
+    else:
+        vwap = None
+
+    fb = fs = None
     if (
         prev_f_buy_vol is not None
         and cur_f_buy_vol is not None
@@ -70,15 +81,15 @@ def interval_increments(
         dfb = cur_f_buy_vol - prev_f_buy_vol
         dfs = cur_f_sell_vol - prev_f_sell_vol
         if dfb < 0 or dfs < 0:
-            reset = True
             return IntervalIncrements(None, None, None, None, None, cum_reset=True)
-        if vwap is not None:
-            fb = dfb * vwap
-            fs = dfs * vwap
+        px = vwap if vwap is not None else last_px
+        if px is not None:
+            fb = dfb * float(px)
+            fs = dfs * float(px)
         else:
             fb = 0.0
             fs = 0.0
-    return IntervalIncrements(dvol, float(dval), vwap, fb, fs, cum_reset=reset)
+    return IntervalIncrements(dvol, dval, vwap, fb, fs, cum_reset=False)
 
 
 @dataclass
@@ -93,6 +104,9 @@ class _SymState:
     book: BookSnapshot | None = None
     open_interest: int | None = None
     last_ts: datetime | None = None
+    market: str = "HOSE"
+    tick: float = 100.0
+    multiplier: float = 1.0
 
 
 @dataclass
@@ -121,10 +135,11 @@ class BarRow:
     open_interest: int | None
     n_snapshots: int
     quality_flags: list[str] = field(default_factory=list)
+    market: str = "HOSE"
 
 
 def _book_from_quote(q: Any) -> BookSnapshot | None:
-    """Build L1–L3 snapshot from F002 quote row (`bid_px_1` …)."""
+    """Build L1–L3 snapshot from F002 quote/future row (`bid_px_1` …)."""
     bids: list[BookLevel] = []
     asks: list[BookLevel] = []
     for i in range(1, 4):
@@ -140,8 +155,17 @@ def _book_from_quote(q: Any) -> BookSnapshot | None:
         return None
     return BookSnapshot(bid=bids, ask=asks)
 
+
+def _scale_depth(
+    dv: tuple[float, float] | None, *, multiplier: float
+) -> tuple[float, float] | None:
+    if dv is None:
+        return None
+    return dv[0] * multiplier, dv[1] * multiplier
+
+
 class BarBuilder:
-    """Per-symbol state machine closing CONT bars on event time."""
+    """Per-symbol state machine; one CONT grid per market (HOSE / FU)."""
 
     def __init__(
         self,
@@ -150,28 +174,68 @@ class BarBuilder:
         universe: list[str],
         bar_seconds: list[int],
         feed_gap_sec: int,
-        tick_size: float = 100.0,
-        market: str = "HOSE",
+        symbol_specs: dict[str, InstrumentSpec] | None = None,
+        market_rules: dict[str, Any] | None = None,
     ) -> None:
         self.session_date = session_date
         self.universe = list(universe)
         self.bar_seconds = list(bar_seconds)
         self.feed_gap_sec = feed_gap_sec
-        self.tick_size = tick_size
-        self.market = market
-        self._sym: dict[str, _SymState] = {s: _SymState() for s in universe}
+        self._rules = market_rules
+        self._sym: dict[str, _SymState] = {}
+        for s in universe:
+            sp = (symbol_specs or {}).get(s) or spec_for_symbol(s, config=market_rules)
+            self._sym[s] = _SymState(market=sp.market, tick=sp.tick, multiplier=sp.multiplier)
         self._last_any: datetime | None = None
-        self._grids = {
-            sec: cont_bar_ends(session_date, bar_sec=sec, market=market) for sec in bar_seconds
+        markets = {"HOSE", "FU"}
+        self._grids: dict[tuple[str, int], list[datetime]] = {
+            (mkt, sec): cont_bar_ends(session_date, bar_sec=sec, market=mkt)
+            for mkt in markets
+            for sec in bar_seconds
         }
-        self._grid_idx = {sec: 0 for sec in bar_seconds}
+        self._grid_idx = {k: 0 for k in self._grids}
         self._bar_acc: dict[tuple[str, int], dict[str, Any]] = {}
         self.closed: list[BarRow] = []
 
-    def ensure_symbol(self, symbol: str) -> None:
-        if symbol not in self._sym:
-            self.universe.append(symbol)
-            self._sym[symbol] = _SymState()
+    def ensure_symbol(self, symbol: str, *, last_px: float | None = None) -> None:
+        if symbol in self._sym:
+            return
+        sp = spec_for_symbol(symbol, last_px=last_px, config=self._rules)
+        self.universe.append(symbol)
+        self._sym[symbol] = _SymState(market=sp.market, tick=sp.tick, multiplier=sp.multiplier)
+
+    def _seed_state(
+        self,
+        st: _SymState,
+        *,
+        symbol: str,
+        cum_vol: int | None,
+        cum_val: float | None,
+        f_buy_vol: int | None,
+        f_sell_vol: int | None,
+        last_px: float | None,
+        book: BookSnapshot | None,
+        open_interest: int | None,
+        ts: datetime,
+    ) -> None:
+        st.ever_seen = True
+        st.last_px = last_px if last_px is not None else st.last_px
+        if book is not None and book.bid and book.ask:
+            st.mid_px = (book.bid[0].price + book.ask[0].price) / 2.0
+        st.cum_vol = cum_vol if cum_vol is not None else st.cum_vol
+        st.cum_val = cum_val if cum_val is not None else st.cum_val
+        st.f_buy_vol = f_buy_vol if f_buy_vol is not None else st.f_buy_vol
+        st.f_sell_vol = f_sell_vol if f_sell_vol is not None else st.f_sell_vol
+        st.book = book if book is not None else st.book
+        if open_interest is not None:
+            st.open_interest = open_interest
+        st.last_ts = ts
+        self._last_any = ts
+        if last_px is not None:
+            sp = spec_for_symbol(symbol, last_px=last_px, config=self._rules)
+            st.tick = sp.tick
+            st.multiplier = sp.multiplier
+            st.market = sp.market
 
     def on_quote(
         self,
@@ -187,15 +251,26 @@ class BarBuilder:
         open_interest: int | None = None,
         phase_cont: bool = True,
     ) -> None:
-        if symbol not in self._sym:
-            self._sym[symbol] = _SymState()
-            if symbol not in self.universe:
-                self.universe.append(symbol)
+        self.ensure_symbol(symbol, last_px=last_px)
         self._close_due(ts)
-        if not phase_cont:
-            return
         st = self._sym[symbol]
         book = _book_from_quote(quote) if quote is not None else st.book
+        if not phase_cont:
+            # Pre-CONT: seed carry state only (ATO/subscribe); no CONT bar accrual
+            self._seed_state(
+                st,
+                symbol=symbol,
+                cum_vol=cum_vol,
+                cum_val=cum_val,
+                f_buy_vol=f_buy_vol,
+                f_sell_vol=f_sell_vol,
+                last_px=last_px,
+                book=book,
+                open_interest=open_interest,
+                ts=ts,
+            )
+            return
+
         prev_book = st.book
         inc = interval_increments(
             prev_cum_vol=st.cum_vol,
@@ -206,6 +281,8 @@ class BarBuilder:
             prev_f_sell_vol=st.f_sell_vol,
             cur_f_buy_vol=f_buy_vol,
             cur_f_sell_vol=f_sell_vol,
+            last_px=last_px if last_px is not None else st.last_px,
+            multiplier=st.multiplier,
         )
         ofi_v = 0
         eb = ea = cb = ca = 0
@@ -224,7 +301,6 @@ class BarBuilder:
             cb, ca = cancellations(
                 removed_bid=rb, removed_ask=ra, exec_bid=eb, exec_ask=ea
             )
-        # weight until next snap capped later at bar end
         for sec in self.bar_seconds:
             key = (symbol, sec)
             acc = self._bar_acc.setdefault(
@@ -261,47 +337,54 @@ class BarBuilder:
             acc["cb"] += cb
             acc["ca"] += ca
             if book is not None:
-                sp = spread_ticks(book, tick_size=self.tick_size)
-                dv = depth_vnd(book)
+                sp = spread_ticks(book, tick_size=st.tick)
+                dv = _scale_depth(depth_vnd(book), multiplier=st.multiplier)
                 o = obi(book)
                 w = wobi(book)
                 acc["tw"].append((ts, sp, dv, o, w))
 
-        st.ever_seen = True
-        st.last_px = last_px if last_px is not None else st.last_px
-        if book is not None and book.bid and book.ask:
-            st.mid_px = (book.bid[0].price + book.ask[0].price) / 2.0
-        st.cum_vol = cum_vol if cum_vol is not None else st.cum_vol
-        st.cum_val = cum_val if cum_val is not None else st.cum_val
-        st.f_buy_vol = f_buy_vol if f_buy_vol is not None else st.f_buy_vol
-        st.f_sell_vol = f_sell_vol if f_sell_vol is not None else st.f_sell_vol
-        st.book = book if book is not None else st.book
-        if open_interest is not None:
-            st.open_interest = open_interest
-        st.last_ts = ts
-        self._last_any = ts
+        self._seed_state(
+            st,
+            symbol=symbol,
+            cum_vol=cum_vol,
+            cum_val=cum_val,
+            f_buy_vol=f_buy_vol,
+            f_sell_vol=f_sell_vol,
+            last_px=last_px,
+            book=book,
+            open_interest=open_interest,
+            ts=ts,
+        )
 
     def _close_due(self, ts: datetime) -> None:
-        for sec, grid in self._grids.items():
-            idx = self._grid_idx[sec]
+        for key, grid in self._grids.items():
+            idx = self._grid_idx[key]
             while idx < len(grid) and grid[idx] <= ts:
-                self._emit_bar(sec, grid[idx])
+                mkt, sec = key
+                self._emit_bar(sec, grid[idx], market=mkt)
                 idx += 1
-            self._grid_idx[sec] = idx
+            self._grid_idx[key] = idx
 
     def finish(self, final_ts: datetime) -> list[BarRow]:
         self._close_due(final_ts)
-        # close any remaining bars whose end <= final_ts already handled;
-        # emit rest of grid only if final_ts past them
-        for sec, grid in self._grids.items():
-            idx = self._grid_idx[sec]
-            while idx < len(grid) and grid[idx] <= final_ts:
-                self._emit_bar(sec, grid[idx])
-                idx += 1
-            self._grid_idx[sec] = idx
+        # Flush one open grid slot past final_ts when snapshots accrued mid-bar
+        # (morning slices often end inside a bar; else foreign/vol Δ would be lost).
+        for key, grid in self._grids.items():
+            idx = self._grid_idx[key]
+            if idx >= len(grid):
+                continue
+            mkt, sec = key
+            has_open = any(
+                (acc := self._bar_acc.get((sym, sec))) is not None and int(acc.get("n") or 0) > 0
+                for sym, st in self._sym.items()
+                if st.market == mkt
+            )
+            if has_open and grid[idx] > final_ts:
+                self._emit_bar(sec, grid[idx], market=mkt)
+                self._grid_idx[key] = idx + 1
         return self.closed
 
-    def _emit_bar(self, bar_sec: int, bar_end: datetime) -> None:
+    def _emit_bar(self, bar_sec: int, bar_end: datetime, *, market: str) -> None:
         feed_gap = is_feed_gap_silence(
             last_any_symbol_ts=self._last_any,
             bar_end=bar_end,
@@ -309,6 +392,8 @@ class BarBuilder:
         )
         for symbol in self.universe:
             st = self._sym.setdefault(symbol, _SymState())
+            if st.market != market:
+                continue
             key = (symbol, bar_sec)
             acc = self._bar_acc.pop(key, None)
             n = int(acc["n"]) if acc else 0
@@ -318,11 +403,9 @@ class BarBuilder:
                 had_trade=had_trade,
                 feed_gap=feed_gap and not had_trade,
             )
-            # time-weight book stats inside bar
             sp_twa = db_twa = da_twa = o_twa = w_twa = None
             if acc and acc["tw"]:
                 tw: list[Any] = acc["tw"]
-                # weight each snap until next or bar_end
                 wsum = 0.0
                 sp_s = db_s = da_s = o_s = w_s = 0.0
                 for i, (t0, sp, dv, o, w) in enumerate(tw):
@@ -358,7 +441,7 @@ class BarBuilder:
                     bar_sec=bar_sec,
                     bar_end=bar_end,
                     session_date=self.session_date,
-                    slot=slot_of(bar_end, market=self.market),
+                    slot=slot_of(bar_end, market=market),
                     last_px=st.last_px,
                     mid_px=st.mid_px,
                     vol=vol,
@@ -378,5 +461,6 @@ class BarBuilder:
                     open_interest=st.open_interest,
                     n_snapshots=n,
                     quality_flags=flags,
+                    market=market,
                 )
             )

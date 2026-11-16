@@ -175,6 +175,17 @@ def map_stock_info_quote(
     return quote, auction_events
 
 
+def _foreign_vol(fields: dict[str, Any], vol_key: str, val_key: str) -> int | None:
+    """foreign*Volume; when omitted but foreign*Value is explicitly 0 → treat as 0."""
+    vol = _intish(fields.get(vol_key))
+    if vol is not None:
+        return vol
+    raw_val = fields.get(val_key)
+    if raw_val is not None and float(raw_val) == 0.0:
+        return 0
+    return None
+
+
 def map_stock_info_foreign(
     fields: dict[str, Any],
     *,
@@ -190,8 +201,8 @@ def map_stock_info_foreign(
         ts_source="RECV",
         payload_hash=payload_hash(raw),
         bronze_ref=bronze_ref,
-        cum_buy_vol=_intish(fields.get("foreignBuyVolume")),
-        cum_sell_vol=_intish(fields.get("foreignSellVolume")),
+        cum_buy_vol=_foreign_vol(fields, "foreignBuyVolume", "foreignBuyValue"),
+        cum_sell_vol=_foreign_vol(fields, "foreignSellVolume", "foreignSellValue"),
         cum_buy_val=_dec(fields.get("foreignBuyValue")),
         cum_sell_val=_dec(fields.get("foreignSellValue")),
         room_remaining=_intish(fields.get("foreignRemain")),
@@ -225,6 +236,7 @@ def map_stock_info_future(
         bronze_ref=bronze_ref,
         last_px=round_to_tick("FUTURE", last) if last is not None else None,
         cum_vol=_intish(fields.get("totalTradingVolume")),
+        cum_val=_dec(fields.get("totalTradingValue")),
         open_interest=open_interest,
         bid_px_1=bid1,
         bid_qty_1=_intish(fields.get("bidVol1")),

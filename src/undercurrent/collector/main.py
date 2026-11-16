@@ -502,6 +502,8 @@ class CollectorApp:
             # Keep previous universe; never unsubscribe-all. Mark day handled.
             self.universe.resolved_at = local
             self._universe_day = local.date()
+            # Still emit full kept universe so F003/F013 readers have a snapshot
+            _emit_full_universe(self.writer, conn_id=conn_id, universe=self.universe)
             return
         diff = diff_universe(self.universe, new_u)
         if any(diff.values()):

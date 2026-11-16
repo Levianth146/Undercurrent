@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from undercurrent.engine.main import run_engine
 
@@ -24,7 +24,7 @@ def _args(speed: int) -> object:
 
 
 def test_speed_0_and_10_same_hash(capsys: object) -> None:
-    with patch("undercurrent.engine.main.asyncio.sleep", new_callable=AsyncMock):
+    with patch("undercurrent.engine.main.time.sleep"):
         run_engine(_args(0))  # type: ignore[arg-type]
         out0 = capsys.readouterr().out  # type: ignore[attr-defined]
         run_engine(_args(10))  # type: ignore[arg-type]

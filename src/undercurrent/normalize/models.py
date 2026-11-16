@@ -108,6 +108,7 @@ class FutureSnapshot(BaseModel):
     underlying: str | None = None
     last_px: Decimal | None = None
     cum_vol: int | None = None
+    cum_val: Decimal | None = None  # totalTradingValue (VND = contracts×points×multiplier)
     open_interest: int | None = None
     bid_px_1: Decimal | None = None
     bid_qty_1: int | None = None

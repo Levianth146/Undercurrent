@@ -112,7 +112,8 @@ CREATE TABLE deriv.future_snapshot (
     recv_ts TIMESTAMPTZ NOT NULL, session_date DATE NOT NULL,
     ts_source TEXT NOT NULL CHECK (ts_source IN ('RECV','EXCHANGE')),
     payload_hash BYTEA NOT NULL, bronze_ref TEXT,
-    underlying TEXT, last_px NUMERIC(12,2), cum_vol BIGINT, open_interest BIGINT,
+    underlying TEXT, last_px NUMERIC(12,2), cum_vol BIGINT, cum_val NUMERIC(22,2),
+    open_interest BIGINT,
     bid_px_1 NUMERIC(12,2), bid_qty_1 BIGINT, ask_px_1 NUMERIC(12,2), ask_qty_1 BIGINT,
     quality_flags TEXT[] NOT NULL DEFAULT '{}'
 );

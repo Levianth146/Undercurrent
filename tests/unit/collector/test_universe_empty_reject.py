@@ -60,11 +60,34 @@ async def test_empty_universe_refresh_keeps_previous(tmp_path: Path) -> None:
         await app._maybe_refresh_universe(rest, stream, "c1", now)
     finally:
         monkey.undo()
+        app.writer.flush()
+        app.writer.close()
 
     assert app.universe is not None
     assert app.universe.equities == ["HPG", "SSI"]
     stream.unsubscribe.assert_not_awaited()
     assert "UNIVERSE_EMPTY_REJECTED" in app.dq.recent_codes()
+
+    # Item 9 / F001 — empty-reject branch still emits full kept universe for F003 readers
+    import json
+
+    import zstandard as zstd
+
+    bronze = Path(app.settings.bronze_dir)
+    conn_files = list(bronze.rglob("_conn*.jsonl*"))  # noqa: ASYNC240
+    assert conn_files
+    found_universe = False
+    for fp in conn_files:
+        raw = zstd.ZstdDecompressor().decompress(fp.read_bytes())  # noqa: ASYNC240
+        for line in raw.splitlines():
+            obj = json.loads(line)
+            payload = obj.get("payload_json") or obj.get("payload") or {}
+            if payload.get("event") == "universe":
+                detail = payload.get("detail") or {}
+                assert "HPG" in detail.get("equities", [])
+                assert "41I1GB000" in detail.get("futures", [])
+                found_universe = True
+    assert found_universe
 
 
 def test_refresh_skipped_before_0830_and_weekend(tmp_path: Path) -> None:
