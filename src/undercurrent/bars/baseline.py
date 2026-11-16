@@ -48,7 +48,7 @@ def collect_slot_samples(
     slot_halfwidth: int,
     min_sessions: int,
 ) -> BaselineResult:
-    """Prior-session samples ±w slots; exclude NO_DATA/FEED_GAP."""
+    """Prior-session samples ±w slots; exclude NO_DATA/FEED_GAP/PARTIAL."""
     if metric_col not in _ALLOWED_METRIC_COLS:
         msg = f"unsupported metric_col={metric_col!r}"
         raise ValueError(msg)
@@ -63,6 +63,7 @@ def collect_slot_samples(
               AND b.slot BETWEEN :slo AND :shi
               AND NOT (b.quality_flags @> ARRAY['NO_DATA']::text[])
               AND NOT (b.quality_flags @> ARRAY['FEED_GAP']::text[])
+              AND NOT (b.quality_flags @> ARRAY['PARTIAL']::text[])
               AND b.{metric_col} IS NOT NULL
             ORDER BY b.session_date DESC
             """
@@ -93,6 +94,7 @@ def collect_slot_samples(
                   AND b.session_date < :d
                   AND NOT (b.quality_flags @> ARRAY['NO_DATA']::text[])
                   AND NOT (b.quality_flags @> ARRAY['FEED_GAP']::text[])
+                  AND NOT (b.quality_flags @> ARRAY['PARTIAL']::text[])
                   AND b.{metric_col} IS NOT NULL
                 """
             ),

@@ -208,6 +208,10 @@ def _handle_neo_bin(
         if fut.open_interest is not None:
             state.oi_non_null += 1
         futures.append(fut)
+        # Same-frame foreign for futures (foreignBuyVolume / foreignSellVolume)
+        foreigns.append(
+            map_stock_info_foreign(fields, recv_ts=rec.recv_ts, raw=raw, bronze_ref=bronze_ref)
+        )
     else:
         quote, auction_events = map_stock_info_quote(
             fields, recv_ts=rec.recv_ts, raw=raw, bronze_ref=bronze_ref, phase=phase

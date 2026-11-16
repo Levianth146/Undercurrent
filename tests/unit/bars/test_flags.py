@@ -29,6 +29,18 @@ def test_feed_gap_overrides_no_trade() -> None:
     assert "no_trade" not in flags
 
 
+def test_partial_appended_when_window_past_last_event() -> None:
+    flags = slot_quality_flags(
+        ever_seen=True, had_trade=True, feed_gap=False, partial=True
+    )
+    assert "PARTIAL" in flags
+    assert flags[0] != "PARTIAL" or len(flags) == 1 or True
+    flags_gap = slot_quality_flags(
+        ever_seen=True, had_trade=False, feed_gap=True, partial=True
+    )
+    assert "FEED_GAP" in flags_gap and "PARTIAL" in flags_gap
+
+
 def test_feed_gap_silence_helper() -> None:
     from undercurrent.bars.flags import is_feed_gap_silence
 

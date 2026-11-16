@@ -219,13 +219,15 @@ def run_engine(args: argparse.Namespace) -> int:
             builder.ensure_symbol(future.symbol, last_px=_dec(future.last_px))
             # FU CONT window from market rules (09:00); grid is FU, not HOSE
             clock_ph = session_phase_at("FU", future.recv_ts, config=rules)
+            fb = getattr(foreign, "cum_buy_vol", None) if foreign is not None else None
+            fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
             builder.on_quote(
                 symbol=future.symbol,
                 ts=future.recv_ts,
                 cum_vol=future.cum_vol,
                 cum_val=_dec(future.cum_val),
-                f_buy_vol=None,
-                f_sell_vol=None,
+                f_buy_vol=fb,
+                f_sell_vol=fs,
                 last_px=_dec(future.last_px),
                 quote=future,
                 open_interest=future.open_interest,

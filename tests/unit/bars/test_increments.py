@@ -58,3 +58,21 @@ def test_cum_reset_none() -> None:
     assert r.cum_reset is True
     assert r.vol is None
     assert r.f_buy_val is None
+
+
+def test_futures_foreign_uses_multiplier() -> None:
+    # Δcontracts=2 × last_px points 1850 × 100_000 → f_buy_val (cum_val already VND)
+    r = interval_increments(
+        prev_cum_vol=100,
+        prev_cum_val=100 * 1850.0 * 100_000.0,
+        cur_cum_vol=102,
+        cur_cum_val=102 * 1850.0 * 100_000.0,
+        prev_f_buy_vol=10,
+        prev_f_sell_vol=5,
+        cur_f_buy_vol=12,
+        cur_f_sell_vol=5,
+        last_px=1850.0,
+        multiplier=100_000.0,
+    )
+    assert r.f_buy_vol == 2
+    assert r.f_buy_val == pytest.approx(2 * 1850.0 * 100_000.0)

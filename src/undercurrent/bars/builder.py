@@ -31,6 +31,8 @@ class IntervalIncrements:
     vwap: float | None
     f_buy_val: float | None
     f_sell_val: float | None
+    f_buy_vol: int | None
+    f_sell_vol: int | None
     cum_reset: bool
 
 
@@ -47,31 +49,34 @@ def interval_increments(
     last_px: float | None = None,
     multiplier: float = 1.0,
 ) -> IntervalIncrements:
-    """Δ totalTrading* and foreign = ΔforeignVol × VWAP (fallback last_px)."""
+    """Δ totalTrading*; foreign = ΔforeignVol × VWAP × multiplier (fallback last_px)."""
+    empty = IntervalIncrements(None, None, None, None, None, None, None, cum_reset=False)
     if prev_cum_vol is None or cur_cum_vol is None:
-        return IntervalIncrements(None, None, None, None, None, cum_reset=False)
+        # No trade interval yet — caller seeds carry (incl. foreign) without accruing
+        return empty
     dvol = cur_cum_vol - prev_cum_vol
     if dvol < 0:
-        return IntervalIncrements(None, None, None, None, None, cum_reset=True)
+        return IntervalIncrements(None, None, None, None, None, None, None, cum_reset=True)
 
     dval: float | None
     if prev_cum_val is not None and cur_cum_val is not None:
         dval = float(cur_cum_val - prev_cum_val)
         if dval < 0:
-            return IntervalIncrements(None, None, None, None, None, cum_reset=True)
+            return IntervalIncrements(None, None, None, None, None, None, None, cum_reset=True)
     elif dvol > 0 and last_px is not None:
         dval = float(dvol) * float(last_px) * float(multiplier)
     else:
         dval = 0.0 if dvol == 0 else None
 
     if dvol > 0 and prev_cum_val is not None and cur_cum_val is not None and dval is not None:
-        vwap: float | None = dval / dvol
+        vwap: float | None = dval / dvol  # VND per share/contract (cum_val already scaled)
     elif last_px is not None:
-        vwap = float(last_px)
+        vwap = float(last_px) * float(multiplier)
     else:
         vwap = None
 
     fb = fs = None
+    dfb = dfs = None
     if (
         prev_f_buy_vol is not None
         and cur_f_buy_vol is not None
@@ -81,15 +86,23 @@ def interval_increments(
         dfb = cur_f_buy_vol - prev_f_buy_vol
         dfs = cur_f_sell_vol - prev_f_sell_vol
         if dfb < 0 or dfs < 0:
-            return IntervalIncrements(None, None, None, None, None, cum_reset=True)
-        px = vwap if vwap is not None else last_px
-        if px is not None:
-            fb = dfb * float(px)
-            fs = dfs * float(px)
+            return IntervalIncrements(None, None, None, None, None, None, None, cum_reset=True)
+        # Foreign in VND: Δvol × (price in instrument units) × multiplier.
+        # Prefer last_px (points/VND) so futures do not double-count multiplier already
+        # baked into cum_val/VWAP; fall back to VWAP/multiplier when last_px missing.
+        if last_px is not None:
+            unit_px = float(last_px)
+        elif vwap is not None and multiplier:
+            unit_px = float(vwap) / float(multiplier)
+        else:
+            unit_px = None
+        if unit_px is not None:
+            fb = dfb * unit_px * float(multiplier)
+            fs = dfs * unit_px * float(multiplier)
         else:
             fb = 0.0
             fs = 0.0
-    return IntervalIncrements(dvol, dval, vwap, fb, fs, cum_reset=False)
+    return IntervalIncrements(dvol, dval, vwap, fb, fs, dfb, dfs, cum_reset=False)
 
 
 @dataclass
@@ -136,6 +149,8 @@ class BarRow:
     n_snapshots: int
     quality_flags: list[str] = field(default_factory=list)
     market: str = "HOSE"
+    f_buy_vol: int | None = None  # Δ shares/contracts in bar (not persisted)
+    f_sell_vol: int | None = None
 
 
 def _book_from_quote(q: Any) -> BookSnapshot | None:
@@ -311,6 +326,8 @@ class BarBuilder:
                     "val": 0.0,
                     "fb": 0.0,
                     "fs": 0.0,
+                    "fb_vol": 0,
+                    "fs_vol": 0,
                     "ofi": 0,
                     "eb": 0,
                     "ea": 0,
@@ -327,10 +344,13 @@ class BarBuilder:
             elif inc.vol is not None:
                 acc["vol"] += inc.vol
                 acc["val"] += inc.val or 0.0
-                acc["fb"] += inc.f_buy_val or 0.0
-                acc["fs"] += inc.f_sell_val or 0.0
                 if inc.vol > 0:
                     acc["had_trade"] = True
+            if not inc.cum_reset and inc.f_buy_val is not None:
+                acc["fb"] += inc.f_buy_val
+                acc["fs"] += inc.f_sell_val or 0.0
+                acc["fb_vol"] += int(inc.f_buy_vol or 0)
+                acc["fs_vol"] += int(inc.f_sell_vol or 0)
             acc["ofi"] += ofi_v
             acc["eb"] += eb
             acc["ea"] += ea
@@ -380,11 +400,14 @@ class BarBuilder:
                 if st.market == mkt
             )
             if has_open and grid[idx] > final_ts:
-                self._emit_bar(sec, grid[idx], market=mkt)
+                # Window extends past last event → PARTIAL
+                self._emit_bar(sec, grid[idx], market=mkt, partial=True)
                 self._grid_idx[key] = idx + 1
         return self.closed
 
-    def _emit_bar(self, bar_sec: int, bar_end: datetime, *, market: str) -> None:
+    def _emit_bar(
+        self, bar_sec: int, bar_end: datetime, *, market: str, partial: bool = False
+    ) -> None:
         feed_gap = is_feed_gap_silence(
             last_any_symbol_ts=self._last_any,
             bar_end=bar_end,
@@ -402,6 +425,7 @@ class BarBuilder:
                 ever_seen=st.ever_seen,
                 had_trade=had_trade,
                 feed_gap=feed_gap and not had_trade,
+                partial=partial,
             )
             sp_twa = db_twa = da_twa = o_twa = w_twa = None
             if acc and acc["tw"]:
@@ -433,8 +457,10 @@ class BarBuilder:
             val = None if (acc and acc["cum_reset"]) else (float(acc["val"]) if acc else 0.0)
             fb = None if (acc and acc["cum_reset"]) else (float(acc["fb"]) if acc else 0.0)
             fs = None if (acc and acc["cum_reset"]) else (float(acc["fs"]) if acc else 0.0)
+            fb_vol = None if (acc and acc["cum_reset"]) else (int(acc["fb_vol"]) if acc else 0)
+            fs_vol = None if (acc and acc["cum_reset"]) else (int(acc["fs_vol"]) if acc else 0)
             if not st.ever_seen:
-                vol = val = fb = fs = None
+                vol = val = fb = fs = fb_vol = fs_vol = None
             self.closed.append(
                 BarRow(
                     symbol=symbol,
@@ -462,5 +488,7 @@ class BarBuilder:
                     n_snapshots=n,
                     quality_flags=flags,
                     market=market,
+                    f_buy_vol=fb_vol,
+                    f_sell_vol=fs_vol,
                 )
             )
