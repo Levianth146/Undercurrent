@@ -1,3 +1,6 @@
-# Confirmed type_id → channel. Unknown ids use topic type{N} in the collector.
-# Update after weekday probe for other ids.
-13: marketSession
+# Raw first byte of the NEO binary frame (NOT zigzag-decoded).
+# Confirmed from bronze_sample/2026-11-16. Unknown → topic type_raw_<hex>.
+0x03: stockInfo
+0x02: marketInfo
+0x0A: indexTick   # tentative
+0x1A: marketSession

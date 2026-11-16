@@ -65,13 +65,13 @@ def topic_for_peek(
     type_ids: dict[int, str],
     equity_keys: set[str] | None,
 ) -> str:
-    """Map peeked type_id → bronze topic. Never default unknown ids to stockInfo."""
+    """Map raw type byte → bronze topic. Unknown → type_raw_<hex>."""
     del key, equity_keys  # key unused for topic naming (coverage still uses key)
     if type_id is None:
         return "type_unknown"
     if type_id in type_ids:
         return type_ids[type_id]
-    return f"type{type_id}"
+    return f"type_raw_{type_id:02x}"
 
 
 def record_text_frame(
@@ -195,6 +195,7 @@ def _conn_record(
     detail: dict[str, Any] | None = None,
 ) -> None:
     ts = now_hcm()
+    payload: dict[str, Any] = {"event": event, "detail": detail if isinstance(detail, dict) else {}}
     rec = BronzeFrameRecord(
         provider="NEO",
         topic="_conn",
@@ -203,7 +204,7 @@ def _conn_record(
         conn_id=conn_id,
         seq=writer.next_seq(conn_id),
         encoding="json",
-        payload_json={"event": event, "detail": detail or {}},
+        payload_json=payload,
     )
     writer.write(rec)
 
@@ -426,13 +427,16 @@ class CollectorApp:
         await stream.subscribe("marketSession", self.universe.session_markets)
 
     def _should_refresh_universe(self, now: datetime) -> bool:
+        """Refresh only on weekdays at/after 08:30 local; once past cutoff per day."""
         local = now.astimezone(self.phases.timezone)
+        if local.weekday() >= 5:
+            return False
         day = local.date()
-        if self._universe_day != day:
-            return True
         cutoff = datetime.combine(day, time(8, 30), tzinfo=self.phases.timezone)
         if local < cutoff:
             return False
+        if self._universe_day != day:
+            return True
         resolved = self.universe.resolved_at if self.universe else None
         return resolved is None or resolved < cutoff
 
@@ -455,6 +459,25 @@ class CollectorApp:
                     detail={"where": "universe_refresh", "error": type(exc).__name__},
                 )
             )
+            return
+        if not new_u.equities or not new_u.futures:
+            self.dq.emit(
+                DqIssue(
+                    code="UNIVERSE_EMPTY_REJECTED",
+                    ts=now,
+                    session_date=session_date_of(now),
+                    severity="warn",
+                    detail={
+                        "equities": len(new_u.equities),
+                        "futures": len(new_u.futures),
+                        "kept_equities": len(self.universe.equities),
+                        "kept_futures": len(self.universe.futures_codes),
+                    },
+                )
+            )
+            # Keep previous universe; never unsubscribe-all. Mark day handled.
+            self.universe.resolved_at = local
+            self._universe_day = local.date()
             return
         diff = diff_universe(self.universe, new_u)
         if any(diff.values()):
@@ -633,11 +656,16 @@ class CollectorApp:
             self.type_ids,
             set(self.universe.equities) if self.universe else None,
         )
-        if peek.type_id == 13 and self.phases.should_arm_coverage(ts):
+        # Re-arm coverage window before noting keys (first frame in a slot must count).
+        if topic == "marketSession" and self.phases.should_arm_coverage(ts):
             ms_slot = self.phases.coverage_slot(ts)
             if ms_slot and self._coverage_slot != ms_slot:
                 self.coverage.reset_window(ts)
                 self._coverage_slot = ms_slot
+        clock_slot = self.phases.coverage_slot(ts)
+        if clock_slot and clock_slot != self._coverage_slot:
+            self.coverage.reset_window(ts)
+            self._coverage_slot = clock_slot
         meta: dict[str, Any] = {}
         if peek.error:
             meta["peek_error"] = peek.error
@@ -664,15 +692,14 @@ class CollectorApp:
             meta=meta,
         )
         self.writer.write(rec)
-        is_fut = bool(self.universe and peek.key in set(self.universe.futures_codes))
-        self.coverage.note_key(peek.key, is_future=is_fut)
+        # equity_coverage_pct: stockInfo keys only (last 60s window vs equities universe)
+        if topic == "stockInfo":
+            is_fut = bool(
+                self.universe and peek.key in set(self.universe.futures_codes)
+            )
+            self.coverage.note_key(peek.key, is_future=is_fut)
         self.last_recv = ts
         self.msg_count += 1
-        # re-arm after lunch when CONT slot changes
-        clock_slot = self.phases.coverage_slot(ts)
-        if clock_slot and clock_slot != self._coverage_slot:
-            self.coverage.reset_window(ts)
-            self._coverage_slot = clock_slot
 
     async def _coverage_tick(
         self, stream: NeoStreamClient, rest: NeoRestClient, conn_id: str

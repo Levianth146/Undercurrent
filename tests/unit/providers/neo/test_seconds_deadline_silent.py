@@ -17,7 +17,7 @@ from undercurrent.collector.universe import FutureContract, WatchedUniverse
 from undercurrent.common.clock import HCM
 from undercurrent.common.settings import Settings
 from undercurrent.providers.neo.auth import ProviderSession
-from undercurrent.providers.neo.peek import encode_test_frame
+from undercurrent.providers.neo.peek import STOCK_INFO, encode_test_frame
 from undercurrent.providers.neo.stream import NeoStreamClient
 
 
@@ -60,7 +60,7 @@ async def test_seconds_exits_when_stream_silent_and_health_updates(tmp_path: Pat
         async def __anext__(self) -> bytes:
             self._n += 1
             if self._n == 1:
-                return encode_test_frame(1, "HPG")
+                return encode_test_frame(STOCK_INFO, "HPG")
             await self._closed.wait()
             raise StopAsyncIteration
 

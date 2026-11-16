@@ -18,6 +18,7 @@ DqCode = Literal[
     "AUTH_FAILED",
     "AUTH_REFRESH_FAILED",
     "REST_ERROR",
+    "UNIVERSE_EMPTY_REJECTED",
 ]
 
 

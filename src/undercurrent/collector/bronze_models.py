@@ -45,6 +45,8 @@ class BronzeFrameRecord:
             raise ValueError("payload_b64 required for encoding=b64")
         if self.encoding == "json" and self.payload_json is None:
             raise ValueError("payload_json required for encoding=json")
+        if self.payload_json is not None and not isinstance(self.payload_json, dict):
+            raise ValueError("payload_json must be a JSON object (dict), not str/list")
         if self.provider == "SSI" and self.topic in ("ssi_daily", "ssi_index_daily"):
             if not self.request:
                 raise ValueError("request required for SSI data topics")

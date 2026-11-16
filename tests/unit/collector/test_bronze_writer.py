@@ -9,12 +9,12 @@ import pytest
 from undercurrent.collector.bronze_models import BronzeFrameRecord
 from undercurrent.collector.bronze_writer import BronzeWriter, read_bronze_file
 from undercurrent.common.clock import HCM, session_date_of
-from undercurrent.providers.neo.peek import encode_test_frame
+from undercurrent.providers.neo.peek import STOCK_INFO, encode_test_frame
 
 
 def test_bronze_round_trip(tmp_path: Path) -> None:
     writer = BronzeWriter(tmp_path)
-    raw = encode_test_frame(1, "VPB")
+    raw = encode_test_frame(STOCK_INFO, "VPB")
     ts = datetime(2026, 11, 17, 10, 0, tzinfo=HCM)
     conn = "c1"
     rec = BronzeFrameRecord(
@@ -26,7 +26,7 @@ def test_bronze_round_trip(tmp_path: Path) -> None:
         seq=writer.next_seq(conn),
         encoding="b64",
         payload_b64=base64.b64encode(raw).decode(),
-        type_id=1,
+        type_id=STOCK_INFO,
         key="VPB",
     )
     path = writer.write(rec)
