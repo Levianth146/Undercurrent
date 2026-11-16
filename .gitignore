@@ -9,7 +9,7 @@ bronze/
 bronze_ssi_test/
 data/
 var/
-reports/dq/*.json
+reports/dq/
 reports/ssi/
 reports/ssi/*.md
 node_modules/

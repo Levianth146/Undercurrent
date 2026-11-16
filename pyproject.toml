@@ -13,6 +13,9 @@ dependencies = [
   "structlog>=24.0",
   "pyyaml>=6.0",
   "jsonschema>=4.0",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "alembic>=1.14",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +26,7 @@ dev = [
   "ruff>=0.8",
   "mypy>=1.13",
   "types-PyYAML>=6.0",
+  "testcontainers>=4.0",
 ]
 ssi = [
   "ssi-sdk==3.3.2",
@@ -32,6 +36,8 @@ ssi = [
 undercurrent-collector = "undercurrent.collector.main:main"
 undercurrent-health = "undercurrent.collector.health_cli:main"
 undercurrent-ssi-backfill = "undercurrent.collector.ssi_backfill:main"
+undercurrent-ingest = "undercurrent.store.ingest:main"
+undercurrent-dq-report = "undercurrent.dq.report:main"
 
 [build-system]
 requires = ["hatchling"]

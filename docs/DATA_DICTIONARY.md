@@ -1,0 +1,20 @@
+# Data Dictionary
+
+Generated for F002; keep in sync with `docs/schema.sql`.
+
+| table | column | unit | source field | provider | notes |
+|-------|--------|------|--------------|----------|-------|
+| ref.instrument | symbol | — | symbol | NEO/SSI | Canonical code |
+| ref.daily_bar | open_px..close_px | VND | open_price… | SSI | Equities OHLC; indexes NULL except close≈index_value |
+| ref.daily_bar | foreign_buy_val | VND | total_foreign_buy | SSI | Indexes: NULL (never 0) |
+| ref.daily_bar | foreign_sell_val | VND | total_foreign_sell | SSI | Indexes: NULL |
+| ref.daily_bar | foreign_net_val | VND | buy−sell / net_purchases_foreign_value | SSI | |
+| ref.daily_bar | meta | JSON | extras | SSI | e.g. prop-trading |
+| mkt.quote_snapshot | ts_source | enum | — | NEO | RECV for stockInfo |
+| mkt.quote_snapshot | exchange_ts | timestamptz | recv_ts | NEO | No wire exchange time |
+| mkt.quote_snapshot | cum_vol | shares | totalTradingVolume | NEO | Cumulative |
+| flow.foreign_snapshot | cum_buy_vol | shares | foreignBuyVolume | NEO | Monotonic truth |
+| flow.foreign_snapshot | cum_buy_val | VND | foreignBuyValue | NEO | May oscillate |
+| mkt.index_snapshot | ts_source | enum | — | NEO | EXCHANGE when indexTime present |
+| deriv.future_snapshot | open_interest | contracts | openInterest | NEO REST bronze | As-of join |
+| ops.dq_issue | issue_type | — | — | — | MALFORMED, STALE_REGRESS, DUPLICATE_SUPPRESSED, … |

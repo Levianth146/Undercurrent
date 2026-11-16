@@ -34,7 +34,15 @@ class Settings(BaseSettings):
     neo_token_refresh_lead_sec: int = Field(default=900, alias="NEO_TOKEN_REFRESH_LEAD_SEC")
     neo_origin: str = Field(default="https://neoinvest.vpbanks.com.vn", alias="NEO_ORIGIN")
 
+    database_url: str = Field(
+        default="postgresql+psycopg://undercurrent:change_me@127.0.0.1:5432/undercurrent",
+        alias="DATABASE_URL",
+    )
     bronze_dir: str = Field(default="./bronze", alias="BRONZE_DIR")
+    dq_report_dir: str = Field(default="reports/dq", alias="DQ_REPORT_DIR")
+    neo_avro_schema_config: str = Field(
+        default="configs/neo_avro_schema.yaml", alias="NEO_AVRO_SCHEMA_CONFIG"
+    )
     collector_health_path: str = Field(
         default="./var/collector_health.json", alias="COLLECTOR_HEALTH_PATH"
     )

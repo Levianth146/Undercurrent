@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo ssi-backfill
+.PHONY: lint test collector health demo ssi-backfill dq-report ingest
 
 lint:
 	uv run ruff check src tests
@@ -15,3 +15,9 @@ health:
 
 ssi-backfill:
 	uv run python -m undercurrent.collector.ssi_backfill
+
+ingest:
+	uv run python -m undercurrent.store.ingest --date $(DATE) --bronze-root $(BRONZE_ROOT)
+
+dq-report:
+	uv run python -m undercurrent.dq.report --date $(DATE)

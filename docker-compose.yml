@@ -1,0 +1,19 @@
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-undercurrent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-undercurrent}
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-undercurrent} -d ${POSTGRES_DB:-undercurrent}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - undercurrent_pg:/var/lib/postgresql/data
+
+volumes:
+  undercurrent_pg:

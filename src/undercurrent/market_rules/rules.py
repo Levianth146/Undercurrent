@@ -1,0 +1,155 @@
+"""FORMULAS N/A — VN market rules: tick, band, phase, lot (configs/market_rules.yaml)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from undercurrent.market_rules.loader import load_market_rules
+
+HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def _cfg(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    return config if config is not None else load_market_rules()
+
+
+def exchange_for_symbol(
+    symbol: str,
+    session_date: date,
+    *,
+    current_exchange: str | None = None,
+    config: dict[str, Any] | None = None,
+) -> str:
+    """Resolve listing board on session_date via exchange_history, else current_exchange."""
+    cfg = _cfg(config)
+    hist = (cfg.get("exchange_history") or {}).get(symbol.upper())
+    if hist:
+        for row in hist:
+            until = date.fromisoformat(str(row["until"]))
+            if session_date <= until:
+                return str(row["exchange"])
+    if current_exchange:
+        return current_exchange
+    raise KeyError(f"no exchange for {symbol} on {session_date}")
+
+
+def tick_size(
+    exchange: str,
+    price: Decimal | float | int,
+    *,
+    config: dict[str, Any] | None = None,
+) -> Decimal:
+    cfg = _cfg(config)
+    px = Decimal(str(price))
+    if exchange.upper() in {"HNX_DERIV", "FUTURE", "FUTURE_INDEX"}:
+        return Decimal(str(cfg["tick_size"]["FUTURE_INDEX_POINTS"]))
+    ladder = cfg["tick_size"].get(exchange.upper())
+    if ladder is None:
+        raise KeyError(f"no tick ladder for {exchange}")
+    for band in ladder:
+        below = band.get("below")
+        tick = Decimal(str(band["tick"]))
+        if below is None or px < Decimal(str(below)):
+            return tick
+    return Decimal(str(ladder[-1]["tick"]))
+
+
+def round_to_tick(
+    exchange: str,
+    price: Decimal | float | int,
+    *,
+    config: dict[str, Any] | None = None,
+) -> Decimal:
+    tick = tick_size(exchange, price, config=config)
+    px = Decimal(str(price))
+    if tick <= 0:
+        return px
+    # Round to nearest tick
+    n = (px / tick).to_integral_value(rounding=ROUND_HALF_UP)
+    return (n * tick).quantize(tick)
+
+
+def price_band_pct(
+    exchange: str,
+    *,
+    config: dict[str, Any] | None = None,
+) -> Decimal:
+    cfg = _cfg(config)
+    bands = cfg["price_band"]
+    key = exchange.upper()
+    if key == "HNX_DERIV":
+        key = "FUTURE"
+    if key not in bands:
+        raise KeyError(f"no price band for {exchange}")
+    return Decimal(str(bands[key]))
+
+
+def price_band_for_symbol(
+    symbol: str,
+    session_date: date,
+    *,
+    current_exchange: str | None = None,
+    config: dict[str, Any] | None = None,
+) -> Decimal:
+    ex = exchange_for_symbol(
+        symbol, session_date, current_exchange=current_exchange, config=config
+    )
+    return price_band_pct(ex, config=config)
+
+
+def lot_size(*, config: dict[str, Any] | None = None) -> int:
+    return int(_cfg(config).get("lot_size", 100))
+
+
+def round_lot(qty: int, *, config: dict[str, Any] | None = None) -> int:
+    lot = lot_size(config=config)
+    if lot <= 0:
+        return qty
+    return (qty // lot) * lot
+
+
+def _parse_hhmm(s: str) -> time:
+    hh, mm = s.split(":")
+    return time(int(hh), int(mm))
+
+
+def session_phase_at(
+    market: str,
+    ts: datetime,
+    *,
+    config: dict[str, Any] | None = None,
+) -> str | None:
+    """Clock-based phase for a market (HOSE/HNX/FUTURE/…). None on holiday/non-match."""
+    cfg = _cfg(config)
+    local = ts.astimezone(HCM) if ts.tzinfo else ts.replace(tzinfo=HCM)
+    d = local.date()
+    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    if d in holidays:
+        return None
+    key = market.upper()
+    if key == "FU":
+        key = "FUTURE"
+    sessions = (cfg.get("sessions") or {}).get(key)
+    if not sessions:
+        return None
+    t = local.time()
+    for row in sessions:
+        phase, start_s, end_s = row[0], row[1], row[2]
+        start, end = _parse_hhmm(start_s), _parse_hhmm(end_s)
+        if start <= t < end:
+            return str(phase)
+    return "CLOSED"
+
+
+def is_continuous_phase(phase: str | None, *, config: dict[str, Any] | None = None) -> bool:
+    if phase is None:
+        return False
+    cont = _cfg(config).get("continuous_phases") or ["CONT_AM", "CONT_PM"]
+    return phase in cont
+
+
+def is_auction_phase(phase: str | None) -> bool:
+    return phase in {"ATO", "ATC"}
