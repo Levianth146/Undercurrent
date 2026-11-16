@@ -90,6 +90,8 @@ class BookParams:
     trap_min_pulls: int
     trap_cancel_z: float
     cooldown_min: float
+    level_size_min_points: int = 300
+    level_size_sample_cap: int = 2000
 
 
 def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
@@ -107,7 +109,48 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
         trap_min_pulls=int(book["trap_min_pulls"]),
         trap_cancel_z=float(book["trap_cancel_z"]),
         cooldown_min=float(book["cooldown_min"]),
+        level_size_min_points=int(book.get("level_size_min_points", 300)),
+        level_size_sample_cap=int(book.get("level_size_sample_cap", 2000)),
     )
+
+
+def snap_level_qtys(snap: BookSnapshot) -> list[float]:
+    """L1–L3 qty both sides — level-size baseline observations."""
+    out: list[float] = []
+    for lv in snap.bid[:3]:
+        out.append(float(lv.qty))
+    for lv in snap.ask[:3]:
+        out.append(float(lv.qty))
+    return out
+
+
+def reservoir_add(
+    sample: list[float],
+    values: Sequence[float],
+    *,
+    seen: int,
+    max_n: int,
+    rng_seed: int = 0,
+) -> int:
+    """Deterministic reservoir sample; returns updated ``seen`` count.
+
+    When ``len(sample) < max_n``, append. Else Algorithm R with index
+    ``(rng_seed * 1_000_003 + n_seen * 2654435761) % n_seen`` so replay is stable
+    without mutable RNG state.
+    """
+    n_seen = seen
+    for v in values:
+        n_seen += 1
+        if len(sample) < max_n:
+            sample.append(float(v))
+        else:
+            j = (rng_seed * 1_000_003 + n_seen * 2654435761) % n_seen
+            if j < max_n:
+                sample[j] = float(v)
+    return n_seen
+
+
+WARMUP_SAME_SESSION = "WARMUP_SAME_SESSION"
 
 
 def trap_fires(*, pull_count: int, z_cr: float | None, params: BookParams) -> bool:
@@ -504,12 +547,22 @@ def _percentile_threshold(sample: Sequence[float], pct: float) -> float | None:
     return s[lo] * (1.0 - frac) + s[hi] * frac
 
 
+@dataclass(frozen=True, slots=True)
+class WallUpdate:
+    """Result of ``WallRegistry.on_snapshot`` — newly armed / dropped keys."""
+
+    newly_armed: tuple[tuple[BookSide, float], ...] = ()
+    dropped: tuple[tuple[BookSide, float], ...] = ()
+
+
 @dataclass
 class WallRegistry:
     """FORMULAS §B8 — track large levels across consecutive accepted snapshots."""
 
-    level_size_baseline: Sequence[float]
+    level_size_baseline: list[float]
     params: BookParams
+    level_size_warmup: bool = False
+    level_size_seen: int = 0
     _streak: dict[tuple[BookSide, float], int] = field(default_factory=dict)
     _armed: dict[tuple[BookSide, float], WallState] = field(default_factory=dict)
     # Session diagnostics for 0-pull report
@@ -521,9 +574,19 @@ class WallRegistry:
     _cancel_logged: set[tuple[BookSide, float]] = field(default_factory=set)
 
     def _wall_qty_min(self) -> float | None:
-        if not self.level_size_baseline:
+        if len(self.level_size_baseline) < self.params.level_size_min_points:
             return None
         return _percentile_threshold(self.level_size_baseline, self.params.wall_size_pct)
+
+    def ingest_level_sizes(self, values: Sequence[float], *, rng_seed: int = 0) -> None:
+        """Append / reservoir-sample level qtys (same-session cold-start)."""
+        self.level_size_seen = reservoir_add(
+            self.level_size_baseline,
+            values,
+            seen=self.level_size_seen,
+            max_n=self.params.level_size_sample_cap,
+            rng_seed=rng_seed,
+        )
 
     def note_cancel_touch(self, side: BookSide, price: float) -> None:
         key = (side, price)
@@ -539,7 +602,9 @@ class WallRegistry:
         """Human-readable why a side has zero pulls (report)."""
         if pull_count > 0:
             return "ok"
-        if not self.level_size_baseline:
+        if len(self.level_size_baseline) < self.params.level_size_min_points:
+            if self.level_size_warmup:
+                return WARMUP_SAME_SESSION
             return "no baseline yet"
         armed = self.armed_ever_bid if side is BookSide.BID else self.armed_ever_ask
         touched = self.cancel_touch_bid if side is BookSide.BID else self.cancel_touch_ask
@@ -548,6 +613,17 @@ class WallRegistry:
         if touched == 0:
             return "walls seen but none cancelled"
         return "walls seen but none cancelled"
+
+    def _drop_key(
+        self,
+        key: tuple[BookSide, float],
+        *,
+        dropped: list[tuple[BookSide, float]],
+    ) -> None:
+        self._streak.pop(key, None)
+        if key in self._armed:
+            self._armed.pop(key, None)
+            dropped.append(key)
 
     def on_snapshot(
         self,
@@ -558,9 +634,14 @@ class WallRegistry:
         floor: float,
         ceiling: float,
         config: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> WallUpdate:
         """Update consecutive presence; arm walls after wall_min_snapshots."""
         qty_min = self._wall_qty_min()
+        newly: list[tuple[BookSide, float]] = []
+        dropped: list[tuple[BookSide, float]] = []
+        if qty_min is None:
+            # Baseline still warming — do not arm or accumulate streaks yet
+            return WallUpdate()
         seen: set[tuple[BookSide, float]] = set()
         for side, levels, best in (
             (BookSide.ASK, _levels(snap.ask), snap.ask[0].price if snap.ask else None),
@@ -572,12 +653,10 @@ class WallRegistry:
                 key = (side, lv.price)
                 seen.add(key)
                 if price_limit_level(lv.price, floor=floor, ceiling=ceiling):
-                    self._streak.pop(key, None)
-                    self._armed.pop(key, None)
+                    self._drop_key(key, dropped=dropped)
                     continue
-                if qty_min is None or lv.qty < qty_min:
-                    self._streak.pop(key, None)
-                    self._armed.pop(key, None)
+                if lv.qty < qty_min:
+                    self._drop_key(key, dropped=dropped)
                     continue
                 streak = self._streak.get(key, 0) + 1
                 self._streak[key] = streak
@@ -591,6 +670,7 @@ class WallRegistry:
                         dist_t0=dist,
                         consecutive=streak,
                     )
+                    newly.append(key)
                     if key not in self._armed_logged:
                         self._armed_logged.add(key)
                         if side is BookSide.BID:
@@ -609,8 +689,8 @@ class WallRegistry:
                     )
         for key in list(self._streak):
             if key not in seen:
-                self._streak.pop(key, None)
-                self._armed.pop(key, None)
+                self._drop_key(key, dropped=dropped)
+        return WallUpdate(newly_armed=tuple(newly), dropped=tuple(dropped))
 
     def armed_wall(self, side: BookSide, price: float) -> WallState | None:
         return self._armed.get((side, price))

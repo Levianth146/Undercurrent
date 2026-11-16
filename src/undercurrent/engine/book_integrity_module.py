@@ -34,6 +34,7 @@ from undercurrent.analytics.book import (
     B_ZCR_BID,
     CENSORED_CAP,
     CENSORED_PHASE,
+    WARMUP_SAME_SESSION,
     BookLevel,
     BookParams,
     BookSide,
@@ -52,6 +53,7 @@ from undercurrent.analytics.book import (
     obi,
     ofi_l1_l3,
     removed_depth_per_level,
+    snap_level_qtys,
     spread_ticks,
     sweep_pre_ref,
     sweep_recovered,
@@ -170,6 +172,8 @@ class BookIntegrityModule:
     run_id: str
     analytics: dict[str, Any]
     level_size_baseline: Sequence[float] = field(default_factory=list)
+    level_size_by_symbol: dict[str, Sequence[float]] = field(default_factory=dict)
+    prior_level_size_sessions: int = 0
     depth_baseline: Sequence[float] = field(default_factory=list)
     cancel_ratio_baseline_bid: Sequence[float] = field(default_factory=list)
     cancel_ratio_baseline_ask: Sequence[float] = field(default_factory=list)
@@ -187,15 +191,34 @@ class BookIntegrityModule:
             self._params = book_params_from_cfg(dict(self.analytics.get("book") or {}))
         return self._params
 
+    def _init_walls(self, symbol: str) -> WallRegistry:
+        """§B8 level-size baseline: ≥5 prior sessions → prior; else same-session warm-up."""
+        p = self.params()
+        prior = list(self.level_size_by_symbol.get(symbol) or self.level_size_baseline)
+        use_prior = (
+            self.prior_level_size_sessions >= 5
+            and len(prior) >= p.level_size_min_points
+        )
+        if use_prior:
+            return WallRegistry(
+                level_size_baseline=list(prior),
+                params=p,
+                level_size_warmup=False,
+                level_size_seen=len(prior),
+            )
+        return WallRegistry(
+            level_size_baseline=[],
+            params=p,
+            level_size_warmup=True,
+            level_size_seen=0,
+        )
+
     def _state(self, symbol: str) -> SymbolBState:
         st = self._states.get(symbol)
         if st is None:
             p = self.params()
             st = SymbolBState(
-                walls=WallRegistry(
-                    level_size_baseline=list(self.level_size_baseline),
-                    params=p,
-                ),
+                walls=self._init_walls(symbol),
                 traps=TrapLifecycle(cooldown_min=p.cooldown_min),
             )
             self._states[symbol] = st
@@ -405,16 +428,10 @@ class BookIntegrityModule:
                 flags = list(flags) + [AMBIGUOUS_EXEC]
 
             # Pulls + sweeps: equities only
+            # Order: (a) cancels already computed; (b) detect_pull vs walls as of t-1;
+            # (c) walls.on_snapshot(t) to arm/drop. A wall gone at t is still checked at t.
             if equity:
                 assert st.walls is not None
-                st.walls.on_snapshot(
-                    snap,
-                    ts=ts,
-                    exchange=exchange,
-                    floor=floor,
-                    ceiling=ceiling,
-                    config=cfg,
-                )
                 for side, cancel_m in (
                     (BookSide.BID, cancel_bid_m),
                     (BookSide.ASK, cancel_ask_m),
@@ -423,14 +440,20 @@ class BookIntegrityModule:
                         if cqty <= 0:
                             continue
                         key = (side, price)
-                        st.cancel_at_wall[key] = st.cancel_at_wall.get(key, 0) + cqty
                         wall = st.walls.armed_wall(side, price)
                         if wall is None:
                             continue
+                        # cancel_at_wall sums only over (t0, t1] — skip the arming snap
+                        if ts <= wall.t0:
+                            continue
+                        st.cancel_at_wall[key] = st.cancel_at_wall.get(key, 0) + cqty
                         st.walls.note_cancel_touch(side, price)
-                        best = (
-                            snap.bid[0].price if side is BookSide.BID else snap.ask[0].price
-                        )
+                        if side is BookSide.BID and snap.bid:
+                            best = snap.bid[0].price
+                        elif side is BookSide.ASK and snap.ask:
+                            best = snap.ask[0].price
+                        else:
+                            best = price
                         dist1 = ticks_between(
                             _tick_exchange(exchange), price, best, config=cfg
                         )
@@ -448,6 +471,17 @@ class BookIntegrityModule:
                                 st.bar_acc.pull_count_bid += 1
                             else:
                                 st.bar_acc.pull_count_ask += 1
+                            details: dict[str, Any] = {
+                                "dt": pull.dt_seconds,
+                                "qty_vnd": pull.qty_vnd,
+                                "distance_ticks_before": pull.dist_t0,
+                                "distance_ticks_after": pull.dist_t1,
+                                "t0": pull.t0.isoformat(),
+                                "t1": pull.t1.isoformat(),
+                                "bronze_refs": list(interval_refs),
+                            }
+                            if st.walls.level_size_warmup:
+                                details["warmup"] = [WARMUP_SAME_SESSION]
                             self.events.append(
                                 {
                                     "event_id": eid,
@@ -457,21 +491,25 @@ class BookIntegrityModule:
                                     "side": side.value,
                                     "price": pull.price,
                                     "qty": pull.qty,
-                                    "details": {
-                                        "dt": pull.dt_seconds,
-                                        "qty_vnd": pull.qty_vnd,
-                                        "distance_ticks_before": pull.dist_t0,
-                                        "distance_ticks_after": pull.dist_t1,
-                                        "t0": pull.t0.isoformat(),
-                                        "t1": pull.t1.isoformat(),
-                                        "bronze_refs": list(interval_refs),
-                                    },
+                                    "details": details,
                                     "session_date": self.session_date,
                                     "config_hash": self.config_hash,
                                     "run_id": self.run_id,
                                 }
                             )
-                            st.cancel_at_wall.pop(key, None)
+
+                wall_upd = st.walls.on_snapshot(
+                    snap,
+                    ts=ts,
+                    exchange=exchange,
+                    floor=floor,
+                    ceiling=ceiling,
+                    config=cfg,
+                )
+                for key in wall_upd.newly_armed:
+                    st.cancel_at_wall[key] = 0
+                for key in wall_upd.dropped:
+                    st.cancel_at_wall.pop(key, None)
 
                 for side, emap in (
                     (BookSide.BID, attr.exec_bid),
@@ -568,9 +606,18 @@ class BookIntegrityModule:
             st.open_sweeps = still_open
 
         if equity and st.walls is not None and prev is None:
-            st.walls.on_snapshot(
+            wall_upd = st.walls.on_snapshot(
                 snap, ts=ts, exchange=exchange, floor=floor, ceiling=ceiling, config=cfg
             )
+            for key in wall_upd.newly_armed:
+                st.cancel_at_wall[key] = 0
+            for key in wall_upd.dropped:
+                st.cancel_at_wall.pop(key, None)
+
+        # Same-session level-size cold-start: ingest this snap for thresholds at u > t
+        if equity and st.walls is not None and st.walls.level_size_warmup:
+            seed = sum(ord(c) for c in symbol)
+            st.walls.ingest_level_sizes(snap_level_qtys(snap), rng_seed=seed)
 
         st.last_snap = snap
         st.last_ts = ts

@@ -29,6 +29,8 @@ def _params(**over: object) -> BookParams:
         trap_min_pulls=2,
         trap_cancel_z=3.0,
         cooldown_min=10.0,
+        level_size_min_points=5,
+        level_size_sample_cap=2000,
     )
     base.update(over)
     return BookParams(**base)  # type: ignore[arg-type]

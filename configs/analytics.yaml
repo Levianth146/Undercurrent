@@ -24,6 +24,9 @@ book:                    # FORMULAS §B
   wall_size_pct: 0.90
   # FORMULAS §B8: wall must appear in ≥ N consecutive accepted snapshots before t0 (anti-flicker)
   wall_min_snapshots: 2
+  # Level-size baseline cold-start: min sample before pct90; reservoir cap (memory bound)
+  level_size_min_points: 300
+  level_size_sample_cap: 2000
   pull_removed_frac: 0.8
   pull_max_seconds: 60
   trap_window_min: 5

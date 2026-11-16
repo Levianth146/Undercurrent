@@ -33,8 +33,8 @@ def _snap(
 
 def _run_once() -> str:
     analytics = _load_analytics()
-    # Rich level-size baseline so walls can arm if present
-    level_bl = [50.0] * 9 + [1000.0]
+    # Prior ≥5 sessions + ≥ min_points so walls can arm (not same-session warm-up)
+    level_bl = [50.0] * 299 + [1000.0]
     depth_bl = [float(i * 1_000_000) for i in range(1, 40)]
     mod = BookIntegrityModule(
         session_date=date(2026, 11, 16),
@@ -42,6 +42,7 @@ def _run_once() -> str:
         run_id="REPLAY-test",
         analytics=analytics,
         level_size_baseline=level_bl,
+        prior_level_size_sessions=5,
         depth_baseline=depth_bl,
         cancel_ratio_baseline_bid=[0.01] * 40,
         cancel_ratio_baseline_ask=[0.01] * 40,
