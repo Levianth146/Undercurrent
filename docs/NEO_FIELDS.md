@@ -21,12 +21,46 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 | WS trading stream | `/trading-stream/broker` — **NOT USED** (orders/assets; out of scope) | 6.1 ✅ |
 | WS auth | ⚠ **differs from docs**: send JWT in the **handshake header** `Authorization: Bearer <jwt>` (+ `x-device`, `x-devicetype`, `Origin: https://neoinvest.vpbanks.com.vn`). The documented `{"action":"auth"}` message gets **no reply**. | probe 2026-11-15 ✅ (variant D) |
 | WS subscribe | `{"type":"sub","channel":"<ch>","listId":[…]}` sent as **JSON text**; unsub: `"type":"unsub"` | 6.2 ✅ probe ✅ |
-| WS payload format | ⚠ **binary Apache Avro records, not JSON**. Frame = zigzag-varint `type_id`, then fields in documented order; nullable fields are unions (`0x00` = null, `0x02` = value); strings = zigzag length + UTF-8. `type_id 13` = `marketSession`. Other type ids and numeric field types (long vs double) 🔎 from weekday frames | probe 2026-11-15 ✅ |
-| Max symbols per `listId` / per connection | not documented (error `NEOINP000021` "max 10 stock codes" exists for some API) | 🔎 ⚠ test 30 at once vs batches of 10 |
+| WS payload format | ⚠ **binary Apache Avro records, not JSON**. Frame = **1 raw tag byte** (`0x03` stockInfo, `0x02` marketInfo, `0x0A` index-minute, `0x1A` marketSession; do **not** zigzag-decode it — `0x03` would read as −2), then fields. Most fields are unions: varint branch index (`0x00` null, `0x02` branch 1, `0x04` branch 2) + value; **the value type is fixed per (field, branch), not per message** (float32, double, zigzag long, string). Full per-field schema: §2.0 and `configs/neo_avro_schema.yaml` | ✅ live 2026-11-16 (137k frames, 0 decode failures) |
+| Max symbols per `listId` / per connection | not documented; **30 equities + 2 futures on one connection works** (all 32 keys streamed) | ✅ live 2026-11-16 |
 | Heartbeat / ping | not documented | 🔎 (rely on WS ping/pong; detect silence > 60 s in CONT) |
 | Error codes | `NEOINP000000` ok, `…401` unauthorized, `…403` forbidden, `…404`, `…500`, `…111` timeout, `…004` empty; auth fail `IABNOT001` | 7.2 ✅ |
 
 ## 2. WebSocket channels (market stream)
+
+### 2.0 Wire schema (decoded from live frames 2026-11-16, validated against REST snapshot at the same ms)
+
+**stockInfo** — tag `0x03`; field −1 `symbol` is a plain string (no union); then 39 union fields:
+
+| # | field | type (branch) | notes |
+|---|---|---|---|
+| 0 | ceilingPrice | double (1) | |
+| 1 | floorPrice | float32 (1) | |
+| 2 | refPrice | double (**2**) | branch 1 never seen |
+| 3,4 | bidPrice3, bidVol3 | float32 | |
+| 5,6 | bidPrice2, bidVol2 | float32 | |
+| 7,8 | bidPrice1, bidVol1 | **string**, float32 | `"21150.0"` / `"ATO"` / `"ATC"` |
+| 9,10 | closePrice, closeVol | float32 | closeVol = shares (equities) / contracts (futures) of the last match |
+| 11,12 | priceChange, percentPriceChange | float32 | |
+| 13,14 | askPrice1, askVol1 | **string**, float32 | |
+| 15–18 | askPrice2, askVol2, askPrice3, askVol3 | float32 | |
+| 19 | totalTradingVolume | long | cumulative |
+| 20 | totalTradingValue | double | cumulative, VND (futures: contracts × points × 100,000) |
+| 21 | averagePrice | double | |
+| 22–24 | openPrice, highPrice, lowPrice | float32 | |
+| 25,26 | foreignBuyVolume, foreignSellVolume | double | cumulative, **monotonic** ✅ |
+| 27,28 | foreignRemain, foreignRoom | long | equities only (null for futures) |
+| 29,30 | **totalAskQTTY, totalBidQTTY** | double | ⚠ ask before bid; futures only (null for equities) |
+| 31,32 | foreignBuyValue, foreignSellValue | double | ⚠ **not monotonic** (see §5.11) |
+| 33 | foreignNetValue | double | = 31 − 32 |
+| 34 | breakEvenPoint | float32 | 0 |
+| 35–38 | unknown | — | always null so far; keep raw |
+
+Float32 prices must be rounded to the tick (equities: integer VND; futures: 0.1) — e.g. `1859.5999755859375 → 1859.6`. Float32 volumes are exact up to 16,777,216 (max level volume seen: 3.3 M).
+
+**marketInfo** — tag `0x02`, all fields unions: 0 `dateString` (str), 1 `indexValue` (str), 2 `indexTime` (str `HH:MM:SS`), 3 `indexChange` (f32), 4 `indexPercentChange` (f32), 5–6 cumulative volume/value (long, 🔎 units), 7 `marketStatus` (str: `ATO`,`LO`…), 8–10 breadth (long, 🔎 zero in the morning sample), 11 `indexCode` (str), 12 index name (str), 13–16 unused. 🔎 confirm 5–10 with a full-day sample.
+
+**index-minute** — tag `0x0A` (probably `marketVolume`): 0 `indexCode`, 1 value (str), 2 time `HH:MM:55` (one per minute), 3 double, 4 float32 (🔎 volume / delta volume). Not needed by any module yet.
 
 | Channel | listId | Use in Undercurrent |
 |---|---|---|
@@ -34,7 +68,7 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 | `marketInfo` | VNINDEX, VN30, HNXINDEX, UPCOMINDEX, VNXALL, HNX30 | index value, breadth, `marketStatus`, `indexTime` |
 | `marketSession` | HOSE, HNX, UPCOM, FU, BOND | session phase + `time` (ISO) → `phase` column |
 | `marketVolume` | same as marketInfo | index cumulative + delta volume |
-| (futures) | `stockInfo` with KRX futures code (e.g. `41I1GB000`)? | 🔎 test on a weekday; fallback REST `fuStockDetail` |
+| (futures) | `stockInfo` with KRX futures code (`41I1GB000`, `41I1GC000`) | ✅ streamed on stockInfo (prices in index points, values in VND). REST `fuStockDetail` only for `openInterest` (null in stream) |
 
 ### 2.1 `stockInfo` → canonical (`mkt.quote_snapshot`, `flow.foreign_snapshot`)
 
@@ -46,19 +80,19 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 | `bidPrice1..3` / `bidVol1..3` | `bid_px_k` / `bid_qty_k` | VND / shares | | `"29750.0"` / 293000 | ⚠ `bidPrice1`,`askPrice1` are **strings**, may be `"ATO"`/`"ATC"` |
 | `askPrice1..3` / `askVol1..3` | `ask_px_k` / `ask_qty_k` | VND / shares | | `"29800.0"` / 4000 | same as above |
 | `closePrice` | `last_px` | VND | | 29800 | "giá khớp gần nhất" |
-| `closeVol` | `last_vol` | shares | | 200 | volume of last match 🔎 (lot or share? example 200 → shares) |
+| `closeVol` | `last_vol` | shares | | 200 | volume of last match, shares ✅ (HPG 1800 at 09:29) |
 | `openPrice` / `highPrice` / `lowPrice` / `averagePrice` | `open_px` / `high_px` / `low_px` / (avg) | VND | | 30000 / … / 29954 | |
 | `priceChange` / `percentPriceChange` | (derived, not stored) | VND / % | | -50 / -0.17 | |
 | `totalTradingVolume` | `cum_vol` | shares | **yes (intraday)** | 5736600 | |
 | `totalTradingValue` | `cum_val` | VND | **yes** | 171836675000 | |
 | `totalBidQTTY` / `totalAskQTTY` | (optional) | shares | | null | often null |
-| `foreignBuyVolume` / `foreignSellVolume` | `cum_buy_vol` / `cum_sell_vol` | shares | **yes** 🔎 | 58900 / 679962 | |
-| `foreignBuyValue` / `foreignSellValue` | `cum_buy_val` / `cum_sell_val` | VND | **yes** 🔎 | 1755220000 / 20262867600 | |
+| `foreignBuyVolume` / `foreignSellVolume` | `cum_buy_vol` / `cum_sell_vol` | shares | **yes** ✅ monotonic | 58900 / 679962 | primary source for Module A |
+| `foreignBuyValue` / `foreignSellValue` | `cum_buy_val` / `cum_sell_val` | VND | ⚠ **no** — oscillates | 1755220000 / 20262867600 | see §5.11; store, but derive flow value from volume deltas |
 | `foreignNetValue` | (check = buy − sell) | VND | yes | -18507647600 | DQ cross-check |
 | `foreignRemain` / `foreignRoom` | `room_remaining` / `room_total` | shares | | 2239929932 / 3760978268 | |
 | `breakEvenPoint` | — | | | 0 | CW only, ignore |
 
-🔎 **Full snapshot or partial update?** Docs show a full object; must confirm whether each message carries all fields or only changed ones. If partial → mapper must merge into last known state per symbol before writing a snapshot. ⚠ critical for Module B.
+✅ **Full snapshot, not partial** (live 2026-11-16): every frame carries all 39 fields, frame length per symbol is constant (HPG 1,286 of 1,300 frames = 182 B). No state merger needed. ⚠ ~70 % of equity frames are byte-identical to the previous frame of the same symbol → dedup in the mapper (bronze keeps all).
 
 ### 2.2 `marketInfo`
 
@@ -107,7 +141,7 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 ## 5. ⚠ Design implications (update specs/plans accordingly)
 1. **Event time.** `stockInfo` has no exchange timestamp. Use `recv_ts` (EC2 clock, chrony-synced) as `exchange_ts` for quotes/foreign, and record `ts_source='RECV'` in `quality_flags`/`meta`. Index/session channels have exchange times (`indexTime`, `time`) → `ts_source='EXCHANGE'`. Consequences: the `LATE` DQ check applies only to index/session; replay ordering uses `recv_ts` + `seq`; latency report measures index lag only.
 2. **Dedup.** Without exchange ts, identical consecutive payloads are true duplicates only if received within the same connection/seq neighbourhood: dedup key `(provider, symbol, payload_hash)` within a 2 s window; keep the first.
-3. **Partial vs full messages** (🔎): if partial, add a per-symbol state merger in the mapper; snapshots written only from merged full state.
+3. **Full messages** ✅: no merger. Dedup byte-identical consecutive frames per symbol (≈70 % of equity frames during the morning).
 4. **String prices** `bidPrice1/askPrice1` (`"29750.0"`, `"ATO"`, `"ATC"`): parse to Decimal; non-numeric → None + phase-aware flag (expected in ATO/ATC, `MALFORMED` otherwise).
 5. **Foreign flow is in the stream** → no REST polling needed for Module A; REST `stockDetail` only for gap fill after reconnect.
 6. **Token**: 3 h lifetime → at least 2 re-logins per trading day. Because WS auth is in the handshake header, a new token requires a **reconnect** (plan: reconnect at token refresh, outside burst periods, e.g. during lunch break).
@@ -115,6 +149,8 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 8. **Transport**: `wss://` only (confirmed). Never log the token or handshake headers.
 9. **Binary Avro decoding**: `providers/neo/avro.py` = schema-less decoder driven by per-`type_id` field lists taken from the docs (field order) + types confirmed from recorded frames. Bronze stores the **raw bytes base64-encoded** (`"b64"`) so decoding can be fixed and replayed later. Unknown `type_id` → keep raw, DQ `MALFORMED` (info), never drop.
 10. **Subscribe snapshot**: right after `sub`, the server pushes the current state (marketSession for HOSE/HNX/UPCOM/FU arrived immediately, even on Sunday). Treat the first frame per key after (re)connect as a snapshot.
+11. **Out-of-order / stale frames** ✅ observed: futures `totalTradingVolume` goes backwards for a few ms (`12624 → 12620` 4 ms later; 3,361 regressions on 41I1GB000 in 15 min). Equity `totalTradingVolume` and foreign *volumes* are monotonic; foreign *values* oscillate (FPT 2,413.9 M ↔ 2,409.1 M) because NEO recomputes them. Mapper rule: per symbol keep max cumulative volume; a frame with lower cumulative volume → DQ `STALE_REGRESS`, not used for flow deltas. Module A uses foreign volume deltas × matched price, not the value fields.
+12. **Health / peek** must use the raw tag byte (see §1). A wrong peek made the collector think the futures stream was missing and start REST polling `fuStockDetail` (`rest_snapshot`, reason `fut_stream_missing`) — harmless but wasteful.
 
 ## 6. SSI FastConnect Data (supplementary: history, reference, reconciliation)
 
@@ -160,18 +196,8 @@ Source: https://guide.ssi.com.vn/ssi-products/fastconnect-data/api-specs — rea
 | `TotalBuyTrade(Vol)` / `TotalSellTrade(Vol)` | `meta` | | |
 | `AveragePrice` | `meta` | VND | |
 
-### 6.3 `DailyIndex` / ssi-sdk `MarketIndexSummary` → index history
+### 6.3 `DailyIndex` → index history
 `IndexId`, `TradingDate`, `IndexValue`, `Change`, `RatioChange`, `TotalMatchVol`, `TotalMatchVal`, `TotalDealVol/Val`, `TotalVol/Val`, `Advances`, `Declines`, `NoChanges`, `Ceilings`, `Floors`, `TradingSession`.
-
-ssi-sdk 3 `get_index_summary_historical` returns `MarketIndexSummary` (no OHLC). Do **not** run equity OHLC or JUMP_EXCEEDS_BAND checks on index rows.
-
-| Field | Notes |
-|---|---|
-| `index_value` / `index_change` / `index_change_percent` | primary index series |
-| `total_match` / `total_match_value` | matched volume/value |
-| `total_buy_foreign` / `total_sell_foreign` (+ `_value`) | often **0** on index summaries — not usable for daily foreign NFV |
-| `net_purchases_foreign_value` / `net_purchases_foreign_volume` | **usable** foreign net on the index |
-| `total_prop_buy` / `total_prop_sell` (+ `_value`) | proprietary trading; present on index summary |
 
 ### 6.4 Reconciliation fields (FORMULAS §Q)
 | Check | NEO (last snapshot of session) | SSI `DailyStockPrice` |

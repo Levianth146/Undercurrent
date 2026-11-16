@@ -29,6 +29,8 @@ class CoverageTracker:
             return
         if is_future or key in self.expected_futures_keys:
             self.seen_futures_keys.add(key)
+            # Futures arriving on stockInfo → stream path; stop REST fallback.
+            self.futures_fallback_active = False
         if key in self.expected_equity_keys:
             self.seen_equity_keys.add(key)
 

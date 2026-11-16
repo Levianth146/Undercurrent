@@ -1,6 +1,6 @@
-# Raw first byte of the NEO binary frame (NOT zigzag-decoded).
-# Confirmed from bronze_sample/2026-11-16. Unknown → topic type_raw_<hex>.
+# NEO stream: first byte of every binary frame is a RAW tag (do NOT zigzag-decode).
+# Confirmed from live frames 2026-11-16. Unknown tags → topic type_raw_<hex>, keep raw bytes.
 0x03: stockInfo
 0x02: marketInfo
-0x0A: indexTick   # tentative
+0x0A: indexMinute      # tentative: probably the marketVolume channel (one frame per index per minute)
 0x1A: marketSession

@@ -1,0 +1,56 @@
+# Per-field wire schema for NEO binary frames (see docs/NEO_FIELDS.md §2.0).
+# Each field: name + {branch_index: type}. Branch 0 is always null. Types: f32, f64, long, str.
+# A branch not listed here → DQ MALFORMED for that frame, keep raw in bronze.
+stockInfo:
+  tag: 0x03
+  head: [{name: symbol, type: str}]          # plain string, not a union
+  fields:
+    - {name: ceilingPrice,       branches: {1: f64}}
+    - {name: floorPrice,         branches: {1: f32}}
+    - {name: refPrice,           branches: {2: f64}}
+    - {name: bidPrice3,          branches: {1: f32}}
+    - {name: bidVol3,            branches: {1: f32}}
+    - {name: bidPrice2,          branches: {1: f32}}
+    - {name: bidVol2,            branches: {1: f32}}
+    - {name: bidPrice1,          branches: {1: str}}
+    - {name: bidVol1,            branches: {1: f32}}
+    - {name: closePrice,         branches: {1: f32}}
+    - {name: closeVol,           branches: {1: f32}}
+    - {name: priceChange,        branches: {1: f32}}
+    - {name: percentPriceChange, branches: {1: f32}}
+    - {name: askPrice1,          branches: {1: str}}
+    - {name: askVol1,            branches: {1: f32}}
+    - {name: askPrice2,          branches: {1: f32}}
+    - {name: askVol2,            branches: {1: f32}}
+    - {name: askPrice3,          branches: {1: f32}}
+    - {name: askVol3,            branches: {1: f32}}
+    - {name: totalTradingVolume, branches: {1: long}}
+    - {name: totalTradingValue,  branches: {1: f64}}
+    - {name: averagePrice,       branches: {1: f64}}
+    - {name: openPrice,          branches: {1: f32}}
+    - {name: highPrice,          branches: {1: f32}}
+    - {name: lowPrice,           branches: {1: f32}}
+    - {name: foreignBuyVolume,   branches: {1: f64}}
+    - {name: foreignSellVolume,  branches: {1: f64}}
+    - {name: foreignRemain,      branches: {1: long}}
+    - {name: foreignRoom,        branches: {1: long}}
+    - {name: totalAskQTTY,       branches: {1: f64}}
+    - {name: totalBidQTTY,       branches: {1: f64}}
+    - {name: foreignBuyValue,    branches: {1: f64}}
+    - {name: foreignSellValue,   branches: {1: f64}}
+    - {name: foreignNetValue,    branches: {1: f64}}
+    - {name: breakEvenPoint,     branches: {1: f32}}
+    - {name: unknown35,          branches: {}}
+    - {name: unknown36,          branches: {}}
+    - {name: unknown37,          branches: {}}
+    - {name: unknown38,          branches: {}}
+marketSession:
+  tag: 0x1A
+  head: []
+  fields:
+    - {name: marketCode,       branches: {1: str}}
+    - {name: rawMarketCode,    branches: {1: str}}
+    - {name: marketStatus,     branches: {1: str}}
+    - {name: rawMarketStatus,  branches: {1: str}}
+    - {name: time,             branches: {1: str}}
+# marketInfo / indexMinute: tentative, see NEO_FIELDS §2.0 — finalize after a full-day sample.
