@@ -3,12 +3,37 @@
 from __future__ import annotations
 
 import json
+from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
 FuturesPath = Literal["stream", "rest_fallback", "unknown"]
+
+
+class RollingMsgRate:
+    """Rolling message rate from recv timestamps (default 60 s window → per-minute)."""
+
+    def __init__(self, window_sec: float = 60.0) -> None:
+        self.window_sec = window_sec
+        self._recv_ts: deque[float] = deque()
+
+    def note(self, now: datetime) -> None:
+        t = now.timestamp()
+        self._recv_ts.append(t)
+        self._prune(t)
+
+    def rate_per_min(self, now: datetime) -> float:
+        t = now.timestamp()
+        self._prune(t)
+        # Count in window, scale to messages/minute (window_sec=60 → equals count).
+        return len(self._recv_ts) * (60.0 / self.window_sec)
+
+    def _prune(self, now_ts: float) -> None:
+        cutoff = now_ts - self.window_sec
+        while self._recv_ts and self._recv_ts[0] < cutoff:
+            self._recv_ts.popleft()
 
 
 @dataclass

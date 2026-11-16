@@ -18,7 +18,11 @@ from undercurrent.collector.bronze_models import BronzeFrameRecord
 from undercurrent.collector.bronze_writer import BronzeWriter
 from undercurrent.collector.coverage import CoverageTracker
 from undercurrent.collector.dq_sink import DqIssue, DqSink
-from undercurrent.collector.health import CollectorHealthSnapshot, HealthPublisher
+from undercurrent.collector.health import (
+    CollectorHealthSnapshot,
+    HealthPublisher,
+    RollingMsgRate,
+)
 from undercurrent.collector.rate_limiter import AsyncTokenBucket
 from undercurrent.collector.session_phase import SessionPhaseBook
 from undercurrent.collector.universe import (
@@ -295,8 +299,7 @@ class CollectorApp:
         self.session: ProviderSession | None = None
         self.universe: WatchedUniverse | None = None
         self.last_recv: datetime | None = None
-        self.msg_count = 0
-        self.msg_window_start = now_hcm()
+        self.msg_rate = RollingMsgRate(window_sec=60.0)
         self.auth_ok = False
         self.streaming = False
         self._disconnect_started: datetime | None = None
@@ -630,8 +633,7 @@ class CollectorApp:
         ts = now_hcm()
         if frame.kind == "text":
             record_text_frame(self.writer, conn_id=conn_id, text=str(frame.data), recv_ts=ts)
-            self.last_recv = ts
-            self.msg_count += 1
+            self._note_recv(ts)
             # marketSession LO text? usually binary; still try JSON status
             try:
                 import json
@@ -698,8 +700,11 @@ class CollectorApp:
                 self.universe and peek.key in set(self.universe.futures_codes)
             )
             self.coverage.note_key(peek.key, is_future=is_fut)
+        self._note_recv(ts)
+
+    def _note_recv(self, ts: datetime) -> None:
         self.last_recv = ts
-        self.msg_count += 1
+        self.msg_rate.note(ts)
 
     async def _coverage_tick(
         self, stream: NeoStreamClient, rest: NeoRestClient, conn_id: str
@@ -769,13 +774,12 @@ class CollectorApp:
 
     def _publish_health(self) -> None:
         now = now_hcm()
-        elapsed = max((now - self.msg_window_start).total_seconds(), 1e-6)
         snap = CollectorHealthSnapshot(
             ts=now,
             auth_ok=self.auth_ok,
             streaming=self.streaming,
             last_recv_ts=self.last_recv,
-            msg_per_min=self.msg_count / elapsed * 60.0,
+            msg_per_min=self.msg_rate.rate_per_min(now),
             equity_coverage_pct=self.coverage.equity_coverage_pct(),
             futures_path=(
                 "rest_fallback"
