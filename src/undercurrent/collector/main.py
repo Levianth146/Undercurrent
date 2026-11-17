@@ -44,18 +44,11 @@ from undercurrent.providers.neo.stream import (
     WsFrame,
     build_stock_info_batches,
 )
+from undercurrent.providers.neo.topics import load_type_id_map
 
 log = get_logger("collector")
 
 LoginFn = Callable[..., Awaitable[ProviderSession]]
-
-
-def load_type_id_map(path: str) -> dict[int, str]:
-    p = Path(path)
-    if not p.exists():
-        return {}
-    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    return {int(k): str(v) for k, v in raw.items()}
 
 
 def load_universe_config(path: str) -> dict[str, Any]:

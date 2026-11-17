@@ -148,15 +148,17 @@ def _snaps_from_bronze(
     """Decode bronze quotes for ``symbol`` in [t0−pad, t1+pad]."""
     from undercurrent.providers.neo.decode import DecodeSuccess, decode_frame
     from undercurrent.providers.neo.mapper import map_stock_info_quote
+    from undercurrent.providers.neo.topics import stock_info_bronze_topics
     from undercurrent.store.bronze_reader import iter_bronze_merged
 
+    stock_topics = stock_info_bronze_topics()
     lo = t0 - timedelta(seconds=pad_sec)
     hi = t1 + timedelta(seconds=pad_sec)
     out: list[dict[str, Any]] = []
     if not bronze_root.is_dir():
         return out
     for rec in iter_bronze_merged(bronze_root, session_date, provider="NEO"):
-        if rec.topic != "type-2":
+        if rec.topic not in stock_topics:
             continue
         rts = rec.recv_ts
         if rts is None:
@@ -166,6 +168,7 @@ def _snaps_from_bronze(
         if rts < lo - timedelta(seconds=2) or rts > hi + timedelta(seconds=2):
             continue
         result = decode_frame(bytes(rec.payload))
+        # Decoder emits the canonical Avro name ("stockInfo") regardless of bronze topic
         if not isinstance(result, DecodeSuccess) or result.topic != "stockInfo":
             continue
         if str(result.fields.get("symbol") or "") != symbol:

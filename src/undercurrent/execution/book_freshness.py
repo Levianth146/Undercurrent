@@ -13,6 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from undercurrent.providers.neo.peek import STOCK_INFO, peek_frame
+from undercurrent.providers.neo.topics import stock_info_bronze_topics
 from undercurrent.store.bronze_reader import (
     _iter_file_records,
     iter_bronze_files,
@@ -89,21 +90,26 @@ def as_of_in_disconnect(
     return False
 
 
-def _type2_paths_upto(bronze_root: Path, session_date: str, as_of: datetime) -> list[Path]:
+def _stock_info_paths_upto(
+    bronze_root: Path, session_date: str, as_of: datetime
+) -> list[Path]:
+    """Bronze files whose prefix is a stockInfo topic (canonical or legacy)."""
     local = as_of.astimezone(HCM) if as_of.tzinfo else as_of.replace(tzinfo=HCM)
     neo = bronze_root / session_date / "NEO"
+    prefixes = sorted(stock_info_bronze_topics())
     paths: list[Path] = []
     if neo.is_dir():
         for hour in range(8, local.hour + 1):
-            p = neo / f"type-2-{hour:02d}.jsonl.zst"
-            if p.is_file():
-                paths.append(p)
+            for pref in prefixes:
+                p = neo / f"{pref}-{hour:02d}.jsonl.zst"
+                if p.is_file():
+                    paths.append(p)
     if paths:
         return paths
     return [
         p
         for p in iter_bronze_files(bronze_root, session_date, "NEO")
-        if p.name.startswith("type-2-")
+        if any(p.name.startswith(f"{pref}-") for pref in prefixes)
     ]
 
 
@@ -149,8 +155,11 @@ def load_session_feed(
     in_disc = as_of_in_disconnect(as_of, intervals)
 
     if bronze_root.is_dir():
-        for path in _type2_paths_upto(bronze_root, session_date, as_of):
+        stock_topics = stock_info_bronze_topics()
+        for path in _stock_info_paths_upto(bronze_root, session_date, as_of):
             for rec in _iter_file_records(path):
+                if rec.topic not in stock_topics:
+                    continue
                 rts = rec.recv_ts
                 if rts.tzinfo is None:
                     rts = rts.replace(tzinfo=HCM)
