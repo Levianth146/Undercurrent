@@ -158,16 +158,25 @@ Reference data: latest **accepted** equity snapshot ≤ `as_of` (F002/F005 path:
 - §C7 Output contract: `{Q, Q_vis, pct_vis, VWAP_vis, cost_vis_bps, impact_bps:[lo,hi], cost_vnd:[lo,hi], minutes|days, flags[], checks[], inputs_echo, data_as_of, source:"NEO"}`.
 
 ## §S Simulation & TCA
-- §S1 Sim fills (taker, no queue model): for each subsequent snapshot interval (t−1, t] after `arrival_ts`: `fill_t = min(Q_rem, ρ·ΔV_market_t, visible qty at prices within limit)`, priced by walking the book at t−1. Stop at session end or Q filled.
+- §S1 Sim fills (taker, no queue model), equities only, CONT phases only (paused over lunch; no ATO/ATC fills), on the accepted stream (dedup, STALE_REGRESS, STALE_BOOK excluded). For each interval (t−1, t] after `arrival_ts`, with `ΔV_market_t = Δcum_vol ≥ 0`:
+  - Participation: user orders on a symbol share one budget `B_t = ρ_portfolio·ΔV_market_t` (limits.yaml), allocated by (`arrival_ts`, `order_id`); each order also capped by its own `ρ·ΔV_market_t`. Each `research_mode` order has its own full `ρ·ΔV_market_t`.
+  - Liquidity: walk the opposite side of the §B5 virtual book at t−1 within limit and band (never above ceiling for BUY / below floor for SELL). User orders on a symbol share and deplete one virtual book; each `research_mode` order uses an isolated copy.
+  - Phantom guard: at level p the fillable qty ≤ the part of `q_{t−1}(p)` that is still present at t or was executed by the market at p in (t−1, t]; the refused remainder is `PHANTOM_REFUSED` (reported per order).
+  - `fill_t = min(Q_rem, participation allowance, guarded walk qty)`. Stop when filled or at the last CONT snapshot → `PARTIAL_EOD`.
+- §S1a Gate: user orders become WORKING only if F006 overall ∈ {PASS, WARN}; REJECT → `REJECTED` (F006 result stored, no fills). `research_mode` batch orders bypass the gate, store `gate_overall`, and never touch the simulated portfolio.
+- §S1b Reserves (user orders): `P̂_hi = mid_dec · (1 + s·I_hi/1e4)` (same as §C4; I_hi already includes half the spread). BUY reserve at submit `R = Q · P̂_hi · (1 + fee_rate)`; SELL reserve = Q from settled qty. On each fill: BUY `cash −= notional_fill + fee_fill`, SELL `cash += notional_fill − fee_fill − tax_fill`; reserve shrinks pro rata `R·(1 − Q_filled/Q)`; bought qty is unsettled until T+2 on the trading calendar. Terminal (FILLED/PARTIAL_EOD/CANCELLED) releases the rest. F006 views: `available_cash = cash − Σ open BUY reserves`, `sellable = settled_qty − Σ open SELL reserves`.
+- §S1c `SELF_CROSS` (added to §C6): REJECT if a WORKING user order on the opposite side exists for the same symbol.
 - §S2 Fees: `fee = rate_side · notional` (configs/fees.yaml; sell tax 0.1% applied to SELL notional). Values configurable; cite source in README.
 - §S3 TCA: `P_dec` = mid at decision; `P_arr` = mid at arrival; `P_exec` = fill VWAP.
   `IS_bps = s·(P_exec − P_dec)/P_dec·1e4`; `Delay_bps = s·(P_arr − P_dec)/P_dec·1e4`; `Arrival_bps = s·(P_exec − P_arr)/P_arr·1e4`; `Fee_bps = fee/notional·1e4`; `Opp_bps = s·(P_end − P_dec)/P_dec · Q_unfilled/Q · 1e4` (Perold 1988).
 - §S4 Forecast accuracy: `err = IS_bps_realized − mid(I_lo, I_hi)`; report MAE, bias, coverage `P(I_lo ≤ IS ≤ I_hi)`.
+  - Primary table by participation `Q·P_ref/ADV20_vnd`: [0,1%), [1,5%), [5,10%), [10,25%), [25%,∞); secondary by notional (bn VND): [0.5,2), [2,5), [5,10), [10,20]; both also split by `gate_overall`. Notionals sampled log-uniform over 0.5–20 bn at random CONT times with a fixed seed; cells with n < 20 marked insufficient; fewer than 5 sessions → whole table PRELIMINARY.
+  - Known bias: replay is open-loop (the simulated order does not move later prices), so realized IS lacks permanent impact and is biased low relative to the square-root forecast.
 
 ## §R Portfolio risk
 - `NAV = cash + Σ q_i·P_i`; `w_i = q_i·P_i/NAV`; `HHI = Σ w_i²`; `TopK = sum of K largest w_i`.
 - `LD_i = |q_i|·P_i / (ρ·ADV20_vnd_i)`; portfolio `max LD`, `Σ|w_i|·LD_i`.
-- `β_i` = OLS slope of daily log returns on VN30 (or VNINDEX), 120 sessions from SSI; stress `ΔNAV = Σ q_i·P_i·β_i·shock`, shocks −5/−10/−15%; liquidity stress: spread ×2 → extra exit cost `Σ |q_i|·P_i·spread_bps_i/2/1e4`.
+- `β_i` = OLS slope of daily log returns (adjusted closes) on VN30 index returns (`ref.daily_bar` index_value), target 120 sessions from SSI; fewer than 60 usable pairs → `β = 1`, flag `BETA_DEFAULT`; 60–119 → estimate with flag `BETA_SHORT`; stress `ΔNAV = Σ q_i·P_i·β_i·shock`, shocks −5/−10/−15%; liquidity stress: spread ×2 → extra exit cost `Σ |q_i|·P_i·spread_bps_i/2/1e4`.
 
 ## §Q Reconciliation NEO ↔ SSI
 Per symbol per session: close, total volume, total value, foreign buy/sell value. `dev_rel = |x_NEO − x_SSI| / max(|x_SSI|, ε)`. Tolerances (configs): price 0 ticks, volume 0.5%, value 0.5%, foreign 2%. Per-minute: cumulative volume at minute end, tolerance 1% (timestamp alignment ±1 bar). Results to `ops.recon_result`; NEO always kept as primary.

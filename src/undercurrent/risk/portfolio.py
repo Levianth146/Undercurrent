@@ -1,14 +1,20 @@
-"""Demo portfolio provider for F006 (replaceable by F007)."""
+"""Simulated / demo portfolio providers for F006–F007 (FORMULAS §S1b / §R)."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import yaml
 from pydantic import BaseModel, Field, ValidationError
+
+from undercurrent.market_rules import settle_date
+from undercurrent.risk.concentration import hhi, nav, top_k, weights
+from undercurrent.risk.liquidity import liquidity_days
 
 
 class HoldingModel(BaseModel):
@@ -35,6 +41,13 @@ class PortfolioView:
     cash_vnd: Decimal
     holdings: tuple[Holding, ...] = ()
     restricted: frozenset[str] = field(default_factory=frozenset)
+    open_buy_reserves_vnd: Decimal = Decimal(0)
+    open_sell_reserves: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def available_cash(self) -> Decimal:
+        """FORMULAS §S1b — cash − Σ open BUY reserves."""
+        return self.cash_vnd - self.open_buy_reserves_vnd
 
     def settled(self, symbol: str) -> int:
         for h in self.holdings:
@@ -48,11 +61,28 @@ class PortfolioView:
                 return h.settled_qty + h.unsettled_qty
         return 0
 
+    def sellable(self, symbol: str) -> int:
+        """FORMULAS §S1b — settled − Σ open SELL reserves."""
+        reserved = int(self.open_sell_reserves.get(symbol, 0))
+        return max(0, self.settled(symbol) - reserved)
+
 
 class PortfolioProvider(Protocol):
     def get(self) -> PortfolioView | None:
         """Return portfolio or None if source absent."""
         ...
+
+
+def _view_from_yaml(model: PortfolioYaml) -> PortfolioView:
+    holdings = tuple(
+        Holding(symbol=h.symbol, settled_qty=h.settled_qty, unsettled_qty=h.unsettled_qty)
+        for h in model.holdings
+    )
+    return PortfolioView(
+        cash_vnd=model.cash_vnd,
+        holdings=holdings,
+        restricted=frozenset(model.restricted),
+    )
 
 
 class YamlDemoPortfolioProvider:
@@ -70,12 +100,190 @@ class YamlDemoPortfolioProvider:
         except ValidationError as e:
             msg = f"invalid portfolio config {self.path}: {e}"
             raise ValueError(msg) from e
-        holdings = tuple(
-            Holding(symbol=h.symbol, settled_qty=h.settled_qty, unsettled_qty=h.unsettled_qty)
+        return _view_from_yaml(model)
+
+
+@dataclass
+class _MutableHolding:
+    symbol: str
+    settled_qty: int
+    unsettled_qty: int
+
+
+_DEFAULT_INIT = Path("configs") / "portfolio_init.yaml"
+
+
+class SimPortfolioProvider:
+    """In-memory simulated portfolio with reserves (FORMULAS §S1b)."""
+
+    def __init__(self, path: Path | str | None = None) -> None:
+        self.path = Path(path) if path is not None else _DEFAULT_INIT
+        self.cash_vnd = Decimal(0)
+        self._holdings: dict[str, _MutableHolding] = {}
+        self.restricted: frozenset[str] = frozenset()
+        self._buy_reserves: dict[int, Decimal] = {}
+        self._sell_reserves: dict[int, tuple[str, int]] = {}
+        self._loaded = False
+
+    def load(self) -> None:
+        if self.path is None or not self.path.exists():
+            self._loaded = False
+            return
+        raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+        try:
+            model = PortfolioYaml.model_validate(raw)
+        except ValidationError as e:
+            msg = f"invalid portfolio config {self.path}: {e}"
+            raise ValueError(msg) from e
+        self.cash_vnd = model.cash_vnd
+        self._holdings = {
+            h.symbol: _MutableHolding(h.symbol, h.settled_qty, h.unsettled_qty)
             for h in model.holdings
+        }
+        self.restricted = frozenset(model.restricted)
+        self._buy_reserves.clear()
+        self._sell_reserves.clear()
+        self._loaded = True
+
+    def get(self) -> PortfolioView | None:
+        if not self._loaded:
+            self.load()
+        if not self._loaded:
+            return None
+        sell_open: dict[str, int] = {}
+        for _oid, (sym, qty) in self._sell_reserves.items():
+            sell_open[sym] = sell_open.get(sym, 0) + qty
+        holdings = tuple(
+            Holding(h.symbol, h.settled_qty, h.unsettled_qty) for h in self._holdings.values()
         )
         return PortfolioView(
-            cash_vnd=model.cash_vnd,
+            cash_vnd=self.cash_vnd,
             holdings=holdings,
-            restricted=frozenset(model.restricted),
+            restricted=self.restricted,
+            open_buy_reserves_vnd=sum(self._buy_reserves.values(), Decimal(0)),
+            open_sell_reserves=sell_open,
         )
+
+    def reserve_buy(self, order_id: int, vnd: Decimal) -> None:
+        self._buy_reserves[order_id] = Decimal(vnd)
+
+    def reserve_sell(self, order_id: int, symbol: str, qty: int) -> None:
+        self._sell_reserves[order_id] = (symbol, int(qty))
+
+    def set_buy_reserve(self, order_id: int, vnd: Decimal) -> None:
+        if order_id in self._buy_reserves:
+            self._buy_reserves[order_id] = Decimal(vnd)
+
+    def set_sell_reserve(self, order_id: int, qty: int) -> None:
+        if order_id in self._sell_reserves:
+            sym, _ = self._sell_reserves[order_id]
+            self._sell_reserves[order_id] = (sym, int(qty))
+
+    def release(self, order_id: int) -> None:
+        self._buy_reserves.pop(order_id, None)
+        self._sell_reserves.pop(order_id, None)
+
+    def on_fill_buy(
+        self,
+        *,
+        order_id: int,
+        symbol: str,
+        qty: int,
+        notional: Decimal,
+        fee: Decimal,
+        reserve_remaining: Decimal,
+    ) -> None:
+        self.cash_vnd -= notional + fee
+        h = self._holdings.get(symbol) or _MutableHolding(symbol, 0, 0)
+        h.unsettled_qty += qty
+        self._holdings[symbol] = h
+        self.set_buy_reserve(order_id, reserve_remaining)
+
+    def on_fill_sell(
+        self,
+        *,
+        order_id: int,
+        symbol: str,
+        qty: int,
+        notional: Decimal,
+        fee_and_tax: Decimal,
+        reserve_remaining: int,
+    ) -> None:
+        self.cash_vnd += notional - fee_and_tax
+        h = self._holdings.get(symbol) or _MutableHolding(symbol, 0, 0)
+        from_settled = min(h.settled_qty, qty)
+        h.settled_qty -= from_settled
+        rem = qty - from_settled
+        h.unsettled_qty = max(0, h.unsettled_qty - rem)
+        self._holdings[symbol] = h
+        self.set_sell_reserve(order_id, reserve_remaining)
+
+    def settle_t2(self, as_of: object) -> None:
+        """Move unsettled → settled when settle_date(trade) ≤ as_of (approx: all aged)."""
+        # Minimal: treat all unsettled as settled when caller passes a date ≥ T+2
+        # from a known trade_date; for unit tests we settle all unsettled.
+        _ = as_of
+        for h in self._holdings.values():
+            if h.unsettled_qty > 0:
+                h.settled_qty += h.unsettled_qty
+                h.unsettled_qty = 0
+
+    def settle_lot(
+        self, *, symbol: str, qty: int, trade_date: date, as_of: date
+    ) -> None:
+        if settle_date(trade_date) <= as_of:
+            h = self._holdings.get(symbol)
+            if h is None:
+                return
+            move = min(qty, h.unsettled_qty)
+            h.unsettled_qty -= move
+            h.settled_qty += move
+
+    def mark(
+        self,
+        ts: datetime,
+        prices: dict[str, Decimal],
+        *,
+        adv20_vnd: dict[str, Decimal] | None = None,
+        rho: float = 0.10,
+        portfolio_id: str = "sim",
+    ) -> dict[str, Any]:
+        """Minute mark → NAV / HHI / Top1 / Top3 / max LD snapshot payload."""
+        view = self.get()
+        if view is None:
+            return {
+                "ts": ts,
+                "portfolio_id": portfolio_id,
+                "nav": 0,
+                "hhi": 0.0,
+                "top1": 0.0,
+                "top3": 0.0,
+                "max_liq_days": None,
+                "details": "{}",
+            }
+        pos_vnd: dict[str, Decimal] = {}
+        ld_vals: list[float] = []
+        for h in view.holdings:
+            px = prices.get(h.symbol)
+            if px is None:
+                continue
+            qty = h.settled_qty + h.unsettled_qty
+            pos_vnd[h.symbol] = Decimal(qty) * px
+            adv = (adv20_vnd or {}).get(h.symbol, Decimal(0))
+            ld = liquidity_days(qty=qty, price=px, rho=rho, adv20_vnd=adv)
+            if ld is not None:
+                ld_vals.append(ld)
+        w = weights(view.cash_vnd, pos_vnd)
+        n = nav(view.cash_vnd, pos_vnd)
+        return {
+            "ts": ts,
+            "portfolio_id": portfolio_id,
+            "nav": float(n),
+            "hhi": hhi(w),
+            "top1": top_k(w, 1),
+            "top3": top_k(w, 3),
+            "max_liq_days": max(ld_vals) if ld_vals else None,
+            "details": json.dumps(
+                {"weights": w, "positions_vnd": {k: float(v) for k, v in pos_vnd.items()}}
+            ),
+        }

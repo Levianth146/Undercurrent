@@ -16,6 +16,7 @@ from undercurrent.risk.portfolio import Holding, PortfolioView
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 NAMES = {
+    "SELF_CROSS",
     "ORDER_NOTIONAL_MAX",
     "PARTICIPATION_ADV",
     "POST_TRADE_WEIGHT",

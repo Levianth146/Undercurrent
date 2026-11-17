@@ -1,0 +1,14 @@
+# Fictional initial simulated portfolio for F007 (no real account data).
+cash_vnd: 50000000000
+holdings:
+  - symbol: VIC
+    settled_qty: 10000
+    unsettled_qty: 0
+  - symbol: VNM
+    settled_qty: 5000
+    unsettled_qty: 1000
+  - symbol: HPG
+    settled_qty: 20000
+    unsettled_qty: 0
+restricted:
+  - FLC

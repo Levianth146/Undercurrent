@@ -43,6 +43,7 @@ class WarnReject(BaseModel):
 
 class LimitsConfig(BaseModel):
     participation_rate: float = 0.10
+    rho_portfolio: float = 0.10  # FORMULAS ρ_portfolio — shared user budget
     order_notional_max_vnd: WarnReject
     participation_adv: WarnReject
     post_trade_weight: WarnReject
@@ -297,9 +298,20 @@ def run_limit_gate(
     portfolio: PortfolioView | None,
     adv20_vnd: Decimal | None,
     mid: Decimal,
+    opposite_working: bool = False,
 ) -> list[LimitCheck]:
-    """FORMULAS §C6 — including DATA_QUALITY and PORTFOLIO_MISSING."""
+    """FORMULAS §C6 — including DATA_QUALITY, SELF_CROSS (§S1c), PORTFOLIO_MISSING."""
     checks: list[LimitCheck] = []
+    # SELF_CROSS — FORMULAS §S1c (added to §C6)
+    checks.append(
+        _check(
+            "SELF_CROSS",
+            "REJECT" if opposite_working else "PASS",
+            opposite_working,
+            False,
+            "opposite-side WORKING user order" if opposite_working else "no opposite WORKING",
+        )
+    )
     n_meas = float(notional)
     sev = _wr(n_meas, limits.order_notional_max_vnd)
     checks.append(
@@ -393,22 +405,29 @@ def run_limit_gate(
     fee = fees.buy_fee_rate if side == "BUY" else fees.sell_fee_rate + fees.sell_tax_rate
     if side == "BUY":
         need = Q * p_hat * (Decimal(1) + Decimal(str(fee)))
-        ok = portfolio.cash_vnd >= need
+        avail = portfolio.available_cash
+        ok = avail >= need
         checks.append(
             _check(
                 "CASH",
                 "PASS" if ok else "REJECT",
-                float(portfolio.cash_vnd),
+                float(avail),
                 float(need),
-                "cash vs Q·P̂·(1+fee)",
+                "available_cash vs Q·P̂·(1+fee)",
             )
         )
         checks.append(_check("SELLABLE", "PASS", None, None, "N/A for BUY"))
     else:
-        settled = portfolio.settled(symbol)
-        ok = settled >= Q
+        sellable = portfolio.sellable(symbol)
+        ok = sellable >= Q
         checks.append(
-            _check("SELLABLE", "PASS" if ok else "REJECT", settled, Q, "settled T+2 qty")
+            _check(
+                "SELLABLE",
+                "PASS" if ok else "REJECT",
+                sellable,
+                Q,
+                "sellable = settled − reserved",
+            )
         )
         checks.append(_check("CASH", "PASS", float(portfolio.cash_vnd), None, "N/A for SELL"))
 
@@ -501,6 +520,7 @@ def pretrade(
     portfolio_id: str = "none",
     universe: Sequence[str] | None = None,
     is_future: bool | None = None,
+    opposite_working: bool = False,
 ) -> PretradeResult:
     """Pure pretrade of (inputs, state ≤ as_of, configs). FORMULAS §C."""
     validate_request(
@@ -654,6 +674,7 @@ def pretrade(
         portfolio=portfolio,
         adv20_vnd=adv20_vnd,
         mid=mid,
+        opposite_working=opposite_working,
     )
     overall = _worst(checks)
 
@@ -769,8 +790,11 @@ def record(
 
 def default_paths() -> tuple[Path, Path, Path]:
     root = Path(__file__).resolve().parents[3]
+    init = root / "configs" / "portfolio_init.yaml"
+    demo = root / "configs" / "portfolio_demo.yaml"
+    port = init if init.exists() else demo
     return (
         root / "configs" / "limits.yaml",
         root / "configs" / "fees.yaml",
-        root / "configs" / "portfolio_demo.yaml",
+        port,
     )

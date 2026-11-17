@@ -10,4 +10,6 @@
 - Impact model: square-root law with literature κ range, not calibrated on own executions; visible-book walk only covers 3 levels.
 - Pre-trade EV(slot): when fewer than 5 prior F003 sessions exist for a symbol, schedule uses a **flat** ADV20/225 profile (`FLAT_PROFILE`); real intraday volume is U-shaped (F013 may later backfill SSI 1-minute volumes).
 - Simulation: taker-only fills, no queue position, no market reaction to our own simulated orders.
+- Open-loop TCA bias (FORMULAS §S4): replay does not move later market prices, so realized IS lacks permanent impact and is biased **low** vs the square-root forecast (which includes it). Virtual-book depletion is the only feedback modelled; accuracy tables must label coverage/bias with this caveat.
+- Fees/taxes: `configs/fees.yaml` rates are placeholders citing the VPBankS NEO retail schedule shape (broker fee + SELL tax 0.1%); replace with the published schedule before non-demo use.
 - Not investment advice; no real orders are ever placed.

@@ -43,6 +43,7 @@ undercurrent-foreign-report = "undercurrent.analytics.foreign_report:main"
 undercurrent-book-report = "undercurrent.analytics.book_report:main"
 undercurrent-book-inspect = "undercurrent.analytics.book_inspect:main"
 undercurrent-pretrade = "undercurrent.execution.cli:main"
+undercurrent-batch-eval = "undercurrent.execution.batch_eval:main"
 
 [build-system]
 requires = ["hatchling"]

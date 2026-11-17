@@ -211,7 +211,11 @@ CREATE TABLE exec.sim_order (
     pretrade JSONB NOT NULL,                       -- full FORMULAS §C7 output (forecast)
     tca JSONB,                                     -- FORMULAS §S3 when done
     run_id TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    is_simulated BOOLEAN NOT NULL DEFAULT TRUE CHECK (is_simulated)
+    is_simulated BOOLEAN NOT NULL DEFAULT TRUE CHECK (is_simulated),
+    research_mode BOOLEAN NOT NULL DEFAULT FALSE,
+    gate_overall TEXT NULL,
+    reserve_cash_vnd NUMERIC(22,2) NULL,
+    reserve_qty BIGINT NULL
 );
 CREATE TABLE exec.sim_fill (
     fill_id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES exec.sim_order,

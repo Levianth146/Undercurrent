@@ -901,3 +901,82 @@ def fetch_thin_and_tau(
     thin = bool(thin_row and thin_row[0] is not None and float(thin_row[0]) >= 0.5)
     tau = float(tau_row[0]) if tau_row and tau_row[0] is not None else None
     return thin, tau
+
+
+def insert_sim_order(conn: Connection, row: dict[str, Any]) -> int:
+    """Insert exec.sim_order; returns order_id. F007 stub."""
+    res = conn.execute(
+        text(
+            """
+            INSERT INTO exec.sim_order (
+                portfolio_id, symbol, side, qty, limit_px, participation,
+                decision_ts, arrival_ts, status, pretrade, tca, run_id,
+                is_simulated, research_mode, gate_overall,
+                reserve_cash_vnd, reserve_qty
+            ) VALUES (
+                :portfolio_id, :symbol, :side, :qty, :limit_px, :participation,
+                :decision_ts, :arrival_ts, :status, CAST(:pretrade AS jsonb),
+                CAST(:tca AS jsonb), :run_id, TRUE, :research_mode, :gate_overall,
+                :reserve_cash_vnd, :reserve_qty
+            ) RETURNING order_id
+            """
+        ),
+        row,
+    )
+    return int(res.scalar_one())
+
+
+def insert_sim_fill(conn: Connection, row: dict[str, Any]) -> int:
+    res = conn.execute(
+        text(
+            """
+            INSERT INTO exec.sim_fill (order_id, ts, px, qty, fee_vnd)
+            VALUES (:order_id, :ts, :px, :qty, :fee_vnd)
+            RETURNING fill_id
+            """
+        ),
+        row,
+    )
+    return int(res.scalar_one())
+
+
+def update_sim_order(conn: Connection, order_id: int, fields: dict[str, Any]) -> None:
+    if not fields:
+        return
+    cols = ", ".join(f"{k} = :{k}" for k in fields)
+    params = dict(fields)
+    params["order_id"] = order_id
+    conn.execute(text(f"UPDATE exec.sim_order SET {cols} WHERE order_id = :order_id"), params)
+
+
+def load_working_orders(conn: Connection, *, symbol: str | None = None) -> list[Any]:
+    q = """
+        SELECT * FROM exec.sim_order
+        WHERE status = 'WORKING' AND research_mode = FALSE
+    """
+    params: dict[str, Any] = {}
+    if symbol:
+        q += " AND symbol = :symbol"
+        params["symbol"] = symbol
+    return list(conn.execute(text(q), params).mappings())
+
+
+def insert_portfolio_snapshot(conn: Connection, row: dict[str, Any]) -> None:
+    conn.execute(
+        text(
+            """
+            INSERT INTO risk.portfolio_snapshot (
+                ts, portfolio_id, nav, hhi, top1, top3, max_liq_days, details
+            ) VALUES (
+                :ts, :portfolio_id, :nav, :hhi, :top1, :top3, :max_liq_days,
+                CAST(:details AS jsonb)
+            )
+            ON CONFLICT (portfolio_id, ts) DO UPDATE SET
+                nav = EXCLUDED.nav, hhi = EXCLUDED.hhi, top1 = EXCLUDED.top1,
+                top3 = EXCLUDED.top3, max_liq_days = EXCLUDED.max_liq_days,
+                details = EXCLUDED.details
+            """
+        ),
+        row,
+    )
+

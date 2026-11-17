@@ -23,9 +23,12 @@ from undercurrent.engine.book_integrity_module import BookIntegrityModule
 from undercurrent.engine.foreign_flow_module import ForeignFlowModule
 from undercurrent.engine.futures_context import build_futures_context
 from undercurrent.engine.run_id import bars_hash, config_hash, git_sha, make_run_id
+from undercurrent.engine.sim_execution_module import SimExecutionModule
 from undercurrent.engine.state import live_running_for_date, upsert_engine_state
+from undercurrent.execution.pretrade import load_fees, load_limits
 from undercurrent.market_rules.loader import load_market_rules
 from undercurrent.market_rules.rules import is_continuous_phase, session_phase_at
+from undercurrent.risk.portfolio import SimPortfolioProvider
 from undercurrent.store.bronze_reader import BronzeRecord, iter_bronze_merged
 from undercurrent.store.db import make_engine
 from undercurrent.store.pipeline import run_pipeline
@@ -41,6 +44,43 @@ from undercurrent.store.repositories import (
     replace_book_metrics_for_config,
     replace_metrics_for_config,
 )
+
+
+def _load_working_sim_orders(sim_mod: SimExecutionModule, *, default_rho: float) -> None:
+    """Best-effort load of WORKING user orders from DB (no-op if DB unavailable)."""
+    from undercurrent.execution.simulator import SimOrderState
+    from undercurrent.store import repositories as repos
+
+    try:
+        eng_load = make_engine()
+        with eng_load.connect() as conn:
+            for row in repos.load_working_orders(conn):
+                cash = Decimal(str(row.get("reserve_cash_vnd") or 0))
+                qty_r = int(row.get("reserve_qty") or 0)
+                sim_mod.register(
+                    SimOrderState(
+                        order_id=int(row["order_id"]),
+                        symbol=str(row["symbol"]),
+                        side=str(row["side"]),  # type: ignore[arg-type]
+                        qty=int(row["qty"]),
+                        limit_px=(
+                            Decimal(str(row["limit_px"]))
+                            if row.get("limit_px") is not None
+                            else None
+                        ),
+                        rho=float(row.get("participation") or default_rho),
+                        arrival_ts=row["arrival_ts"] or row["decision_ts"],
+                        status="WORKING",
+                        research_mode=bool(row.get("research_mode")),
+                        gate_overall=row.get("gate_overall"),
+                        reserve_cash_vnd=cash,
+                        reserve_qty=qty_r,
+                        reserve_initial_cash=cash,
+                        reserve_initial_qty=qty_r,
+                    )
+                )
+    except Exception:  # noqa: BLE001
+        return
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -208,6 +248,24 @@ def run_engine(args: argparse.Namespace) -> int:
         analytics=analytics,
         market_rules=rules,
     )
+    # F007 sim execution — WORKING orders + minute portfolio marks
+    try:
+        lim = load_limits(Path("configs/limits.yaml"))
+        fees = load_fees(Path("configs/fees.yaml"))
+        rho_p = float(lim.rho_portfolio or lim.participation_rate)
+        fee_r = float(fees.buy_fee_rate)
+        tax_r = float(fees.sell_tax_rate)
+    except Exception:  # noqa: BLE001
+        rho_p, fee_r, tax_r = 0.10, 0.0015, 0.001
+    sim_port = SimPortfolioProvider()
+    sim_port.load()
+    sim_mod = SimExecutionModule(
+        rho_portfolio=rho_p,
+        fee_rate=fee_r,
+        tax_rate=tax_r,
+        portfolio=sim_port if sim_port.get() is not None else None,
+    )
+    _load_working_sim_orders(sim_mod, default_rho=rho_p)
     clock = EventClock()
     last_ts: datetime | None = None
     book_in_cont = False
@@ -238,6 +296,7 @@ def run_engine(args: argparse.Namespace) -> int:
             # Leaving CONT (lunch / ATC): censor open sweeps — never carry τ across break
             if book_in_cont and not cont:
                 book_mod.end_session_phase(ts=last_ts or quote.recv_ts)
+                sim_mod.end_session_phase(ts=last_ts or quote.recv_ts)
             builder.on_quote(
                 symbol=quote.symbol,
                 ts=quote.recv_ts,
@@ -257,6 +316,12 @@ def run_engine(args: argparse.Namespace) -> int:
                     phase=clock_ph,
                     exchange="HOSE",
                 )
+            sim_mod.on_quote_frame(
+                symbol=quote.symbol,
+                quote=quote,
+                ts=quote.recv_ts,
+                phase=clock_ph,
+            )
             book_in_cont = cont
             last_ts = quote.recv_ts
         if future is not None:
@@ -319,7 +384,10 @@ def run_engine(args: argparse.Namespace) -> int:
     # End of feed: close any still-open sweeps (CONT_PM → ATC / session end)
     if book_in_cont and final_ts is not None:
         book_mod.end_session_phase(ts=final_ts)
+        sim_mod.end_session_phase(ts=final_ts)
         book_in_cont = False
+    elif final_ts is not None:
+        sim_mod.end_session_phase(ts=final_ts)
 
     ordered = sorted(
         builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
@@ -516,6 +584,35 @@ def run_engine(args: argparse.Namespace) -> int:
             )
             if builder.dq_issues:
                 insert_issues(conn, builder.dq_issues, run_id=run_id)
+            # F007 — persist sim fills / order status / portfolio marks
+            try:
+                from undercurrent.store import repositories as repos
+
+                for oid, sl in sim_mod.fills_log:
+                    repos.insert_sim_fill(
+                        conn,
+                        {
+                            "order_id": oid,
+                            "ts": sl.ts,
+                            "px": sl.px,
+                            "qty": sl.qty,
+                            "fee_vnd": sl.fee_vnd,
+                        },
+                    )
+                for oid, order in sim_mod.orders.items():
+                    fields: dict[str, Any] = {
+                        "status": order.status,
+                        "reserve_cash_vnd": order.reserve_cash_vnd,
+                        "reserve_qty": order.reserve_qty,
+                    }
+                    tca = sim_mod.tca_by_order.get(oid)
+                    if tca is not None:
+                        fields["tca"] = json.dumps(tca)
+                    repos.update_sim_order(conn, oid, fields)
+                for snap in sim_mod.snapshots:
+                    repos.insert_portfolio_snapshot(conn, snap)
+            except Exception as sim_exc:  # noqa: BLE001
+                print(f"sim persist warning: {sim_exc}", file=sys.stderr)
             upsert_engine_state(
                 conn,
                 run_id=run_id,

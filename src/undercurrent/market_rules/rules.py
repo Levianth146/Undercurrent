@@ -153,6 +153,46 @@ def is_auction_phase(phase: str | None) -> bool:
     return phase in {"ATO", "ATC"}
 
 
+def is_trading_day(d: date, *, config: dict[str, Any] | None = None) -> bool:
+    """Weekday and not in configs/market_rules.yaml holidays."""
+    cfg = _cfg(config)
+    if d.weekday() >= 5:
+        return False
+    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
+    return d not in holidays
+
+
+def add_trading_days(
+    d: date,
+    n: int,
+    *,
+    config: dict[str, Any] | None = None,
+) -> date:
+    """Advance (n>0) or rewind (n<0) by |n| trading days (settlement_days / T+2)."""
+    if n == 0:
+        return d
+    step = 1 if n > 0 else -1
+    left = abs(n)
+    cur = d
+    while left > 0:
+        cur = date.fromordinal(cur.toordinal() + step)
+        if is_trading_day(cur, config=config):
+            left -= 1
+    return cur
+
+
+def settle_date(
+    trade_date: date,
+    *,
+    config: dict[str, Any] | None = None,
+) -> date:
+    """T+N settle date using settlement_days from market_rules (default 2)."""
+    cfg = _cfg(config)
+    n = int(cfg.get("settlement_days", 2))
+    return add_trading_days(trade_date, n, config=config)
+
+
+
 def ticks_between(
     exchange: str,
     p_low: Decimal | float | int,

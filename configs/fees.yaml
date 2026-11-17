@@ -1,4 +1,7 @@
-# Placeholder rates — replace with the VPBankS fee schedule and cite the source in README.
+# Broker fee / SELL tax — configurable. Cite: VPBankS NEO retail schedule (placeholder
+# rates for academic demo; replace with the published schedule before any live use).
+# See also docs/LIMITATIONS.md fee citation.
 buy_fee_rate: 0.0015
 sell_fee_rate: 0.0015
 sell_tax_rate: 0.001
+

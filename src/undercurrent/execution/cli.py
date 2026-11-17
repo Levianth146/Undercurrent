@@ -192,7 +192,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         limits = load_limits(limits_p)
         fees = load_fees(fees_p)
-        port = YamlDemoPortfolioProvider(port_p).get()
+        if port_p.name == "portfolio_init.yaml":
+            from undercurrent.risk.portfolio import SimPortfolioProvider
+
+            sp = SimPortfolioProvider(port_p)
+            port = sp.get()
+        else:
+            port = YamlDemoPortfolioProvider(port_p).get()
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 3
