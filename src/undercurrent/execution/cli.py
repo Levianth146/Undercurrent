@@ -251,10 +251,10 @@ def main(argv: list[str] | None = None) -> int:
                     sig_f,
                 )
 
-    # One-time: latest RECEIVED stockInfo ≤ as_of (dedup confirms count)
-    last_recv_map: dict[str, datetime] = {}
+    # One-time: feed health (disconnect / feed-silent / per-symbol age+p99)
+    feed_snap = None
     if as_of is not None:
-        from undercurrent.execution.book_freshness import last_recv_by_symbol
+        from undercurrent.execution.book_freshness import load_session_feed
 
         for root in (
             Path(args.bronze_root),
@@ -262,10 +262,8 @@ def main(argv: list[str] | None = None) -> int:
             Path("tests/fixtures/neo/bronze_slice_2026-11-16"),
         ):
             if root.is_dir():
-                last_recv_map = last_recv_by_symbol(
-                    root, args.date, as_of, symbols
-                )
-                if last_recv_map:
+                feed_snap = load_session_feed(root, args.date, as_of, symbols)
+                if feed_snap.feed_last_recv is not None or feed_snap.last_recv_by_symbol:
                     break
 
     setup_ms = (time.perf_counter() - t_setup0) * 1000
@@ -311,11 +309,14 @@ def main(argv: list[str] | None = None) -> int:
                             30,
                             tzinfo=HCM,
                         )
+                    last_r = (
+                        feed_snap.last_recv_by_symbol.get(sym) if feed_snap else None
+                    )
                     book = _book_from_db(
                         conn,
                         sym,
                         ao,
-                        last_recv_ts=last_recv_map.get(sym),
+                        last_recv_ts=last_r,
                     )
                     integ = load_integrity_context(
                         conn,
@@ -326,6 +327,8 @@ def main(argv: list[str] | None = None) -> int:
                         config_hash=eng_cfg_hash,
                     )
                 adv, sig = hist_cache.get(sym, (None, None))
+
+            fh = feed_snap.health_for(sym) if feed_snap is not None else None
 
             adv_shares = (
                 float(adv / book.asks[0].px)
@@ -354,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
                 sigma_d=sig,
                 ev=ev,
                 integrity=integ,
+                feed_health=fh,
                 portfolio=port,
                 limits=limits,
                 fees=fees,

@@ -121,6 +121,7 @@ def row_from_result(
     pct_vis_pct = (
         round(float(result.pct_vis) * 100.0, 2) if result.pct_vis is not None else None
     )
+    integ = result.integrity or {}
     return {
         "symbol": str(result.inputs_echo.get("symbol") or ""),
         "adv20_vnd_bn": round(adv_bn, 2) if adv_bn is not None else None,
@@ -133,6 +134,8 @@ def row_from_result(
         "cost_vnd": [fmt_vnd(result.cost_vnd[0]), fmt_vnd(result.cost_vnd[1])],
         "minutes": result.minutes,
         "days": result.days,
+        "book_age_s": integ.get("book_age_s"),
+        "p99_gap_s": integ.get("p99_gap_s"),
         "overall": result.overall,
         "non_pass_checks": _non_pass_cells(result.checks),
         "result_hash": result.result_hash,
@@ -237,9 +240,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
         (
             f"| Mã | ADV20 (tỷ) | Tham gia % | Q | % hiển thị | VWAP_vis | "
             f"{COST_VIS_COL} | {IMPACT_COL} | Chi phí VND [lo, hi] | "
-            f"Phút|Ngày | Overall | Checks không PASS |"
+            f"Tuổi sổ (s) | p99 gap (s) | Phút|Ngày | Overall | Checks không PASS |"
         ),
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in payload.get("rows") or []:
         adv = r.get("adv20_vnd_bn")
@@ -255,11 +258,15 @@ def render_markdown(payload: dict[str, Any]) -> str:
         ib_s = f"[{ib[0]}, {ib[1]}]"
         cost = r.get("cost_vnd") or [None, None]
         cost_s = f"[{cost[0]}, {cost[1]}]"
+        age = r.get("book_age_s")
+        age_s = f"{float(age):.1f}" if age is not None else "—"
+        p99 = r.get("p99_gap_s")
+        p99_s = f"{float(p99):.1f}" if p99 is not None else "—"
         checks = "; ".join(r.get("non_pass_checks") or []) or "—"
         lines.append(
             f"| {r.get('symbol')} | {adv_s} | {part_s} | {r.get('Q')} | {pct_s} | "
-            f"{vwap} | {cv_s} | {ib_s} | {cost_s} | {_dur_cell(r)} | "
-            f"{r.get('overall')} | {checks} |"
+            f"{vwap} | {cv_s} | {ib_s} | {cost_s} | {age_s} | {p99_s} | "
+            f"{_dur_cell(r)} | {r.get('overall')} | {checks} |"
         )
     lines.extend(["", FOOTNOTE, ""])
     return "\n".join(lines)

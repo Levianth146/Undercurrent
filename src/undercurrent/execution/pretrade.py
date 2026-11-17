@@ -16,6 +16,7 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.engine import Connection
 
+from undercurrent.execution.book_freshness import FeedHealth, is_stale_book_asof
 from undercurrent.execution.impact import (
     LOT,
     BookLevel,
@@ -493,6 +494,7 @@ def pretrade(
     ev: EvProfile | None = None,
     start_slot: int = 0,
     integrity: IntegrityContext | None = None,
+    feed_health: FeedHealth | None = None,
     portfolio: PortfolioView | None = None,
     limits: LimitsConfig,
     fees: FeesConfig,
@@ -516,6 +518,7 @@ def pretrade(
     ch = config_hash(limits, fees, portfolio_id)
     flags: list[str] = []
     integ = integrity or IntegrityContext()
+    health = feed_health
 
     if book is None:
         flags.append("DATA_MISSING")
@@ -526,13 +529,24 @@ def pretrade(
         ceil_px = floor_px = None
         spread_bps = 0.0
         as_of_dt = as_of or datetime(1970, 1, 1, tzinfo=UTC)
+        phase_for_stale = "CONT_AM"
     else:
         as_of_dt = as_of or book.exchange_ts
-        # FORMULAS §C — book age from latest received confirmation, not only
-        # the last accepted (dedup-suppressed identical frames count).
-        fresh_ts = book.last_recv_ts or book.recv_ts
-        age = (as_of_dt - fresh_ts).total_seconds()
-        if _phase_cont(book.phase) and age > 10:
+        # Fill book_age_s from snapshot if caller did not supply FeedHealth age
+        if health is None:
+            fresh_ts = book.last_recv_ts or book.recv_ts
+            age = (as_of_dt - fresh_ts).total_seconds()
+            health = FeedHealth(book_age_s=age)
+        elif health.book_age_s is None:
+            fresh_ts = book.last_recv_ts or book.recv_ts
+            health = FeedHealth(
+                in_disconnect=health.in_disconnect,
+                feed_silent=health.feed_silent,
+                book_age_s=(as_of_dt - fresh_ts).total_seconds(),
+                p99_gap_s=health.p99_gap_s,
+            )
+        phase_for_stale = book.phase
+        if is_stale_book_asof(phase=phase_for_stale, health=health):
             flags.append("STALE_BOOK_ASOF")
         if _indicative(book):
             flags.append("INDICATIVE_ONLY")
@@ -546,6 +560,11 @@ def pretrade(
         spread_bps = float((a1 - b1) / mid * 10000) if mid > 0 and book.bids and book.asks else 0.0
         ceil_px, floor_px = book.ceil_px, book.floor_px
         data_missing = False
+
+    if book is None and health is not None and is_stale_book_asof(
+        phase=phase_for_stale, health=health
+    ):
+        flags.append("STALE_BOOK_ASOF")
 
     if not integ.available:
         flags.append("INTEGRITY_UNAVAILABLE")
@@ -665,6 +684,15 @@ def pretrade(
         "thin_book": integ.thin_book,
         "active_liquidity_trap": integ.active_liquidity_trap,
         "median_tau_lb": integ.median_tau_lb,
+        # Informational (not a flag): book age + session p99 inter-frame gap
+        "book_age_s": (
+            round(health.book_age_s, 2) if health and health.book_age_s is not None else None
+        ),
+        "p99_gap_s": (
+            round(health.p99_gap_s, 2) if health and health.p99_gap_s is not None else None
+        ),
+        "feed_silent": bool(health.feed_silent) if health else None,
+        "in_disconnect": bool(health.in_disconnect) if health else None,
     }
     body = {
         "Q": Q,
