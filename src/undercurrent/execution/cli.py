@@ -28,6 +28,12 @@ from undercurrent.execution.pretrade import (
     pretrade,
     record,
 )
+from undercurrent.execution.pretrade_report import (
+    build_payload,
+    report_stem,
+    row_from_result,
+    write_report,
+)
 from undercurrent.risk.portfolio import YamlDemoPortfolioProvider
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -153,6 +159,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limits", type=str, default=None)
     p.add_argument("--fees", type=str, default=None)
     p.add_argument("--bronze-root", default="bronze")
+    p.add_argument(
+        "--out-dir",
+        default="reports/pretrade",
+        help="Batch report directory (md+json); unused for single-symbol",
+    )
     args = p.parse_args(argv)
 
     # ---- one-time setup (excluded from per-call latency) ----
@@ -236,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
     err = 0
     overalls: list[str] = []
     times_ms: list[float] = []
+    report_rows: list[dict[str, Any]] = []
+    report_data_as_of: str | None = None
+    report_cfg: str | None = None
     single = args.symbol is not None
 
     for sym in symbols:
@@ -314,6 +328,10 @@ def main(argv: list[str] | None = None) -> int:
             ms = (time.perf_counter() - t0) * 1000
             times_ms.append(ms)
             overalls.append(result.overall)
+            if not single:
+                report_rows.append(row_from_result(result, adv20_vnd=adv))
+                report_data_as_of = report_data_as_of or result.data_as_of
+                report_cfg = report_cfg or result.config_hash
 
             if args.json:
                 print(json.dumps(result_to_json(result), ensure_ascii=False))
@@ -338,6 +356,27 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.json and not single:
         _summary(overalls, times_ms)
+
+    if not single and report_rows:
+        payload = build_payload(
+            report_rows,
+            session_date=args.date,
+            side=side_u,
+            notional_vnd=notional,
+            as_of=as_of,
+            data_as_of=report_data_as_of,
+            config_hash=report_cfg,
+        )
+        stem = report_stem(
+            session_date=args.date,
+            as_of=as_of,
+            side=side_u,
+            notional_vnd=notional,
+        )
+        md_path, json_path = write_report(
+            payload, out_dir=Path(args.out_dir), stem=stem
+        )
+        print(f"pretrade_report wrote {md_path} + {json_path.name}")
 
     if err and ok:
         return 5

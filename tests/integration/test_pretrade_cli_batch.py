@@ -28,8 +28,9 @@ def test_cli_single_symbol_offline(capsys) -> None:
     assert "Công cụ phân tích học thuật" in out or "Q" in out or out == ""
 
 
-def test_cli_batch_as_of_1030_summary(capsys) -> None:
-    """Batch (no --symbol) over universe equities; print summary line."""
+def test_cli_batch_as_of_1030_summary(capsys, tmp_path) -> None:
+    """Batch (no --symbol) over universe equities; print summary + write report."""
+    out_dir = tmp_path / "pretrade"
     code = main(
         [
             "--date",
@@ -42,6 +43,8 @@ def test_cli_batch_as_of_1030_summary(capsys) -> None:
             "2026-11-16T10:30:00+07:00",
             "--bronze-root",
             "bronze",
+            "--out-dir",
+            str(out_dir),
         ]
     )
     captured = capsys.readouterr()
@@ -60,3 +63,12 @@ def test_cli_batch_as_of_1030_summary(capsys) -> None:
     assert re.search(r"summary: n=\d+", summary)
     assert "overall[" in summary
     assert re.search(r"ms p50=[\d.]+ p95=[\d.]+ max=[\d.]+", summary)
+    stem = "2026-11-16-1030-BUY-10000000000"
+    md = out_dir / f"{stem}.md"
+    js = out_dir / f"{stem}.json"
+    assert md.is_file(), out
+    assert js.is_file()
+    text = md.read_text(encoding="utf-8")
+    assert "Công cụ phân tích học thuật" in text
+    assert "config_hash" in text
+    print(f"pretrade_report {md.name}")
