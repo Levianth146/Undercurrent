@@ -1,10 +1,8 @@
 """VIC 10-tỷ hand oracle — see tests/fixtures/pretrade/vic_10b_2026-11-16.md.
 
-Hand arithmetic at as_of 2026-11-16 13:04:03.385+07:
-  P_ref=248100, Q=floor(10e9/(248100*100))*100=40300
-  Q_vis=200+400+6900=7500
-  pct_vis=7500/40300
-  VWAP_vis=1862170000/7500
+Latest snapshot ≤ as_of: the CONT ask wall book is at exchange_ts
+2026-11-16 13:04:03.385507. Use as_of=13:04:03.386 so that snapshot is
+selected; as_of=.385000 correctly resolves to the *previous* snapshot.
 """
 
 from datetime import datetime
@@ -41,20 +39,22 @@ def _book(asks: list[BookLevel], ts: datetime) -> BookSnapshot:
     )
 
 
-def test_vic_visible_fill_at_130403() -> None:
+def test_vic_visible_fill_at_130403_386() -> None:
+    """as_of 13:04:03.386 → includes the 13:04:03.385507 book (hand Q/Q_vis)."""
     limits, fees = _limits_fees()
-    ts = datetime(2026, 11, 16, 13, 4, 3, 385000, tzinfo=HCM)
+    snap_ts = datetime(2026, 11, 16, 13, 4, 3, 385507, tzinfo=HCM)
+    as_of = datetime(2026, 11, 16, 13, 4, 3, 386000, tzinfo=HCM)
     asks = [
         BookLevel(Decimal("248100"), 200),
         BookLevel(Decimal("248200"), 400),
         BookLevel(Decimal("248300"), 6900),
     ]
-    book = _book(asks, ts)
+    book = _book(asks, snap_ts)
     r = pretrade(
         symbol="VIC",
         side="BUY",
         notional_vnd=Decimal("10000000000"),
-        as_of=ts,
+        as_of=as_of,
         book=book,
         adv20_vnd=Decimal("500000000000"),
         sigma_d=0.02,
@@ -77,7 +77,6 @@ def test_vic_visible_fill_at_130403() -> None:
 def test_vic_after_pull_unreliable() -> None:
     limits, fees = _limits_fees()
     ts = datetime(2026, 11, 16, 13, 4, 38, tzinfo=HCM)
-    # wall at 248300 gone
     asks = [
         BookLevel(Decimal("248100"), 200),
         BookLevel(Decimal("248200"), 400),
@@ -93,9 +92,10 @@ def test_vic_after_pull_unreliable() -> None:
         adv20_vnd=Decimal("500000000000"),
         sigma_d=0.02,
         integrity=IntegrityContext(
+            available=True,
             visible_depth_unreliable=True,
-            pulled_qty=6900,
-            pulled_vnd=Decimal("6900") * Decimal("248300"),
+            pulled_qty=6700,
+            pulled_vnd=Decimal("6700") * Decimal("248300"),
         ),
         portfolio=None,
         limits=limits,
@@ -103,5 +103,6 @@ def test_vic_after_pull_unreliable() -> None:
         universe=["VIC"],
     )
     assert "VISIBLE_DEPTH_UNRELIABLE" in r.flags
+    assert r.integrity["pulled_qty"] == 6700
     dq = next(c for c in r.checks if c.name == "DATA_QUALITY")
     assert dq.severity == "WARN"

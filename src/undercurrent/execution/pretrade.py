@@ -128,6 +128,7 @@ class BookSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class IntegrityContext:
+    available: bool = True
     visible_depth_unreliable: bool = False
     pulled_qty: int = 0
     pulled_vnd: Decimal = Decimal(0)
@@ -324,11 +325,17 @@ def run_limit_gate(
     else:
         checks.append(_check("BAND", "PASS", False, False, "inside band"))
 
-    # DATA_QUALITY
+    # DATA_QUALITY — WARN on integrity/book freshness flags; REJECT on DATA_MISSING
     dq_flags = [
         f
         for f in flags
-        if f in {"INDICATIVE_ONLY", "STALE_BOOK_ASOF", "VISIBLE_DEPTH_UNRELIABLE"}
+        if f
+        in {
+            "INDICATIVE_ONLY",
+            "STALE_BOOK_ASOF",
+            "VISIBLE_DEPTH_UNRELIABLE",
+            "INTEGRITY_UNAVAILABLE",
+        }
     ]
     if data_missing or "DATA_MISSING" in flags:
         checks.append(
@@ -522,6 +529,8 @@ def pretrade(
         ceil_px, floor_px = book.ceil_px, book.floor_px
         data_missing = False
 
+    if not integ.available:
+        flags.append("INTEGRITY_UNAVAILABLE")
     if integ.visible_depth_unreliable:
         flags.append("VISIBLE_DEPTH_UNRELIABLE")
 
@@ -627,6 +636,7 @@ def pretrade(
         "config_hash": ch,
     }
     integrity_out = {
+        "available": integ.available,
         "visible_depth_unreliable": integ.visible_depth_unreliable,
         "pulled_qty": integ.pulled_qty,
         "pulled_vnd": str(integ.pulled_vnd),

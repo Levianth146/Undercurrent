@@ -739,15 +739,62 @@ def fetch_book_as_of(
     return dict(row) if row else None
 
 
+def latest_f005_engine_run(
+    conn: Connection,
+    *,
+    session_date: str,
+    config_hash: str,
+) -> dict[str, Any] | None:
+    """Latest successful ENGINE_RUN audit for session_date + active config_hash.
+
+    Returns ``{run_id, config_hash, ts, book_events_count}`` or None.
+    """
+    row = conn.execute(
+        text(
+            """
+            SELECT ts, after_state
+            FROM ops.audit_log
+            WHERE action = 'ENGINE_RUN'
+              AND entity = 'session_date'
+              AND entity_id = :d
+              AND after_state->>'config_hash' = :h
+            ORDER BY ts DESC, log_id DESC
+            LIMIT 1
+            """
+        ),
+        {"d": session_date, "h": config_hash},
+    ).mappings().first()
+    if row is None:
+        return None
+    state = row["after_state"]
+    if isinstance(state, str):
+        import json
+
+        state = json.loads(state)
+    if not isinstance(state, dict):
+        return None
+    run_id = state.get("run_id")
+    if not run_id:
+        return None
+    return {
+        "run_id": str(run_id),
+        "config_hash": str(state.get("config_hash") or config_hash),
+        "ts": row["ts"],
+        "book_events_count": int(state.get("book_events_count") or 0),
+    }
+
+
 def fetch_pulls_on_side(
     conn: Connection,
     *,
     symbol: str,
     side: str,
     as_of: Any,
+    config_hash: str,
+    run_id: str,
     window_sec: int = 300,
 ) -> list[dict[str, Any]]:
-    """PULL book_events on consumed side in (as_of - window, as_of]."""
+    """PULL book_events on consumed side in (as_of−window, as_of] for one F005 run."""
     rows = conn.execute(
         text(
             """
@@ -755,6 +802,7 @@ def fetch_pulls_on_side(
             FROM analytics.book_event
             WHERE symbol = :s AND kind = 'PULL'
               AND UPPER(side) = UPPER(:side)
+              AND config_hash = :h AND run_id = :r
               AND ts > :t0 AND ts <= :t1
             ORDER BY ts
             """
@@ -762,8 +810,94 @@ def fetch_pulls_on_side(
         {
             "s": symbol,
             "side": side,
+            "h": config_hash,
+            "r": run_id,
             "t0": as_of - timedelta(seconds=window_sec),
             "t1": as_of,
         },
     ).mappings().all()
     return [dict(r) for r in rows]
+
+
+def fetch_active_trap(
+    conn: Connection,
+    *,
+    symbol: str,
+    side: str,
+    as_of: Any,
+    session_date: Any,
+    config_hash: str,
+) -> bool:
+    """True if LIQUIDITY_TRAP alert for side is open at as_of (latest Module B)."""
+    row = conn.execute(
+        text(
+            """
+            SELECT 1 FROM analytics.alert
+            WHERE session_date = :d AND config_hash = :h
+              AND module = 'B' AND alert_type = 'LIQUIDITY_TRAP'
+              AND symbol = :s AND UPPER(COALESCE(side, '')) = UPPER(:side)
+              AND ts <= :t
+              AND (ended_at IS NULL OR ended_at > :t)
+            LIMIT 1
+            """
+        ),
+        {
+            "d": session_date,
+            "h": config_hash,
+            "s": symbol,
+            "side": side,
+            "t": as_of,
+        },
+    ).first()
+    return row is not None
+
+
+def fetch_thin_and_tau(
+    conn: Connection,
+    *,
+    symbol: str,
+    side: str,
+    as_of: Any,
+    session_date: Any,
+    config_hash: str,
+) -> tuple[bool, float | None]:
+    """Latest B.thin_book and B.tau_rec_* at or before as_of for the side."""
+    thin_name = "B.thin_book"
+    tau_name = "B.tau_rec_ask" if side.upper() == "ASK" else "B.tau_rec_bid"
+    thin_row = conn.execute(
+        text(
+            """
+            SELECT value FROM analytics.metric
+            WHERE session_date = :d AND config_hash = :h
+              AND symbol = :s AND name = :n AND ts <= :t
+            ORDER BY ts DESC LIMIT 1
+            """
+        ),
+        {
+            "d": session_date,
+            "h": config_hash,
+            "s": symbol,
+            "n": thin_name,
+            "t": as_of,
+        },
+    ).first()
+    tau_row = conn.execute(
+        text(
+            """
+            SELECT value FROM analytics.metric
+            WHERE session_date = :d AND config_hash = :h
+              AND symbol = :s AND name = :n AND ts <= :t
+            ORDER BY ts DESC LIMIT 1
+            """
+        ),
+        {
+            "d": session_date,
+            "h": config_hash,
+            "s": symbol,
+            "n": tau_name,
+            "t": as_of,
+        },
+    ).first()
+    thin = bool(thin_row and thin_row[0] is not None and float(thin_row[0]) >= 0.5)
+    tau = float(tau_row[0]) if tau_row and tau_row[0] is not None else None
+    return thin, tau

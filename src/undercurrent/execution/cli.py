@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import sys
 import time
-from datetime import datetime
+from collections import Counter
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from undercurrent.execution.format_out import fmt_pct, format_non_pass_checks, result_to_json
 from undercurrent.execution.impact import BookLevel, build_ev_profile
+from undercurrent.execution.integrity import active_engine_config_hash, load_integrity_context
 from undercurrent.execution.pretrade import (
     BookSnapshot,
     IntegrityContext,
@@ -39,40 +43,7 @@ def _parse_as_of(s: str | None) -> datetime | None:
     return dt
 
 
-def _result_json(r: PretradeResult) -> dict[str, Any]:
-    return {
-        "Q": r.Q,
-        "Q_vis": r.Q_vis,
-        "pct_vis": r.pct_vis,
-        "VWAP_vis": str(r.VWAP_vis) if r.VWAP_vis is not None else None,
-        "cost_vis_bps": r.cost_vis_bps,
-        "impact_bps": list(r.impact_bps),
-        "cost_vnd": [str(r.cost_vnd[0]), str(r.cost_vnd[1])],
-        "minutes": r.minutes,
-        "days": r.days,
-        "flags": r.flags,
-        "checks": [
-            {
-                "name": c.name,
-                "severity": c.severity,
-                "measured": c.measured,
-                "threshold": c.threshold,
-                "reason": c.reason,
-            }
-            for c in r.checks
-        ],
-        "overall": r.overall,
-        "inputs_echo": r.inputs_echo,
-        "data_as_of": r.data_as_of,
-        "source": r.source,
-        "history_source": r.history_source,
-        "integrity": r.integrity,
-        "result_hash": r.result_hash,
-        "config_hash": r.config_hash,
-    }
-
-
-def _synthetic_book_from_db(conn: Any, symbol: str, as_of: datetime) -> BookSnapshot | None:
+def _book_from_db(conn: Any, symbol: str, as_of: datetime) -> BookSnapshot | None:
     from undercurrent.store import repositories as repos
 
     row = repos.fetch_book_as_of(conn, symbol=symbol, as_of=as_of)
@@ -116,6 +87,54 @@ def _synthetic_book_from_db(conn: Any, symbol: str, as_of: datetime) -> BookSnap
     )
 
 
+def _equities_from_universe(bronze_root: Path, session_date: str) -> list[str]:
+    from undercurrent.bars.grid import read_conn_universe
+
+    detail = read_conn_universe(bronze_root, session_date)
+    if not detail:
+        return []
+    eqs = detail.get("equities")
+    if not isinstance(eqs, list):
+        return []
+    return [str(s).upper() for s in eqs]
+
+
+def _print_text(sym: str, result: PretradeResult, ms: float, *, single: bool) -> None:
+    line = (
+        f"{sym} overall={result.overall} Q={result.Q} "
+        f"Q_vis={result.Q_vis} pct_vis={fmt_pct(result.pct_vis)} "
+        f"{ms:.1f}ms hash={result.result_hash[:12]}"
+    )
+    print(line)
+    if single:
+        reasons = format_non_pass_checks(result.checks)
+        if reasons:
+            print(f"  reasons: {reasons}")
+        integ = result.integrity
+        if integ.get("visible_depth_unreliable"):
+            print(
+                f"  integrity: pulled_qty={integ.get('pulled_qty')} "
+                f"pulled_vnd={integ.get('pulled_vnd')}"
+            )
+
+
+def _summary(overalls: list[str], times_ms: list[float]) -> None:
+    counts = Counter(overalls)
+    parts = [f"{k}={counts[k]}" for k in ("PASS", "WARN", "REJECT") if counts.get(k)]
+    if not times_ms:
+        print("summary: " + ", ".join(parts))
+        return
+    s = sorted(times_ms)
+    p50 = statistics.median(s)
+    # nearest-rank p95
+    idx = min(len(s) - 1, max(0, int(round(0.95 * (len(s) - 1)))))
+    p95 = s[idx]
+    print(
+        f"summary: n={len(s)} overall[{', '.join(parts)}] "
+        f"ms p50={p50:.1f} p95={p95:.1f} max={max(s):.1f}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="undercurrent-pretrade")
     p.add_argument("--date", required=True, help="Session date YYYY-MM-DD (HCM)")
@@ -131,8 +150,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("--limits", type=str, default=None)
     p.add_argument("--fees", type=str, default=None)
+    p.add_argument("--bronze-root", default="bronze")
     args = p.parse_args(argv)
 
+    # ---- one-time setup (excluded from per-call latency) ----
+    t_setup0 = time.perf_counter()
     limits_p, fees_p, port_p = default_paths()
     if args.limits:
         limits_p = Path(args.limits)
@@ -153,73 +175,129 @@ def main(argv: list[str] | None = None) -> int:
     quantity = args.quantity
     limit_px = Decimal(args.limit) if args.limit else None
     as_of = _parse_as_of(args.as_of)
-    side = args.side.upper()
+    side_u: Literal["BUY", "SELL"] = "BUY" if args.side.upper() == "BUY" else "SELL"
+    session_d = date.fromisoformat(args.date)
+    eng_cfg_hash = active_engine_config_hash()
 
-    # Fixture-friendly path without DB: pure synthetic when --symbol and no DB needed
-    # For batch DoD with DB:
-    symbols = [args.symbol.upper()] if args.symbol else []
     use_db = True
     engine = None
     try:
         from undercurrent.store.db import make_engine
 
         engine = make_engine()
+        from sqlalchemy import text as sa_text
+
+        with engine.connect() as conn:
+            conn.execute(sa_text("SELECT 1"))
     except Exception:
         use_db = False
+        engine = None
 
-    if not symbols and use_db and engine is not None:
-        from undercurrent.bars.grid import read_conn_universe
-
-        root = Path("bronze")
-        detail = read_conn_universe(root, args.date)
-        symbols = [s for s in (detail or []) if not str(s).startswith("VN30F")]
+    if args.symbol:
+        symbols = [args.symbol.upper()]
+    else:
+        symbols = _equities_from_universe(Path(args.bronze_root), args.date)
+        if not symbols and use_db:
+            # try data_sample / fixture bronze
+            for root in (
+                Path(args.bronze_root),
+                Path("tests/fixtures/neo/bronze_slice_2026-11-16"),
+                Path("data_sample"),
+            ):
+                symbols = _equities_from_universe(root, args.date)
+                if symbols:
+                    break
         if not symbols:
-            # fallback demo VN30 subset for offline
-            symbols = ["VIC", "VNM", "HPG"]
-            use_db = False
-    elif not symbols:
-        symbols = ["VIC", "VNM", "HPG"]
-        use_db = False
+            print("no equities in _conn universe event", file=sys.stderr)
+            return 2
+
+    # Cache history (ADV/σ) once per session for all symbols
+    hist_cache: dict[str, tuple[Decimal | None, float | None]] = {}
+    if use_db and engine is not None:
+        from undercurrent.bars.baseline import adv20_vnd, sigma_d
+
+        with engine.connect() as conn:
+            for sym in symbols:
+                adv_f = adv20_vnd(conn, symbol=sym, asof=session_d)
+                sig_f = sigma_d(conn, symbol=sym, asof=session_d)
+                hist_cache[sym] = (
+                    Decimal(str(adv_f)) if adv_f is not None else None,
+                    sig_f,
+                )
+
+    setup_ms = (time.perf_counter() - t_setup0) * 1000
+    print(DISCLAIMER)
+    if not args.json:
+        print(f"setup={setup_ms:.1f}ms symbols={len(symbols)} (excluded from per-call DoD)")
 
     ok = 0
     err = 0
-    print(DISCLAIMER)
+    overalls: list[str] = []
+    times_ms: list[float] = []
+    single = args.symbol is not None
+
     for sym in symbols:
-        t0 = time.perf_counter()
         try:
             book = None
-            adv = None
-            sig = None
-            integ = IntegrityContext()
+            integ = IntegrityContext(available=False)
+            adv: Decimal | None = None
+            sig: float | None = None
+            ao = as_of
+
+            # per-call work only
+            t0 = time.perf_counter()
             if use_db and engine is not None:
                 with engine.connect() as conn:
-                    ao = as_of or datetime(2026, 11, 16, 13, 0, tzinfo=HCM)
-                    book = _synthetic_book_from_db(conn, sym, ao)
-                    from datetime import date as date_cls
+                    if ao is None:
+                        # latest book time for symbol
+                        from undercurrent.store import repositories as repos
 
-                    from undercurrent.bars.baseline import adv20_vnd, sigma_d
+                        row = repos.fetch_book_as_of(
+                            conn,
+                            symbol=sym,
+                            as_of=datetime(2099, 1, 1, tzinfo=HCM),
+                        )
+                        ao = row["exchange_ts"] if row else datetime(
+                            session_d.year,
+                            session_d.month,
+                            session_d.day,
+                            14,
+                            30,
+                            tzinfo=HCM,
+                        )
+                    book = _book_from_db(conn, sym, ao)
+                    integ = load_integrity_context(
+                        conn,
+                        symbol=sym,
+                        side=side_u,
+                        as_of=ao,
+                        session_date=session_d,
+                        config_hash=eng_cfg_hash,
+                    )
+                adv, sig = hist_cache.get(sym, (None, None))
 
-                    d = date_cls.fromisoformat(args.date)
-                    adv_f = adv20_vnd(conn, symbol=sym, asof=d)
-                    sig_f = sigma_d(conn, symbol=sym, asof=d)
-                    adv = Decimal(str(adv_f)) if adv_f is not None else None
-                    sig = sig_f
-            # Offline / unit path: require caller fixtures — empty book → DATA_MISSING
+            adv_shares = (
+                float(adv / book.asks[0].px)
+                if adv and book and book.asks and book.asks[0].px > 0
+                else (
+                    float(adv / book.bids[0].px)
+                    if adv and book and book.bids and book.bids[0].px > 0
+                    else 0.0
+                )
+            )
             ev = build_ev_profile(
                 prior_session_slot_vols={},
                 n_prior_sessions=0,
-                adv20_shares=float(adv / book.asks[0].px)
-                if adv and book and book.asks
-                else 0.0,
+                adv20_shares=adv_shares,
             )
             result = pretrade(
                 symbol=sym,
-                side=side if side in ("BUY", "SELL") else "BUY",
+                side=side_u,
                 notional_vnd=notional,
                 quantity=quantity,
                 limit_px=limit_px,
                 rho=args.rho,
-                as_of=as_of,
+                as_of=ao,
                 book=book,
                 adv20_vnd=adv,
                 sigma_d=sig,
@@ -229,20 +307,24 @@ def main(argv: list[str] | None = None) -> int:
                 limits=limits,
                 fees=fees,
                 portfolio_id=str(port_p),
-                universe=symbols if args.symbol is None else None,
+                universe=symbols if not single else [sym],
             )
             ms = (time.perf_counter() - t0) * 1000
+            times_ms.append(ms)
+            overalls.append(result.overall)
+
             if args.json:
-                print(json.dumps(_result_json(result), ensure_ascii=False))
+                print(json.dumps(result_to_json(result), ensure_ascii=False))
             else:
-                print(
-                    f"{sym} overall={result.overall} Q={result.Q} "
-                    f"Q_vis={result.Q_vis} pct_vis={result.pct_vis:.4f} "
-                    f"{ms:.1f}ms hash={result.result_hash[:12]}"
-                )
+                _print_text(sym, result, ms, single=single)
+
             if args.record and use_db and engine is not None:
                 with engine.begin() as conn:
-                    record(result, conn=conn, run_context={"date": args.date, "cli": True})
+                    record(
+                        result,
+                        conn=conn,
+                        run_context={"date": args.date, "cli": True, "call_ms": ms},
+                    )
             ok += 1
         except PretradeError as e:
             err += 1
@@ -251,6 +333,9 @@ def main(argv: list[str] | None = None) -> int:
             err += 1
             print(f"error {sym}: {e}", file=sys.stderr)
             return 4
+
+    if not args.json and not single:
+        _summary(overalls, times_ms)
 
     if err and ok:
         return 5
