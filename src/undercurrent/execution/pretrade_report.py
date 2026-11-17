@@ -8,11 +8,81 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from undercurrent.execution.format_out import fmt_bps, fmt_pct, fmt_price, fmt_vnd
+from undercurrent.execution.format_out import fmt_bps, fmt_price, fmt_vnd
 from undercurrent.execution.pretrade import LimitCheck, PretradeResult
 
 DISCLAIMER = "Công cụ phân tích học thuật, không phải khuyến nghị đầu tư."
 _OVERALL_RANK = {"REJECT": 0, "WARN": 1, "PASS": 2}
+
+COST_VIS_COL = "Chi phí nếu quét ngay (bps, sổ lệnh 3 bước)"
+IMPACT_COL = "Impact nếu chia theo lịch ρ (bps)"
+FOOTNOTE = (
+    f"**Chú thích cột chi phí:** `{COST_VIS_COL}` = `cost_vis_bps` "
+    f"(walk 3 mức sổ lệnh ngay). `{IMPACT_COL}` = khoảng "
+    f"`impact_bps` [κ=0.5, κ=1.0] khi chia lệnh theo lịch tham gia ρ. "
+    "Với cổ phiếu giá thấp, `cost_vis_bps` có thể **lớn hơn** impact lịch vì "
+    "bước giá (tick) tính theo bps = tick/price lớn hơn (cùng tick 100 VND "
+    "là ~10 bps ở 10.000 VND nhưng chỉ ~0.4 bps ở 250.000 VND)."
+)
+
+_VND_CHECKS = frozenset({"ORDER_NOTIONAL_MAX", "CASH"})
+_RATIO_CHECKS = frozenset(
+    {
+        "PARTICIPATION_ADV",
+        "POST_TRADE_WEIGHT",
+        "POST_TRADE_HHI",
+        "POST_TRADE_TOP3",
+    }
+)
+_DAYS_CHECKS = frozenset({"LIQUIDITY_DAYS"})
+
+
+def _ty(x: Any) -> str:
+    """VND → 'N.NN tỷ'."""
+    d = Decimal(str(x))
+    return f"{float(d / Decimal('1000000000')):.2f} tỷ"
+
+
+def _pct2(x: Any) -> str:
+    return f"{float(x) * 100.0:.2f} %"
+
+
+def _fmt_measured(name: str, measured: Any) -> str:
+    if measured is None:
+        return "—"
+    if name in _VND_CHECKS:
+        try:
+            return _ty(measured)
+        except Exception:  # noqa: BLE001
+            return str(measured)
+    if name in _RATIO_CHECKS:
+        try:
+            return _pct2(measured)
+        except Exception:  # noqa: BLE001
+            return str(measured)
+    if name in _DAYS_CHECKS:
+        try:
+            return f"{float(measured):.2f} ngày"
+        except Exception:  # noqa: BLE001
+            return str(measured)
+    if name == "DATA_QUALITY":
+        return str(measured)
+    return str(measured)
+
+
+def _fmt_threshold(name: str, threshold: Any) -> str:
+    if threshold is None:
+        return "—"
+    if isinstance(threshold, dict) and "warn" in threshold and "reject" in threshold:
+        w, r = threshold["warn"], threshold["reject"]
+        if name in _VND_CHECKS:
+            return f"warn {_ty(w)} / reject {_ty(r)}"
+        if name in _RATIO_CHECKS:
+            return f"warn {_pct2(w)} / reject {_pct2(r)}"
+        if name in _DAYS_CHECKS:
+            return f"warn {float(w):.2f} ngày / reject {float(r):.2f} ngày"
+        return f"warn {w} / reject {r}"
+    return str(threshold)
 
 
 def _participation_frac(checks: list[LimitCheck]) -> float | None:
@@ -26,12 +96,15 @@ def _participation_frac(checks: list[LimitCheck]) -> float | None:
 
 
 def _non_pass_cells(checks: list[LimitCheck]) -> list[str]:
-    """``name=measured vs threshold`` for every non-PASS check."""
+    """``name=measured vs threshold`` with rounded display units."""
     out: list[str] = []
     for c in checks:
         if c.severity == "PASS":
             continue
-        out.append(f"{c.name}={c.measured} vs {c.threshold}")
+        out.append(
+            f"{c.name}={_fmt_measured(c.name, c.measured)} vs "
+            f"{_fmt_threshold(c.name, c.threshold)}"
+        )
     return out
 
 
@@ -45,12 +118,15 @@ def row_from_result(
     adv_bn = None
     if adv20_vnd is not None and adv20_vnd > 0:
         adv_bn = float(adv20_vnd / Decimal("1000000000"))
+    pct_vis_pct = (
+        round(float(result.pct_vis) * 100.0, 2) if result.pct_vis is not None else None
+    )
     return {
         "symbol": str(result.inputs_echo.get("symbol") or ""),
         "adv20_vnd_bn": round(adv_bn, 2) if adv_bn is not None else None,
-        "participation_pct": round(part * 100.0, 4) if part is not None else None,
+        "participation_pct": round(part * 100.0, 2) if part is not None else None,
         "Q": result.Q,
-        "pct_vis": fmt_pct(result.pct_vis),
+        "pct_vis_pct": pct_vis_pct,
         "VWAP_vis": fmt_price(result.VWAP_vis),
         "cost_vis_bps": fmt_bps(result.cost_vis_bps),
         "impact_bps": [fmt_bps(result.impact_bps[0]), fmt_bps(result.impact_bps[1])],
@@ -71,7 +147,6 @@ def sort_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def key(r: dict[str, Any]) -> tuple[Any, ...]:
         sev = _OVERALL_RANK.get(str(r.get("overall") or ""), 9)
         part = r.get("participation_pct")
-        # None participation sorts last within severity
         part_missing = 1 if part is None else 0
         part_desc = -float(part) if part is not None else 0.0
         return (sev, part_missing, part_desc, str(r.get("symbol") or ""))
@@ -126,6 +201,9 @@ def build_payload(
         ),
         "config_hash": config_hash,
         "n": len(sorted_rows),
+        "cost_vis_column": COST_VIS_COL,
+        "impact_column": IMPACT_COL,
+        "footnote": FOOTNOTE,
         "rows": sorted_rows,
     }
 
@@ -157,9 +235,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "## Kết quả theo mã",
         "",
         (
-            "| Mã | ADV20 (tỷ) | Tham gia % | Q | % hiển thị | VWAP_vis | "
-            "Chi phí bps (vis) | Impact bps [lo, hi] | Chi phí VND [lo, hi] | "
-            "Phút|Ngày | Overall | Checks không PASS |"
+            f"| Mã | ADV20 (tỷ) | Tham gia % | Q | % hiển thị | VWAP_vis | "
+            f"{COST_VIS_COL} | {IMPACT_COL} | Chi phí VND [lo, hi] | "
+            f"Phút|Ngày | Overall | Checks không PASS |"
         ),
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
@@ -167,9 +245,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
         adv = r.get("adv20_vnd_bn")
         adv_s = f"{adv:.2f}" if adv is not None else "—"
         part = r.get("participation_pct")
-        part_s = f"{part:.4f}" if part is not None else "—"
-        pct = r.get("pct_vis")
-        pct_s = f"{pct:.4f}" if pct is not None else "—"
+        part_s = f"{part:.2f}" if part is not None else "—"
+        pct = r.get("pct_vis_pct")
+        pct_s = f"{pct:.2f} %" if pct is not None else "—"
         vwap = r.get("VWAP_vis") if r.get("VWAP_vis") is not None else "—"
         cv = r.get("cost_vis_bps")
         cv_s = f"{cv:.2f}" if cv is not None else "—"
@@ -183,7 +261,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
             f"{vwap} | {cv_s} | {ib_s} | {cost_s} | {_dur_cell(r)} | "
             f"{r.get('overall')} | {checks} |"
         )
-    lines.append("")
+    lines.extend(["", FOOTNOTE, ""])
     return "\n".join(lines)
 
 
@@ -206,7 +284,10 @@ def write_report(
 
 
 __all__ = [
+    "COST_VIS_COL",
     "DISCLAIMER",
+    "FOOTNOTE",
+    "IMPACT_COL",
     "build_payload",
     "render_markdown",
     "report_stem",

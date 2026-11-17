@@ -1,3 +1,5 @@
+"""STALE_BOOK_ASOF uses last RECEIVED confirmation (F002 dedup counts)."""
+
 from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -14,11 +16,9 @@ from undercurrent.execution.pretrade import (
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
-def test_stale_book_asof() -> None:
+def _run(*, recv: datetime, last_recv: datetime | None, as_of: datetime):
     lp, fp, _ = default_paths()
     limits, fees = load_limits(lp), load_fees(fp)
-    recv = datetime(2026, 11, 16, 10, 0, 0, tzinfo=HCM)
-    as_of = recv + timedelta(seconds=15)
     book = BookSnapshot(
         exchange_ts=recv,
         recv_ts=recv,
@@ -27,8 +27,9 @@ def test_stale_book_asof() -> None:
         asks=(BookLevel(Decimal("101"), 100),),
         ceil_px=Decimal("110"),
         floor_px=Decimal("90"),
+        last_recv_ts=last_recv,
     )
-    r = pretrade(
+    return pretrade(
         symbol="VIC",
         side="BUY",
         quantity=100,
@@ -44,8 +45,24 @@ def test_stale_book_asof() -> None:
         fees=fees,
         universe=["VIC"],
     )
+
+
+def test_stale_book_asof() -> None:
+    recv = datetime(2026, 11, 16, 10, 0, 0, tzinfo=HCM)
+    as_of = recv + timedelta(seconds=15)
+    r = _run(recv=recv, last_recv=None, as_of=as_of)
     assert "STALE_BOOK_ASOF" in r.flags
     assert next(c for c in r.checks if c.name == "DATA_QUALITY").severity == "WARN"
+
+
+def test_unchanged_book_with_dedup_confirms_not_stale() -> None:
+    """Book content unchanged 30 s; byte-identical frames every 1 s → fresh."""
+    t0 = datetime(2026, 11, 16, 10, 0, 0, tzinfo=HCM)
+    as_of = t0 + timedelta(seconds=30)
+    # Last duplicate confirm 1 s before as_of (F002 would have suppressed it)
+    last_recv = as_of - timedelta(seconds=1)
+    r = _run(recv=t0, last_recv=last_recv, as_of=as_of)
+    assert "STALE_BOOK_ASOF" not in r.flags
 
 
 def test_indicative_ato() -> None:

@@ -91,15 +91,22 @@ def test_sort_reject_first_then_participation_desc() -> None:
 
 
 def test_row_and_markdown_write(tmp_path) -> None:
+    from undercurrent.execution.pretrade_report import COST_VIS_COL, FOOTNOTE, IMPACT_COL
+
     r = _result("VIC")
     row = row_from_result(r, adv20_vnd=Decimal("500000000000"))
     assert row["symbol"] == "VIC"
     assert row["adv20_vnd_bn"] == 500.0
     assert row["participation_pct"] is not None
+    assert row["pct_vis_pct"] is not None
     assert isinstance(row["cost_vnd"][0], str)
     assert "." not in row["cost_vnd"][0]
     for cell in row["non_pass_checks"]:
         assert "=" in cell and " vs " in cell
+        if cell.startswith("ORDER_NOTIONAL_MAX="):
+            assert "tỷ" in cell and "warn" in cell and "reject" in cell
+        if cell.startswith("PARTICIPATION_ADV="):
+            assert "%" in cell
 
     payload = build_payload(
         [row],
@@ -117,6 +124,10 @@ def test_row_and_markdown_write(tmp_path) -> None:
     assert "config_hash" in md
     assert "VIC" in md
     assert "Tham gia %" in md
+    assert COST_VIS_COL in md
+    assert IMPACT_COL in md
+    assert FOOTNOTE in md
+    assert " %" in md  # pct_vis as percent
 
     stem = report_stem(
         session_date="2026-11-16",
@@ -131,3 +142,22 @@ def test_row_and_markdown_write(tmp_path) -> None:
     body = json_path.read_text(encoding="utf-8")
     assert '"rows"' in body
     assert "VIC" in body
+
+
+def test_check_cell_formatting() -> None:
+    from undercurrent.execution.pretrade_report import _fmt_measured, _fmt_threshold
+
+    assert _fmt_measured("ORDER_NOTIONAL_MAX", 10_000_000_000) == "10.00 tỷ"
+    assert _fmt_measured("PARTICIPATION_ADV", 0.1317) == "13.17 %"
+    assert _fmt_measured("LIQUIDITY_DAYS", 2.13865) == "2.14 ngày"
+    assert (
+        _fmt_threshold(
+            "ORDER_NOTIONAL_MAX",
+            {"warn": 5_000_000_000.0, "reject": 20_000_000_000.0},
+        )
+        == "warn 5.00 tỷ / reject 20.00 tỷ"
+    )
+    assert (
+        _fmt_threshold("PARTICIPATION_ADV", {"warn": 0.05, "reject": 0.1})
+        == "warn 5.00 % / reject 10.00 %"
+    )

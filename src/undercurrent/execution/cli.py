@@ -49,7 +49,13 @@ def _parse_as_of(s: str | None) -> datetime | None:
     return dt
 
 
-def _book_from_db(conn: Any, symbol: str, as_of: datetime) -> BookSnapshot | None:
+def _book_from_db(
+    conn: Any,
+    symbol: str,
+    as_of: datetime,
+    *,
+    last_recv_ts: datetime | None = None,
+) -> BookSnapshot | None:
     from undercurrent.store import repositories as repos
 
     row = repos.fetch_book_as_of(conn, symbol=symbol, as_of=as_of)
@@ -81,15 +87,22 @@ def _book_from_db(conn: Any, symbol: str, as_of: datetime) -> BookSnapshot | Non
     )
     ceil = Decimal(str(row["ceil_px"])) if row.get("ceil_px") is not None else None
     floor = Decimal(str(row["floor_px"])) if row.get("floor_px") is not None else None
+    accepted_recv = row["recv_ts"]
+    # Prefer bronze last-received (counts F002 dedup confirms); never older
+    # than the accepted snapshot itself.
+    fresh = last_recv_ts
+    if fresh is not None and accepted_recv is not None and fresh < accepted_recv:
+        fresh = accepted_recv
     return BookSnapshot(
         exchange_ts=row["exchange_ts"],
-        recv_ts=row["recv_ts"],
+        recv_ts=accepted_recv,
         phase=str(row["phase"]),
         bids=bids,
         asks=asks,
         ceil_px=ceil,
         floor_px=floor,
         bronze_ref=row.get("bronze_ref"),
+        last_recv_ts=fresh or accepted_recv,
     )
 
 
@@ -238,6 +251,23 @@ def main(argv: list[str] | None = None) -> int:
                     sig_f,
                 )
 
+    # One-time: latest RECEIVED stockInfo ≤ as_of (dedup confirms count)
+    last_recv_map: dict[str, datetime] = {}
+    if as_of is not None:
+        from undercurrent.execution.book_freshness import last_recv_by_symbol
+
+        for root in (
+            Path(args.bronze_root),
+            Path("bronze"),
+            Path("tests/fixtures/neo/bronze_slice_2026-11-16"),
+        ):
+            if root.is_dir():
+                last_recv_map = last_recv_by_symbol(
+                    root, args.date, as_of, symbols
+                )
+                if last_recv_map:
+                    break
+
     setup_ms = (time.perf_counter() - t_setup0) * 1000
     print(DISCLAIMER)
     if not args.json:
@@ -281,7 +311,12 @@ def main(argv: list[str] | None = None) -> int:
                             30,
                             tzinfo=HCM,
                         )
-                    book = _book_from_db(conn, sym, ao)
+                    book = _book_from_db(
+                        conn,
+                        sym,
+                        ao,
+                        last_recv_ts=last_recv_map.get(sym),
+                    )
                     integ = load_integrity_context(
                         conn,
                         symbol=sym,

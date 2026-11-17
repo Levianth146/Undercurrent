@@ -124,6 +124,9 @@ class BookSnapshot:
     ceil_px: Decimal | None
     floor_px: Decimal | None
     bronze_ref: str | None = None
+    # Latest RECEIVED confirmation ≤ as_of (includes F002 byte-identical
+    # frames that were dedup-suppressed; excludes STALE_REGRESS/STALE_BOOK).
+    last_recv_ts: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -525,7 +528,10 @@ def pretrade(
         as_of_dt = as_of or datetime(1970, 1, 1, tzinfo=UTC)
     else:
         as_of_dt = as_of or book.exchange_ts
-        age = (as_of_dt - book.recv_ts).total_seconds()
+        # FORMULAS §C — book age from latest received confirmation, not only
+        # the last accepted (dedup-suppressed identical frames count).
+        fresh_ts = book.last_recv_ts or book.recv_ts
+        age = (as_of_dt - fresh_ts).total_seconds()
         if _phase_cont(book.phase) and age > 10:
             flags.append("STALE_BOOK_ASOF")
         if _indicative(book):
