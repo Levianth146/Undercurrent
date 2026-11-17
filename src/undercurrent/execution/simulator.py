@@ -83,10 +83,29 @@ class SimOrderState:
     floor_px: Decimal | None = None
     book: VirtualSideBook | None = None
     fills: list[FillSlice] = field(default_factory=list)
+    decision_ts: datetime | None = None
+    # FORMULAS §S3 — mid of accepted book at decision / arrival
+    p_dec: Decimal | None = None
+    p_arr: Decimal | None = None
+    # FORMULAS §S1 — accumulates ρ·ΔV across intervals; lot fills debit it
+    part_credit: float = 0.0
 
     @property
     def q_rem(self) -> int:
         return max(0, self.qty - self.filled_qty)
+
+
+def mid_from_book(snap: BookSnapshot) -> Decimal:
+    """FORMULAS §S3 — mid = (bid1 + ask1) / 2 when both sides present."""
+    if snap.bid and snap.ask:
+        return (
+            Decimal(str(snap.bid[0].price)) + Decimal(str(snap.ask[0].price))
+        ) / Decimal(2)
+    if snap.ask:
+        return Decimal(str(snap.ask[0].price))
+    if snap.bid:
+        return Decimal(str(snap.bid[0].price))
+    return Decimal(0)
 
 
 def delta_v_market(*, cum0: int, cum1: int) -> int:
@@ -198,14 +217,14 @@ def buy_reserve_vnd(*, qty: int, p_hat: Decimal, fee_rate: float) -> Decimal:
 
 @dataclass
 class SymbolBookPool:
-    """Shared virtual book + ρ_portfolio budget for user orders on one symbol."""
+    """Shared virtual book + accumulating ρ_portfolio credit for user orders."""
 
     book: VirtualSideBook | None = None
-    rho_portfolio_budget: int = 0
+    rho_portfolio_credit: float = 0.0
 
-    def reset_interval(self, book: VirtualSideBook, *, budget: int) -> None:
+    def reset_interval(self, book: VirtualSideBook, *, credit: float) -> None:
         self.book = book
-        self.rho_portfolio_budget = max(0, budget)
+        self.rho_portfolio_credit = max(0.0, float(credit))
 
 
 def participation_room(
@@ -214,10 +233,24 @@ def participation_room(
     delta_v: int,
     shared_budget_rem: int | None,
 ) -> int:
+    """Legacy per-interval room (tests); prefer credit path in advance_order_on_interval."""
     own = int(order_rho * delta_v)
     if shared_budget_rem is None:
         return max(0, own)
     return max(0, min(own, shared_budget_rem))
+
+
+def credit_lot_allowance(
+    *,
+    order_credit: float,
+    shared_credit: float | None,
+    q_rem: int,
+) -> int:
+    """FORMULAS §S1 — lot-rounded fill size from accumulated credits."""
+    avail = float(order_credit)
+    if shared_credit is not None:
+        avail = min(avail, float(shared_credit))
+    return min(int(q_rem), round_lot(int(avail)))
 
 
 def advance_order_on_interval(
@@ -236,28 +269,31 @@ def advance_order_on_interval(
     if order.q_rem <= 0:
         return None
 
+    # FORMULAS §S1 — accumulate ρ·ΔV credit (lot starvation fix)
+    order.part_credit += float(order.rho) * float(ctx.delta_v)
+
     book: VirtualSideBook
     if order.research_mode or pool is None:
         if order.book is None:
             order.book = VirtualSideBook.from_snapshot(ctx.snap0, side=order.side)
         assert order.book is not None
         book = order.book
-        shared_rem: int | None = None
+        shared_cred: float | None = None
     else:
         if pool.book is None:
             pool.reset_interval(
                 VirtualSideBook.from_snapshot(ctx.snap0, side=order.side),
-                budget=0,  # caller sets budget before allocation loop
+                credit=0.0,
             )
         assert pool.book is not None
         book = pool.book
-        shared_rem = pool.rho_portfolio_budget
+        shared_cred = pool.rho_portfolio_credit
 
-    room = participation_room(
-        order_rho=order.rho, delta_v=ctx.delta_v, shared_budget_rem=shared_rem
+    want = credit_lot_allowance(
+        order_credit=order.part_credit,
+        shared_credit=shared_cred,
+        q_rem=order.q_rem,
     )
-    want = min(order.q_rem, room)
-    want = round_lot(want)
     if want <= 0:
         return None
 
@@ -277,11 +313,11 @@ def advance_order_on_interval(
         return None
 
     deplete_book(book, level_fills)
-    if pool is not None and not order.research_mode and pool.book is not None:
-        filled_here = sum(q for _, q in level_fills)
-        pool.rho_portfolio_budget = max(0, pool.rho_portfolio_budget - filled_here)
-
     qty = sum(q for _, q in level_fills)
+    order.part_credit = max(0.0, order.part_credit - float(qty))
+    if pool is not None and not order.research_mode and pool.book is not None:
+        pool.rho_portfolio_credit = max(0.0, pool.rho_portfolio_credit - float(qty))
+
     notional = sum((px * Decimal(q) for px, q in level_fills), Decimal(0))
     vwap = notional / Decimal(qty)
     fee = notional * Decimal(str(fee_rate))
@@ -337,17 +373,22 @@ def allocate_user_orders(
     rho_portfolio: float,
     fee_rate: float,
     tax_rate: float = 0.0,
-) -> list[FillSlice]:
-    """Same-side user orders: shared book + ρ_portfolio budget by (arrival_ts, order_id)."""
+    portfolio_credit: float = 0.0,
+) -> tuple[list[FillSlice], float]:
+    """Same-side user orders: shared book + accumulating ρ_portfolio credit.
+
+    Returns (fills, remaining portfolio_credit) for the caller to carry across intervals.
+    """
     working = [o for o in orders if o.status == "WORKING" and not o.research_mode]
     if not working:
-        return []
+        # Still accumulate unused portfolio credit for this interval
+        return [], float(portfolio_credit) + float(rho_portfolio) * float(ctx.delta_v)
     working.sort(key=lambda o: (o.arrival_ts, o.order_id))
     side = working[0].side
     pool = SymbolBookPool()
     pool.reset_interval(
         VirtualSideBook.from_snapshot(ctx.snap0, side=side),
-        budget=int(rho_portfolio * ctx.delta_v),
+        credit=float(portfolio_credit) + float(rho_portfolio) * float(ctx.delta_v),
     )
     out: list[FillSlice] = []
     for o in working:
@@ -358,7 +399,7 @@ def allocate_user_orders(
         )
         if sl is not None:
             out.append(sl)
-    return out
+    return out, pool.rho_portfolio_credit
 
 
 def snap_from_levels(
@@ -382,10 +423,12 @@ __all__ = [
     "allocate_user_orders",
     "buy_reserve_vnd",
     "cancel_order",
+    "credit_lot_allowance",
     "delta_v_market",
     "end_session",
     "fillable_at_level",
     "guarded_walk_qty",
+    "mid_from_book",
     "p_hat_hi",
     "participation_room",
     "snap_from_levels",

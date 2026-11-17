@@ -16,6 +16,7 @@ from undercurrent.execution.simulator import (
     allocate_user_orders,
     delta_v_market,
     end_session,
+    mid_from_book,
 )
 from undercurrent.execution.tca import build_tca, tca_to_dict
 from undercurrent.market_rules import is_continuous_phase
@@ -64,7 +65,10 @@ class SimExecutionModule:
     _in_cont: bool = False
     _last_mark_minute: tuple[int, int, int, int] | None = None
     _last_prices: dict[str, Decimal] = field(default_factory=dict)
+    _last_mids: dict[str, Decimal] = field(default_factory=dict)
     _fill_counts: dict[int, int] = field(default_factory=dict)
+    # (symbol, side) → accumulating ρ_portfolio credit across CONT intervals
+    _rho_port_credit: dict[tuple[str, str], float] = field(default_factory=dict)
 
     def register(self, order: SimOrderState) -> None:
         self.orders[order.order_id] = order
@@ -91,6 +95,7 @@ class SimExecutionModule:
             self._last_prices[symbol] = Decimal(str(last_px))
         if cont and snap is not None:
             prev = self._prev.get(symbol)
+            self._capture_benchmark_mids(symbol=symbol, prev=prev, ts=ts, snap=snap)
             if prev is not None:
                 self._advance_interval(
                     symbol=symbol,
@@ -100,9 +105,36 @@ class SimExecutionModule:
                     snap=snap,
                     phase=phase,
                 )
+            self._last_mids[symbol] = mid_from_book(snap)
             self._prev[symbol] = _PrevFrame(ts=ts, cum_vol=cum, snap=snap, phase=phase)
         self._in_cont = cont
         self._maybe_mark(ts)
+
+    def _capture_benchmark_mids(
+        self,
+        *,
+        symbol: str,
+        prev: _PrevFrame | None,
+        ts: datetime,
+        snap: BookSnapshot,
+    ) -> None:
+        """FORMULAS §S3 — set P_dec/P_arr from accepted book mid at decision/arrival."""
+        mid_now = mid_from_book(snap)
+        mid_prev = mid_from_book(prev.snap) if prev is not None else mid_now
+        for o in self.orders.values():
+            if o.symbol != symbol:
+                continue
+            dec_ts = o.decision_ts or o.arrival_ts
+            if o.p_dec is None and dec_ts is not None and dec_ts <= ts:
+                if prev is not None and prev.ts <= dec_ts:
+                    o.p_dec = mid_prev
+                else:
+                    o.p_dec = mid_now if prev is None else mid_prev
+            if o.p_arr is None and o.arrival_ts <= ts:
+                if prev is not None and prev.ts <= o.arrival_ts:
+                    o.p_arr = mid_prev
+                else:
+                    o.p_arr = mid_now if prev is None else mid_prev
 
     def _advance_interval(
         self,
@@ -140,13 +172,17 @@ class SimExecutionModule:
         for side in ("BUY", "SELL"):
             side_orders = [o for o in users if o.side == side]
             if side_orders:
-                allocate_user_orders(
+                key = (symbol, side)
+                cred = self._rho_port_credit.get(key, 0.0)
+                _, cred = allocate_user_orders(
                     side_orders,
                     ctx,
                     rho_portfolio=self.rho_portfolio,
                     fee_rate=self.fee_rate,
                     tax_rate=self.tax_rate if side == "SELL" else 0.0,
+                    portfolio_credit=cred,
                 )
+                self._rho_port_credit[key] = cred
         for o in research:
             advance_order_on_interval(
                 o,
@@ -166,16 +202,21 @@ class SimExecutionModule:
     ) -> None:
         if order.order_id in self.tca_by_order:
             return
-        mid = self._last_prices.get(order.symbol, Decimal(0))
-        if mid <= 0 and order.fills:
-            mid = order.fills[0].px
+        # FORMULAS §S3 — P_dec/P_arr are book mids; never last_px / bid1
+        p_end = self._last_mids.get(order.symbol) or self._last_prices.get(
+            order.symbol, Decimal(0)
+        )
+        if p_end <= 0 and order.fills:
+            p_end = order.fills[0].px
+        p_dec = order.p_dec if order.p_dec is not None and order.p_dec > 0 else p_end
+        p_arr = order.p_arr if order.p_arr is not None and order.p_arr > 0 else p_dec
         tca = build_tca(
             side=order.side,
             qty=order.qty,
             fills=order.fills,
-            p_dec=mid,
-            p_arr=mid,
-            p_end=mid,
+            p_dec=p_dec,
+            p_arr=p_arr,
+            p_end=p_end,
             status=status,
             phantom_refused_qty=order.phantom_refused_qty,
             phantom_refused_vnd=order.phantom_refused_vnd,

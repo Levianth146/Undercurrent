@@ -50,7 +50,7 @@ def test_user_orders_share_budget_by_arrival() -> None:
         ceil_px=Decimal("200"),
     )
     allocate_user_orders(
-        [late, early], ctx, rho_portfolio=0.5, fee_rate=0.0015
+        [late, early], ctx, rho_portfolio=0.5, fee_rate=0.0015, portfolio_credit=0.0
     )
     # Shared budget 0.5*1000=500; early arrives first
     assert early.filled_qty + late.filled_qty <= 500

@@ -57,6 +57,8 @@ def _load_working_sim_orders(sim_mod: SimExecutionModule, *, default_rho: float)
             for row in repos.load_working_orders(conn):
                 cash = Decimal(str(row.get("reserve_cash_vnd") or 0))
                 qty_r = int(row.get("reserve_qty") or 0)
+                arrival = row["arrival_ts"] or row["decision_ts"]
+                decision = row.get("decision_ts") or arrival
                 sim_mod.register(
                     SimOrderState(
                         order_id=int(row["order_id"]),
@@ -69,7 +71,8 @@ def _load_working_sim_orders(sim_mod: SimExecutionModule, *, default_rho: float)
                             else None
                         ),
                         rho=float(row.get("participation") or default_rho),
-                        arrival_ts=row["arrival_ts"] or row["decision_ts"],
+                        arrival_ts=arrival,
+                        decision_ts=decision,
                         status="WORKING",
                         research_mode=bool(row.get("research_mode")),
                         gate_overall=row.get("gate_overall"),

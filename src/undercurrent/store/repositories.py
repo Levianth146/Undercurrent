@@ -1211,3 +1211,167 @@ def insert_portfolio_snapshot(conn: Connection, row: dict[str, Any]) -> None:
         row,
     )
 
+
+def resolve_portfolio_id(conn: Connection, name: str) -> tuple[int, str] | None:
+    """Resolve risk.portfolio by code or name. Returns (portfolio_id, code) or None."""
+    row = conn.execute(
+        text(
+            """
+            SELECT portfolio_id, code FROM risk.portfolio
+            WHERE code = :n OR name = :n
+            ORDER BY CASE WHEN code = :n THEN 0 ELSE 1 END
+            LIMIT 1
+            """
+        ),
+        {"n": name},
+    ).mappings().first()
+    if row is None:
+        return None
+    return int(row["portfolio_id"]), str(row["code"])
+
+
+def reset_sim_portfolio(
+    conn: Connection,
+    *,
+    portfolio_name: str,
+    init_path: Path | str,
+    yes: bool,
+) -> dict[str, Any]:
+    """Delete NON-research sim orders/fills/snapshots; re-seed cash/holdings from YAML.
+
+    Never touches research_mode rows. Refuses when yes=False (dry counts only).
+    """
+    import yaml
+    from pydantic import ValidationError
+
+    from undercurrent.risk.portfolio import PortfolioYaml
+
+    resolved = resolve_portfolio_id(conn, portfolio_name)
+    if resolved is None:
+        msg = f"portfolio not found: {portfolio_name!r}"
+        raise ValueError(msg)
+    pid, code = resolved
+    p = Path(init_path)
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    try:
+        model = PortfolioYaml.model_validate(raw)
+    except ValidationError as e:
+        msg = f"invalid portfolio config {p}: {e}"
+        raise ValueError(msg) from e
+
+    n_orders = int(
+        conn.execute(
+            text(
+                """
+                SELECT count(*) FROM exec.sim_order
+                WHERE portfolio_id = :pid AND research_mode = FALSE
+                """
+            ),
+            {"pid": pid},
+        ).scalar()
+        or 0
+    )
+    n_fills = int(
+        conn.execute(
+            text(
+                """
+                SELECT count(*) FROM exec.sim_fill f
+                JOIN exec.sim_order o ON o.order_id = f.order_id
+                WHERE o.portfolio_id = :pid AND o.research_mode = FALSE
+                """
+            ),
+            {"pid": pid},
+        ).scalar()
+        or 0
+    )
+    n_snaps = int(
+        conn.execute(
+            text(
+                "SELECT count(*) FROM risk.portfolio_snapshot WHERE portfolio_id = :pid"
+            ),
+            {"pid": pid},
+        ).scalar()
+        or 0
+    )
+    n_research = int(
+        conn.execute(
+            text(
+                """
+                SELECT count(*) FROM exec.sim_order
+                WHERE portfolio_id = :pid AND research_mode = TRUE
+                """
+            ),
+            {"pid": pid},
+        ).scalar()
+        or 0
+    )
+    counts = {
+        "portfolio_id": pid,
+        "code": code,
+        "orders": n_orders,
+        "fills": n_fills,
+        "snapshots": n_snaps,
+        "research_orders_kept": n_research,
+        "applied": False,
+    }
+    if not yes:
+        return counts
+
+    conn.execute(
+        text(
+            """
+            DELETE FROM exec.sim_fill f
+            USING exec.sim_order o
+            WHERE f.order_id = o.order_id
+              AND o.portfolio_id = :pid
+              AND o.research_mode = FALSE
+            """
+        ),
+        {"pid": pid},
+    )
+    conn.execute(
+        text(
+            """
+            DELETE FROM exec.sim_order
+            WHERE portfolio_id = :pid AND research_mode = FALSE
+            """
+        ),
+        {"pid": pid},
+    )
+    conn.execute(
+        text("DELETE FROM risk.portfolio_snapshot WHERE portfolio_id = :pid"),
+        {"pid": pid},
+    )
+    conn.execute(
+        text("DELETE FROM risk.position WHERE portfolio_id = :pid"),
+        {"pid": pid},
+    )
+    conn.execute(
+        text(
+            """
+            UPDATE risk.portfolio
+            SET cash_vnd = :cash, name = :name
+            WHERE portfolio_id = :pid
+            """
+        ),
+        {"pid": pid, "cash": model.cash_vnd, "name": model.name},
+    )
+    for h in model.holdings:
+        ensure_instrument(conn, h.symbol, "HOSE", "EQUITY")
+        conn.execute(
+            text(
+                """
+                INSERT INTO risk.position (portfolio_id, symbol, qty, qty_settled, avg_px)
+                VALUES (:pid, :sym, :qty, :settled, 0)
+                """
+            ),
+            {
+                "pid": pid,
+                "sym": h.symbol,
+                "qty": int(h.settled_qty + h.unsettled_qty),
+                "settled": int(h.settled_qty),
+            },
+        )
+    counts["applied"] = True
+    return counts
+

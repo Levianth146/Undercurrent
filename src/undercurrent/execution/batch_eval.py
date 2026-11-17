@@ -459,11 +459,14 @@ def _attach_draw(
         limit_px=None,
         rho=rho,
         arrival_ts=draw.decision_ts,
+        decision_ts=draw.decision_ts,
         status="WORKING",
         research_mode=True,
         gate_overall=str(draw.gate_overall),
         ceil_px=pbook.ceil_px if pbook else None,
         floor_px=pbook.floor_px if pbook else None,
+        p_dec=mid,
+        p_arr=mid,
     )
     draw.attached = True
 
