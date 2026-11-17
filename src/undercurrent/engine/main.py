@@ -467,6 +467,9 @@ def run_engine(args: argparse.Namespace) -> int:
         book_in_cont = False
     elif final_ts is not None:
         sim_mod.end_session_phase(ts=final_ts, finalize=True)
+    # Apply F005 PULL windows and rewrite TCA with at_pull / cancel split
+    sim_mod.set_pull_events(book_mod.events)
+    sim_mod.rewrite_all_tca()
 
     ordered = sorted(
         builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())

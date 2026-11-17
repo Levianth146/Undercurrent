@@ -28,6 +28,10 @@ class TCAReport:
     Opp_bps: float
     phantom_refused_qty: int
     phantom_refused_vnd: Decimal
+    refused_at_pull_qty: int
+    refused_at_pull_vnd: Decimal
+    refused_cancel_qty: int
+    refused_cancel_vnd: Decimal
     forecast_impact_bps: tuple[float, float]
     forecast_result_hash: str | None
     filled_qty: int
@@ -65,8 +69,12 @@ def build_tca(
     phantom_refused_vnd: Decimal,
     forecast_impact_bps: tuple[float, float],
     forecast_result_hash: str | None = None,
+    refused_at_pull_qty: int = 0,
+    refused_at_pull_vnd: Decimal = Decimal(0),
+    refused_cancel_qty: int | None = None,
+    refused_cancel_vnd: Decimal | None = None,
 ) -> TCAReport:
-    """FORMULAS §S3 (+ PHANTOM_REFUSED, open-loop note)."""
+    """FORMULAS §S3 (+ PHANTOM_REFUSED split, open-loop note)."""
     s = _s(side)
     filled = sum(f.qty for f in fills)
     unfilled = max(0, qty - filled)
@@ -84,6 +92,18 @@ def build_tca(
     opp = 0.0
     if unfilled > 0 and qty > 0:
         opp = s * float((p_end - p_dec) / p_dec) * (unfilled / qty) * 1e4
+    pull_q = int(refused_at_pull_qty)
+    pull_v = Decimal(refused_at_pull_vnd)
+    if refused_cancel_qty is None:
+        cancel_q = max(0, int(phantom_refused_qty) - pull_q)
+    else:
+        cancel_q = int(refused_cancel_qty)
+    if refused_cancel_vnd is None:
+        cancel_v = Decimal(phantom_refused_vnd) - pull_v
+        if cancel_v < 0:
+            cancel_v = Decimal(0)
+    else:
+        cancel_v = Decimal(refused_cancel_vnd)
     refs = tuple(r for f in fills if (r := f.bronze_ref) is not None)
     payload: dict[str, Any] = {
         "P_dec": str(p_dec),
@@ -96,6 +116,10 @@ def build_tca(
         "Opp_bps": opp,
         "phantom_refused_qty": phantom_refused_qty,
         "phantom_refused_vnd": str(phantom_refused_vnd),
+        "refused_at_pull_qty": pull_q,
+        "refused_at_pull_vnd": str(pull_v),
+        "refused_cancel_qty": cancel_q,
+        "refused_cancel_vnd": str(cancel_v),
         "forecast_impact_bps": list(forecast_impact_bps),
         "forecast_result_hash": forecast_result_hash,
         "filled_qty": filled,
@@ -117,6 +141,10 @@ def build_tca(
         Opp_bps=opp,
         phantom_refused_qty=phantom_refused_qty,
         phantom_refused_vnd=phantom_refused_vnd,
+        refused_at_pull_qty=pull_q,
+        refused_at_pull_vnd=pull_v,
+        refused_cancel_qty=cancel_q,
+        refused_cancel_vnd=cancel_v,
         forecast_impact_bps=forecast_impact_bps,
         forecast_result_hash=forecast_result_hash,
         filled_qty=filled,
@@ -134,6 +162,8 @@ def tca_to_dict(report: TCAReport) -> dict[str, Any]:
     d["P_arr"] = str(report.P_arr)
     d["P_exec"] = None if report.P_exec is None else str(report.P_exec)
     d["phantom_refused_vnd"] = str(report.phantom_refused_vnd)
+    d["refused_at_pull_vnd"] = str(report.refused_at_pull_vnd)
+    d["refused_cancel_vnd"] = str(report.refused_cancel_vnd)
     d["forecast_impact_bps"] = list(report.forecast_impact_bps)
     d["bronze_refs"] = list(report.bronze_refs)
     return d
@@ -206,7 +236,13 @@ def main(argv: list[str] | None = None) -> int:
 
     phant_q = tca.get("phantom_refused_qty") if isinstance(tca, dict) else None
     phant_v = tca.get("phantom_refused_vnd") if isinstance(tca, dict) else None
-    print(f"## PHANTOM_REFUSED qty={phant_q} vnd={phant_v}")
+    pull_q = tca.get("refused_at_pull_qty") if isinstance(tca, dict) else None
+    pull_v = tca.get("refused_at_pull_vnd") if isinstance(tca, dict) else None
+    cancel_q = tca.get("refused_cancel_qty") if isinstance(tca, dict) else None
+    cancel_v = tca.get("refused_cancel_vnd") if isinstance(tca, dict) else None
+    print(f"## PHANTOM_REFUSED total qty={phant_q} vnd={phant_v}")
+    print(f"  refused_at_pull qty={pull_q} vnd={pull_v}")
+    print(f"  refused_cancel qty={cancel_q} vnd={cancel_v}")
     print("## §S3 TCA")
     if isinstance(tca, dict) and tca:
         for k in (
@@ -219,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
             "P_exec",
             "filled_qty",
             "unfilled_qty",
+            "refused_at_pull_qty",
+            "refused_cancel_qty",
             "tca_hash",
             "open_loop_bias_note",
         ):

@@ -11,12 +11,15 @@ from undercurrent.analytics.book import BookLevel, BookSnapshot
 from undercurrent.engine.foreign_flow_module import is_equity_symbol
 from undercurrent.execution.simulator import (
     IntervalContext,
+    PullWindow,
     SimOrderState,
     advance_order_on_interval,
     allocate_user_orders,
     delta_v_market,
     end_session,
+    finalize_phantom_split,
     mid_from_book,
+    pull_windows_from_events,
 )
 from undercurrent.execution.tca import build_tca, tca_to_dict
 from undercurrent.market_rules import is_continuous_phase
@@ -69,6 +72,18 @@ class SimExecutionModule:
     _fill_counts: dict[int, int] = field(default_factory=dict)
     # (symbol, side) → accumulating ρ_portfolio credit across CONT intervals
     _rho_port_credit: dict[tuple[str, str], float] = field(default_factory=dict)
+    pull_windows: list[PullWindow] = field(default_factory=list)
+
+    def set_pull_events(self, events: list[dict[str, Any]]) -> None:
+        """Load F005 §B8 PULL windows for phantom split (call before TCA write)."""
+        self.pull_windows = pull_windows_from_events(events)
+
+    def rewrite_all_tca(self) -> None:
+        """Recompute TCA for terminal orders after pull windows are set."""
+        self.tca_by_order.clear()
+        for o in self.orders.values():
+            if o.status in {"FILLED", "PARTIAL_EOD"}:
+                self._write_tca(o, status=o.status)
 
     def register(self, order: SimOrderState) -> None:
         self.orders[order.order_id] = order
@@ -202,6 +217,7 @@ class SimExecutionModule:
     ) -> None:
         if order.order_id in self.tca_by_order:
             return
+        finalize_phantom_split(order, self.pull_windows)
         # FORMULAS §S3 — P_dec/P_arr are book mids; never last_px / bid1
         p_end = self._last_mids.get(order.symbol) or self._last_prices.get(
             order.symbol, Decimal(0)
@@ -220,6 +236,10 @@ class SimExecutionModule:
             status=status,
             phantom_refused_qty=order.phantom_refused_qty,
             phantom_refused_vnd=order.phantom_refused_vnd,
+            refused_at_pull_qty=order.refused_at_pull_qty,
+            refused_at_pull_vnd=order.refused_at_pull_vnd,
+            refused_cancel_qty=order.refused_cancel_qty,
+            refused_cancel_vnd=order.refused_cancel_vnd,
             forecast_impact_bps=self._forecast_from_order(order),
         )
         self.tca_by_order[order.order_id] = tca_to_dict(tca)

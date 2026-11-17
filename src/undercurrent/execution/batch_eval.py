@@ -30,10 +30,13 @@ from undercurrent.execution.pretrade import (
 )
 from undercurrent.execution.simulator import (
     IntervalContext,
+    PullWindow,
     SimOrderState,
     advance_order_on_interval,
     delta_v_market,
     end_session,
+    finalize_phantom_split,
+    pull_windows_from_events,
 )
 from undercurrent.execution.tca import OPEN_LOOP_BIAS_NOTE, build_tca, tca_to_dict
 from undercurrent.market_rules import is_continuous_phase, session_phase_at
@@ -71,6 +74,8 @@ class AccuracyRow:
     bias: float | None
     coverage: float | None
     insufficient: bool
+    mean_refused_at_pull_bps: float | None = None
+    mean_refused_cancel_bps: float | None = None
 
 
 @dataclass
@@ -90,6 +95,10 @@ class SampleOrder:
     status: str = "PARTIAL_EOD"
     filled_qty: int = 0
     phantom_refused_qty: int = 0
+    refused_at_pull_bps: float = 0.0
+    refused_cancel_bps: float = 0.0
+    refused_at_pull_qty: int = 0
+    refused_cancel_qty: int = 0
     tca_hash: str = ""
     forecast_result_hash: str | None = None
 
@@ -175,15 +184,25 @@ def notional_bucket_bn(notional_vnd: float) -> str:
 
 def _cell_stats(
     rows: list[SampleOrder],
-) -> tuple[int, float | None, float | None, float | None, bool]:
+) -> tuple[
+    int,
+    float | None,
+    float | None,
+    float | None,
+    bool,
+    float | None,
+    float | None,
+]:
     n = len(rows)
     if n == 0:
-        return 0, None, None, None, True
+        return 0, None, None, None, True, None, None
     errs = [r.is_bps - 0.5 * (r.i_lo + r.i_hi) for r in rows]
     mae = sum(abs(e) for e in errs) / n
     bias = sum(errs) / n
     cov = sum(1 for r in rows if r.i_lo <= r.is_bps <= r.i_hi) / n
-    return n, mae, bias, cov, n < 20
+    mean_pull = sum(r.refused_at_pull_bps for r in rows) / n
+    mean_cancel = sum(r.refused_cancel_bps for r in rows) / n
+    return n, mae, bias, cov, n < 20, mean_pull, mean_cancel
 
 
 def accuracy_table(
@@ -207,7 +226,7 @@ def accuracy_table(
                 == bname
                 and (gate == "ALL" or s.gate_overall == gate)
             ]
-            n, mae, bias, cov, insuff = _cell_stats(subset)
+            n, mae, bias, cov, insuff, mean_pull, mean_cancel = _cell_stats(subset)
             out.append(
                 AccuracyRow(
                     bucket=bname,
@@ -217,6 +236,8 @@ def accuracy_table(
                     bias=bias,
                     coverage=cov,
                     insufficient=insuff,
+                    mean_refused_at_pull_bps=mean_pull,
+                    mean_refused_cancel_bps=mean_cancel,
                 )
             )
     return out
@@ -232,6 +253,8 @@ def table_hash(rows: list[AccuracyRow]) -> str:
             "bias": r.bias,
             "coverage": r.coverage,
             "insufficient": r.insufficient,
+            "mean_refused_at_pull_bps": r.mean_refused_at_pull_bps,
+            "mean_refused_cancel_bps": r.mean_refused_cancel_bps,
         }
         for r in rows
     ]
@@ -266,7 +289,9 @@ def render_report(
             continue
         lines.append(
             f"- {r.bucket}: n={r.n} mae={r.mae} bias={r.bias} "
-            f"coverage={r.coverage} insufficient={r.insufficient}"
+            f"coverage={r.coverage} insufficient={r.insufficient} "
+            f"mean_refused_at_pull_bps={r.mean_refused_at_pull_bps} "
+            f"mean_refused_cancel_bps={r.mean_refused_cancel_bps}"
         )
     lines += ["", "## Secondary (notional bn)", ""]
     for r in secondary:
@@ -274,7 +299,9 @@ def render_report(
             continue
         lines.append(
             f"- {r.bucket}: n={r.n} mae={r.mae} bias={r.bias} "
-            f"coverage={r.coverage} insufficient={r.insufficient}"
+            f"coverage={r.coverage} insufficient={r.insufficient} "
+            f"mean_refused_at_pull_bps={r.mean_refused_at_pull_bps} "
+            f"mean_refused_cancel_bps={r.mean_refused_cancel_bps}"
         )
     return "\n".join(lines) + "\n"
 
@@ -578,8 +605,62 @@ def replay_date(
             draw.mid_end = draw.p_dec or Decimal(1)
 
 
-def draws_to_samples(draws: list[_Draw]) -> list[SampleOrder]:
+def _refused_bps(vnd: Decimal, notional_vnd: float) -> float:
+    if notional_vnd <= 0:
+        return 0.0
+    return float(vnd) / float(notional_vnd) * 1e4
+
+
+def _load_pull_windows_for_date(session_date: str) -> list[PullWindow]:
+    """Best-effort: F005 PULL events already persisted for this session."""
+    try:
+        from sqlalchemy import text
+
+        from undercurrent.store.db import make_engine
+
+        eng = make_engine()
+        with eng.connect() as conn:
+            rows = conn.execute(
+                text(
+                    """
+                    SELECT symbol, side, price, details
+                    FROM analytics.book_event
+                    WHERE session_date = CAST(:d AS date) AND kind = 'PULL'
+                    """
+                ),
+                {"d": session_date},
+            ).mappings().all()
+        events: list[dict[str, Any]] = []
+        for r in rows:
+            details = r["details"]
+            if isinstance(details, str):
+                try:
+                    details = json.loads(details)
+                except json.JSONDecodeError:
+                    details = {}
+            if not isinstance(details, dict):
+                details = {}
+            events.append(
+                {
+                    "kind": "PULL",
+                    "symbol": r["symbol"],
+                    "side": r["side"],
+                    "price": r["price"],
+                    "details": details,
+                }
+            )
+        return pull_windows_from_events(events)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def draws_to_samples(
+    draws: list[_Draw],
+    *,
+    pulls_by_date: dict[str, list[PullWindow]] | None = None,
+) -> list[SampleOrder]:
     out: list[SampleOrder] = []
+    pulls_by_date = pulls_by_date or {}
     for d in draws:
         o = d.order
         if o is None or o.qty <= 0:
@@ -587,6 +668,7 @@ def draws_to_samples(draws: list[_Draw]) -> list[SampleOrder]:
         status: Literal["FILLED", "PARTIAL_EOD"] = (
             "FILLED" if o.status == "FILLED" else "PARTIAL_EOD"
         )
+        finalize_phantom_split(o, pulls_by_date.get(d.session_date) or [])
         tca = build_tca(
             side=d.side,
             qty=o.qty,
@@ -597,10 +679,16 @@ def draws_to_samples(draws: list[_Draw]) -> list[SampleOrder]:
             status=status,
             phantom_refused_qty=o.phantom_refused_qty,
             phantom_refused_vnd=o.phantom_refused_vnd,
+            refused_at_pull_qty=o.refused_at_pull_qty,
+            refused_at_pull_vnd=o.refused_at_pull_vnd,
+            refused_cancel_qty=o.refused_cancel_qty,
+            refused_cancel_vnd=o.refused_cancel_vnd,
             forecast_impact_bps=(d.i_lo, d.i_hi),
             forecast_result_hash=d.forecast_hash,
         )
         is_bps = float(tca.IS_bps) if tca.IS_bps is not None else 0.0
+        pull_bps = _refused_bps(o.refused_at_pull_vnd, d.notional_vnd)
+        cancel_bps = _refused_bps(o.refused_cancel_vnd, d.notional_vnd)
         out.append(
             SampleOrder(
                 notional_vnd=d.notional_vnd,
@@ -617,6 +705,10 @@ def draws_to_samples(draws: list[_Draw]) -> list[SampleOrder]:
                 status=status,
                 filled_qty=o.filled_qty,
                 phantom_refused_qty=o.phantom_refused_qty,
+                refused_at_pull_bps=pull_bps,
+                refused_cancel_bps=cancel_bps,
+                refused_at_pull_qty=o.refused_at_pull_qty,
+                refused_cancel_qty=o.refused_cancel_qty,
                 tca_hash=tca.tca_hash,
                 forecast_result_hash=d.forecast_hash,
             )
@@ -676,6 +768,7 @@ def run_batch(
     for dr in draws:
         by_date.setdefault(dr.session_date, []).append(dr)
 
+    pulls_by_date: dict[str, list[PullWindow]] = {}
     for d_s, day_draws in by_date.items():
         replay_date(
             session_date=d_s,
@@ -686,8 +779,9 @@ def run_batch(
             rho=rho,
             hist=hist,
         )
+        pulls_by_date[d_s] = _load_pull_windows_for_date(d_s)
 
-    samples = draws_to_samples(draws)
+    samples = draws_to_samples(draws, pulls_by_date=pulls_by_date)
     primary = accuracy_table(samples, by="participation")
     secondary = accuracy_table(samples, by="notional")
     md = render_report(
@@ -714,6 +808,10 @@ def run_batch(
             "status": sample.status,
             "filled_qty": sample.filled_qty,
             "phantom_refused_qty": sample.phantom_refused_qty,
+            "refused_at_pull_qty": sample.refused_at_pull_qty,
+            "refused_cancel_qty": sample.refused_cancel_qty,
+            "refused_at_pull_bps": sample.refused_at_pull_bps,
+            "refused_cancel_bps": sample.refused_cancel_bps,
             "tca_hash": sample.tca_hash,
             "forecast_result_hash": sample.forecast_result_hash,
         }

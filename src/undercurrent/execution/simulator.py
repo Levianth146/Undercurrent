@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from undercurrent.analytics.book import BookLevel, BookSnapshot, net_cancel
 from undercurrent.market_rules import is_continuous_phase, round_lot
@@ -60,6 +60,27 @@ class FillSlice:
     payload_hash: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RefusedSlice:
+    """One phantom-refused level touch during an interval (FORMULAS §S1)."""
+
+    ts: datetime
+    price: Decimal
+    qty: int
+    vnd: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class PullWindow:
+    """F005 §B8 PULL event window for phantom split matching."""
+
+    symbol: str
+    side: str  # ASK | BID (book side)
+    price: Decimal
+    t0: datetime
+    t1: datetime
+
+
 @dataclass
 class SimOrderState:
     order_id: int
@@ -75,6 +96,11 @@ class SimOrderState:
     filled_qty: int = 0
     phantom_refused_qty: int = 0
     phantom_refused_vnd: Decimal = Decimal(0)
+    refused_at_pull_qty: int = 0
+    refused_at_pull_vnd: Decimal = Decimal(0)
+    refused_cancel_qty: int = 0
+    refused_cancel_vnd: Decimal = Decimal(0)
+    refused_slices: list[RefusedSlice] = field(default_factory=list)
     reserve_cash_vnd: Decimal = Decimal(0)
     reserve_qty: int = 0
     reserve_initial_cash: Decimal = Decimal(0)
@@ -134,6 +160,103 @@ def fillable_at_level(
     return fillable, nc
 
 
+def book_side_for_order(side: Side) -> str:
+    """BUY walks ASK; SELL walks BID."""
+    return "ASK" if side == "BUY" else "BID"
+
+
+def _price_eq(a: Decimal | float, b: Decimal | float) -> bool:
+    return abs(float(a) - float(b)) < 1e-6
+
+
+def pull_windows_from_events(events: list[dict[str, Any]]) -> list[PullWindow]:
+    """Build PullWindow list from F005 book_event dicts (kind=PULL)."""
+    from datetime import datetime as _dt
+
+    out: list[PullWindow] = []
+    for e in events:
+        if e.get("kind") != "PULL":
+            continue
+        details = e.get("details") or {}
+        t0 = details.get("t0")
+        t1 = details.get("t1")
+        if isinstance(t0, str):
+            t0 = _dt.fromisoformat(t0)
+        if isinstance(t1, str):
+            t1 = _dt.fromisoformat(t1)
+        if t0 is None or t1 is None:
+            continue
+        out.append(
+            PullWindow(
+                symbol=str(e.get("symbol") or "").upper(),
+                side=str(e.get("side") or "").upper(),
+                price=Decimal(str(e.get("price"))),
+                t0=t0,
+                t1=t1,
+            )
+        )
+    return out
+
+
+def classify_refused_slices(
+    slices: list[RefusedSlice],
+    *,
+    symbol: str,
+    order_side: Side,
+    pulls: list[PullWindow],
+) -> tuple[int, Decimal, int, Decimal]:
+    """Split refused slices into (at_pull_qty, at_pull_vnd, cancel_qty, cancel_vnd)."""
+    book_side = book_side_for_order(order_side)
+    sym = symbol.upper()
+    pull_q = 0
+    pull_v = Decimal(0)
+    cancel_q = 0
+    cancel_v = Decimal(0)
+    for sl in slices:
+        at_pull = False
+        for pw in pulls:
+            if pw.symbol.upper() != sym:
+                continue
+            if pw.side.upper() != book_side:
+                continue
+            if not _price_eq(pw.price, sl.price):
+                continue
+            if pw.t0 < sl.ts <= pw.t1:
+                at_pull = True
+                break
+        if at_pull:
+            pull_q += sl.qty
+            pull_v += sl.vnd
+        else:
+            cancel_q += sl.qty
+            cancel_v += sl.vnd
+    return pull_q, pull_v, cancel_q, cancel_v
+
+
+def finalize_phantom_split(
+    order: SimOrderState, pulls: list[PullWindow] | None = None
+) -> None:
+    """FORMULAS §S1 — set refused_at_pull / refused_cancel from slices + pulls."""
+    pulls = pulls or []
+    if order.refused_slices:
+        pq, pv, cq, cv = classify_refused_slices(
+            order.refused_slices,
+            symbol=order.symbol,
+            order_side=order.side,
+            pulls=pulls,
+        )
+        order.refused_at_pull_qty = pq
+        order.refused_at_pull_vnd = pv
+        order.refused_cancel_qty = cq
+        order.refused_cancel_vnd = cv
+    else:
+        # No per-level detail: entire total is cancel (compat)
+        order.refused_at_pull_qty = 0
+        order.refused_at_pull_vnd = Decimal(0)
+        order.refused_cancel_qty = order.phantom_refused_qty
+        order.refused_cancel_vnd = order.phantom_refused_vnd
+
+
 def guarded_walk_qty(
     book: VirtualSideBook,
     *,
@@ -144,9 +267,10 @@ def guarded_walk_qty(
     ceil_px: Decimal | None,
     floor_px: Decimal | None,
     want: int,
-) -> tuple[list[tuple[Decimal, int]], int, Decimal]:
-    """Walk book with phantom guard. Returns (fills at levels), phantom_qty, phantom_vnd.
+) -> tuple[list[tuple[Decimal, int]], int, Decimal, list[tuple[Decimal, int, Decimal]]]:
+    """Walk book with phantom guard.
 
+    Returns (fills, phantom_qty, phantom_vnd, refused_parts[(px, qty, vnd)]).
     FORMULAS §S1 + §B6: absent-outside-window is not phantom; counted refused
     qty is ``min(refused, remaining need)`` at each level.
     """
@@ -156,6 +280,7 @@ def guarded_walk_qty(
     out: list[tuple[Decimal, int]] = []
     phantom_q = 0
     phantom_vnd = Decimal(0)
+    refused_parts: list[tuple[Decimal, int, Decimal]] = []
     book_side = BookSide.ASK if side == "BUY" else BookSide.BID
     for lv in book.levels:
         if rem <= 0:
@@ -183,15 +308,17 @@ def guarded_walk_qty(
         # Count only the refused qty that would have competed for our remaining need
         counted = min(int(refused), rem)
         if counted > 0:
+            vnd = Decimal(counted) * px
             phantom_q += counted
-            phantom_vnd += Decimal(counted) * px
+            phantom_vnd += vnd
+            refused_parts.append((px, counted, vnd))
         take = min(rem, fillable, lv.qty)
         take = round_lot(take)
         if take <= 0:
             continue
         out.append((px, take))
         rem -= take
-    return out, phantom_q, phantom_vnd
+    return out, phantom_q, phantom_vnd, refused_parts
 
 
 def deplete_book(book: VirtualSideBook, fills: list[tuple[Decimal, int]]) -> None:
@@ -297,7 +424,7 @@ def advance_order_on_interval(
     if want <= 0:
         return None
 
-    level_fills, phant_q, phant_vnd = guarded_walk_qty(
+    level_fills, phant_q, phant_vnd, refused_parts = guarded_walk_qty(
         book,
         side=order.side,
         snap1=ctx.snap1,
@@ -309,6 +436,13 @@ def advance_order_on_interval(
     )
     order.phantom_refused_qty += phant_q
     order.phantom_refused_vnd += phant_vnd
+    for px, rq, rv in refused_parts:
+        order.refused_slices.append(
+            RefusedSlice(ts=ctx.t1, price=px, qty=rq, vnd=rv)
+        )
+    # Provisional: all cancel until finalize_phantom_split(pulls)
+    order.refused_cancel_qty = order.phantom_refused_qty - order.refused_at_pull_qty
+    order.refused_cancel_vnd = order.phantom_refused_vnd - order.refused_at_pull_vnd
     if not level_fills:
         return None
 
@@ -416,20 +550,26 @@ def snap_from_levels(
 __all__ = [
     "FillSlice",
     "IntervalContext",
+    "PullWindow",
+    "RefusedSlice",
     "SimOrderState",
     "SymbolBookPool",
     "VirtualSideBook",
     "advance_order_on_interval",
     "allocate_user_orders",
+    "book_side_for_order",
     "buy_reserve_vnd",
     "cancel_order",
+    "classify_refused_slices",
     "credit_lot_allowance",
     "delta_v_market",
     "end_session",
     "fillable_at_level",
+    "finalize_phantom_split",
     "guarded_walk_qty",
     "mid_from_book",
     "p_hat_hi",
     "participation_room",
+    "pull_windows_from_events",
     "snap_from_levels",
 ]
