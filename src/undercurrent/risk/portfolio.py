@@ -248,7 +248,7 @@ class SimPortfolioProvider:
         *,
         adv20_vnd: dict[str, Decimal] | None = None,
         rho: float = 0.10,
-        portfolio_id: str = "sim",
+        portfolio_id: int | str = 0,
     ) -> dict[str, Any]:
         """Minute mark → NAV / HHI / Top1 / Top3 / max LD snapshot payload."""
         view = self.get()

@@ -944,9 +944,15 @@ def insert_sim_fill(conn: Connection, row: dict[str, Any]) -> int:
 def update_sim_order(conn: Connection, order_id: int, fields: dict[str, Any]) -> None:
     if not fields:
         return
-    cols = ", ".join(f"{k} = :{k}" for k in fields)
+    parts: list[str] = []
     params = dict(fields)
     params["order_id"] = order_id
+    for k in fields:
+        if k == "tca":
+            parts.append(f"{k} = CAST(:{k} AS jsonb)")
+        else:
+            parts.append(f"{k} = :{k}")
+    cols = ", ".join(parts)
     conn.execute(text(f"UPDATE exec.sim_order SET {cols} WHERE order_id = :order_id"), params)
 
 

@@ -83,6 +83,72 @@ def _load_working_sim_orders(sim_mod: SimExecutionModule, *, default_rho: float)
         return
 
 
+def _resolve_sim_portfolio_id() -> int | None:
+    """Numeric risk.portfolio id from portfolio_init.yaml (same as CLI --submit)."""
+    from undercurrent.store import repositories as repos
+
+    path = Path("configs") / "portfolio_init.yaml"
+    if not path.is_file():
+        return None
+    try:
+        eng = make_engine()
+        with eng.begin() as conn:
+            pid, _code = repos.ensure_sim_portfolio(conn, path)
+            return int(pid)
+    except Exception as exc:  # noqa: BLE001
+        print(f"sim portfolio resolve warning: {exc}", file=sys.stderr)
+        return None
+
+
+def _persist_isolated(
+    eng: Any,
+    *,
+    name: str,
+    fn: Any,
+) -> bool:
+    """Run one persist module in its own transaction; never poison siblings."""
+    try:
+        with eng.begin() as conn:
+            fn(conn)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"persist failed [{name}]: {exc}", file=sys.stderr)
+        return False
+
+
+def persist_sim_results(conn: Any, sim_mod: SimExecutionModule) -> None:
+    """Write sim fills / order status+TCA / portfolio snapshots (one txn)."""
+    from undercurrent.store import repositories as repos
+
+    for oid, sl in sim_mod.fills_log:
+        repos.insert_sim_fill(
+            conn,
+            {
+                "order_id": oid,
+                "ts": sl.ts,
+                "px": sl.px,
+                "qty": sl.qty,
+                "fee_vnd": sl.fee_vnd,
+            },
+        )
+    for oid, order in sim_mod.orders.items():
+        fields: dict[str, Any] = {
+            "status": order.status,
+            "reserve_cash_vnd": order.reserve_cash_vnd,
+            "reserve_qty": order.reserve_qty,
+        }
+        tca = sim_mod.tca_by_order.get(oid)
+        if tca is not None:
+            fields["tca"] = json.dumps(tca)
+        repos.update_sim_order(conn, oid, fields)
+    for snap in sim_mod.snapshots:
+        # Guard: BIGINT portfolio_id only
+        pid = snap.get("portfolio_id")
+        if pid is None or pid == 0 or isinstance(pid, str):
+            continue
+        repos.insert_portfolio_snapshot(conn, snap)
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="undercurrent-engine")
     p.add_argument("--date", required=True, help="YYYY-MM-DD")
@@ -259,13 +325,20 @@ def run_engine(args: argparse.Namespace) -> int:
         rho_p, fee_r, tax_r = 0.10, 0.0015, 0.001
     sim_port = SimPortfolioProvider()
     sim_port.load()
+    sim_portfolio_id = _resolve_sim_portfolio_id()
     sim_mod = SimExecutionModule(
         rho_portfolio=rho_p,
         fee_rate=fee_r,
         tax_rate=tax_r,
         portfolio=sim_port if sim_port.get() is not None else None,
+        portfolio_id=int(sim_portfolio_id or 0),
     )
     _load_working_sim_orders(sim_mod, default_rho=rho_p)
+    if sim_mod.orders:
+        print(
+            f"sim_orders_working={len(sim_mod.orders)} "
+            f"portfolio_id={sim_mod.portfolio_id}"
+        )
     clock = EventClock()
     last_ts: datetime | None = None
     book_in_cont = False
@@ -296,7 +369,10 @@ def run_engine(args: argparse.Namespace) -> int:
             # Leaving CONT (lunch / ATC): censor open sweeps — never carry τ across break
             if book_in_cont and not cont:
                 book_mod.end_session_phase(ts=last_ts or quote.recv_ts)
-                sim_mod.end_session_phase(ts=last_ts or quote.recv_ts)
+                # §S1: BREAK pauses; ATC finalizes (phase from clock)
+                sim_mod.end_session_phase(
+                    ts=last_ts or quote.recv_ts, phase=clock_ph
+                )
             builder.on_quote(
                 symbol=quote.symbol,
                 ts=quote.recv_ts,
@@ -384,10 +460,10 @@ def run_engine(args: argparse.Namespace) -> int:
     # End of feed: close any still-open sweeps (CONT_PM → ATC / session end)
     if book_in_cont and final_ts is not None:
         book_mod.end_session_phase(ts=final_ts)
-        sim_mod.end_session_phase(ts=final_ts)
+        sim_mod.end_session_phase(ts=final_ts, finalize=True)
         book_in_cont = False
     elif final_ts is not None:
-        sim_mod.end_session_phase(ts=final_ts)
+        sim_mod.end_session_phase(ts=final_ts, finalize=True)
 
     ordered = sorted(
         builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
@@ -553,102 +629,118 @@ def run_engine(args: argparse.Namespace) -> int:
         return 0
 
     eng = make_engine()
+    # Refuse LIVE collision in its own short txn before module persists
     try:
         with eng.begin() as conn:
             if args.mode == "REPLAY" and live_running_for_date(conn, args.date):
                 print("refused: LIVE run active for date", file=sys.stderr)
                 return 5
-            replace_bars_for_config(conn, session_date=d, config_hash=chash, rows=dicts)
-            replace_metrics_for_config(
-                conn, session_date=d, config_hash=chash, rows=ff.metrics
-            )
-            replace_alerts_for_config(
-                conn, session_date=d, config_hash=chash, rows=ff.alerts, module="A"
-            )
-            replace_book_metrics_for_config(
-                conn, session_date=d, config_hash=chash, rows=book_mod.metrics
-            )
-            replace_book_events_for_config(
-                conn,
-                session_date=d,
-                config_hash=chash,
-                run_id=run_id,
-                rows=book_mod.events,
-            )
-            replace_alerts_for_config(
-                conn,
-                session_date=d,
-                config_hash=chash,
-                rows=book_mod.alerts,
-                module="B",
-            )
-            if builder.dq_issues:
-                insert_issues(conn, builder.dq_issues, run_id=run_id)
-            # F007 — persist sim fills / order status / portfolio marks
-            try:
-                from undercurrent.store import repositories as repos
-
-                for oid, sl in sim_mod.fills_log:
-                    repos.insert_sim_fill(
-                        conn,
-                        {
-                            "order_id": oid,
-                            "ts": sl.ts,
-                            "px": sl.px,
-                            "qty": sl.qty,
-                            "fee_vnd": sl.fee_vnd,
-                        },
-                    )
-                for oid, order in sim_mod.orders.items():
-                    fields: dict[str, Any] = {
-                        "status": order.status,
-                        "reserve_cash_vnd": order.reserve_cash_vnd,
-                        "reserve_qty": order.reserve_qty,
-                    }
-                    tca = sim_mod.tca_by_order.get(oid)
-                    if tca is not None:
-                        fields["tca"] = json.dumps(tca)
-                    repos.update_sim_order(conn, oid, fields)
-                for snap in sim_mod.snapshots:
-                    repos.insert_portfolio_snapshot(conn, snap)
-            except Exception as sim_exc:  # noqa: BLE001
-                print(f"sim persist warning: {sim_exc}", file=sys.stderr)
-            upsert_engine_state(
-                conn,
-                run_id=run_id,
-                mode=args.mode,
-                clock_ts=clock.now,
-                status="COMPLETE",
-                details={
-                    "session_date": args.date,
-                    "config_hash": chash,
-                    "speed": args.speed,
-                    "universe_source": universe_src,
-                    "UNIVERSE_INFERRED": universe_src == "UNIVERSE_INFERRED",
-                },
-            )
-            append_engine_run_audit(
-                conn,
-                session_date=args.date,
-                after_state={
-                    "run_id": run_id,
-                    "mode": args.mode,
-                    "session_date": args.date,
-                    "config_hash": chash,
-                    "git_sha": gsha,
-                    "bars_count": len(ordered),
-                    "bars_hash": bhash,
-                    "metrics_count": len(ff.metrics),
-                    "alerts_count": len(ff.alerts),
-                    "metrics_alerts_hash": mahash,
-                    "book_metrics_count": len(book_mod.metrics),
-                    "book_events_count": len(book_mod.events),
-                    "book_alerts_count": len(book_mod.alerts),
-                    "book_events_alerts_hash": bhash_book,
-                },
-            )
     except Exception as exc:  # noqa: BLE001
-        print(f"db failure: {exc}", file=sys.stderr)
+        print(f"db failure (live check): {exc}", file=sys.stderr)
+        return 4
+
+    # Persist modules in separate transactions — one failure must not abort others
+    ok_bars = _persist_isolated(
+        eng,
+        name="bars",
+        fn=lambda c: replace_bars_for_config(
+            c, session_date=d, config_hash=chash, rows=dicts
+        ),
+    )
+    def _persist_a(c: Any) -> None:
+        replace_metrics_for_config(
+            c, session_date=d, config_hash=chash, rows=ff.metrics
+        )
+        replace_alerts_for_config(
+            c, session_date=d, config_hash=chash, rows=ff.alerts, module="A"
+        )
+
+    def _persist_b(c: Any) -> None:
+        replace_book_metrics_for_config(
+            c, session_date=d, config_hash=chash, rows=book_mod.metrics
+        )
+        replace_book_events_for_config(
+            c,
+            session_date=d,
+            config_hash=chash,
+            run_id=run_id,
+            rows=book_mod.events,
+        )
+        replace_alerts_for_config(
+            c,
+            session_date=d,
+            config_hash=chash,
+            rows=book_mod.alerts,
+            module="B",
+        )
+
+    def _persist_state(c: Any) -> None:
+        upsert_engine_state(
+            c,
+            run_id=run_id,
+            mode=args.mode,
+            clock_ts=clock.now,
+            status="COMPLETE",
+            details={
+                "session_date": args.date,
+                "config_hash": chash,
+                "speed": args.speed,
+                "universe_source": universe_src,
+                "UNIVERSE_INFERRED": universe_src == "UNIVERSE_INFERRED",
+            },
+        )
+        append_engine_run_audit(
+            c,
+            session_date=args.date,
+            after_state={
+                "run_id": run_id,
+                "mode": args.mode,
+                "session_date": args.date,
+                "config_hash": chash,
+                "git_sha": gsha,
+                "bars_count": len(ordered),
+                "bars_hash": bhash,
+                "metrics_count": len(ff.metrics),
+                "alerts_count": len(ff.alerts),
+                "metrics_alerts_hash": mahash,
+                "book_metrics_count": len(book_mod.metrics),
+                "book_events_count": len(book_mod.events),
+                "book_alerts_count": len(book_mod.alerts),
+                "book_events_alerts_hash": bhash_book,
+                "sim_orders": len(sim_mod.orders),
+                "sim_fills": len(sim_mod.fills_log),
+            },
+        )
+
+    ok_a = _persist_isolated(eng, name="module_a", fn=_persist_a)
+    ok_b = _persist_isolated(eng, name="module_b", fn=_persist_b)
+    ok_dq = True
+    if builder.dq_issues:
+        ok_dq = _persist_isolated(
+            eng,
+            name="dq_issues",
+            fn=lambda c: insert_issues(c, builder.dq_issues, run_id=run_id),
+        )
+    ok_sim = _persist_isolated(
+        eng,
+        name="sim_execution",
+        fn=lambda c: persist_sim_results(c, sim_mod),
+    )
+    ok_state = _persist_isolated(eng, name="engine_state_audit", fn=_persist_state)
+    persist_flags = {
+        "bars": ok_bars,
+        "module_a": ok_a,
+        "module_b": ok_b,
+        "dq_issues": ok_dq,
+        "sim_execution": ok_sim,
+        "engine_state_audit": ok_state,
+    }
+    failed = [k for k, v in persist_flags.items() if not v]
+    if failed:
+        print(f"persist_partial_failure modules={failed}", file=sys.stderr)
+    else:
+        print("persist_ok all modules")
+    if not ok_bars and not ok_a and not ok_b and not ok_state:
         return 4
 
     # Session report (FR-018)
