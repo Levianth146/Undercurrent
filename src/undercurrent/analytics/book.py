@@ -1022,12 +1022,14 @@ def tau_lb(
     censor: str | None,
     params: BookParams,
 ) -> float:
-    """FORMULAS §B9 — lower-bound resilience time (seconds)."""
+    """FORMULAS §B9 — lower-bound resilience time (seconds), always ≤ censor cap."""
+    cap = float(params.resilience_censor_sec)
     if recovered and tau_rec is not None:
-        return float(tau_rec)
+        return min(float(tau_rec), cap)
     if censor == CENSORED_CAP:
-        return float(params.resilience_censor_sec)
-    return float(elapsed_sec)
+        return cap
+    # Still recovering or CENSORED_PHASE: elapsed, but never above the 120 s cap
+    return min(float(elapsed_sec), cap)
 
 
 def thin_book(

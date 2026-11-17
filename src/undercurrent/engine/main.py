@@ -210,11 +210,12 @@ def run_engine(args: argparse.Namespace) -> int:
     )
     clock = EventClock()
     last_ts: datetime | None = None
+    book_in_cont = False
     inferred: set[str] = set()
     room_asof: dict[str, tuple[float | None, float | None]] = {}
 
     def on_accepted(**kwargs: Any) -> None:
-        nonlocal last_ts
+        nonlocal last_ts, book_in_cont
         quote = kwargs.get("quote")
         foreign = kwargs.get("foreign")
         future = kwargs.get("future")
@@ -234,6 +235,9 @@ def run_engine(args: argparse.Namespace) -> int:
             fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
             clock_ph = session_phase_at("HOSE", quote.recv_ts, config=rules) or ""
             cont = is_continuous_phase(clock_ph, config=rules)
+            # Leaving CONT (lunch / ATC): censor open sweeps — never carry τ across break
+            if book_in_cont and not cont:
+                book_mod.end_session_phase(ts=last_ts or quote.recv_ts)
             builder.on_quote(
                 symbol=quote.symbol,
                 ts=quote.recv_ts,
@@ -253,6 +257,7 @@ def run_engine(args: argparse.Namespace) -> int:
                     phase=clock_ph,
                     exchange="HOSE",
                 )
+            book_in_cont = cont
             last_ts = quote.recv_ts
         if future is not None:
             inferred.add(future.symbol)
@@ -311,6 +316,10 @@ def run_engine(args: argparse.Namespace) -> int:
     final_ts = last_ts or clock.now
     if final_ts is not None:
         builder.finish(final_ts)
+    # End of feed: close any still-open sweeps (CONT_PM → ATC / session end)
+    if book_in_cont and final_ts is not None:
+        book_mod.end_session_phase(ts=final_ts)
+        book_in_cont = False
 
     ordered = sorted(
         builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
@@ -421,10 +430,16 @@ def run_engine(args: argparse.Namespace) -> int:
         if taus:
             st = sorted(taus)
             mid = st[len(st) // 2]
+            tmax = st[-1]
             print(
                 f"module_b_tau n={len(st)} median_tau_lb={mid:.3f}s "
-                f"min={st[0]:.3f} max={st[-1]:.3f}"
+                f"min={st[0]:.3f} max={tmax:.3f}"
             )
+            if tmax > 120.0 + 1e-9:
+                print(
+                    f"module_b_tau_ERROR max_tau_lb={tmax:.3f} exceeds §B9 120s cap",
+                    file=sys.stderr,
+                )
         pulls_n = sum(1 for e in book_mod.events if e.get("kind") == "PULL")
         print(f"module_b_pulls={pulls_n}")
         stale = book_mod.stale_book_counts()

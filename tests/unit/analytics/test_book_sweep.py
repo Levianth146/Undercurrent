@@ -216,3 +216,27 @@ def test_tau_lb_still_recovering_uses_elapsed() -> None:
         )
         == 30.0
     )
+
+
+def test_tau_lb_never_exceeds_120() -> None:
+    params = _params()
+    assert (
+        tau_lb(
+            recovered=True,
+            tau_rec=5404.6,
+            elapsed_sec=5404.6,
+            censor=None,
+            params=params,
+        )
+        == 120.0
+    )
+    assert (
+        tau_lb(
+            recovered=False,
+            tau_rec=None,
+            elapsed_sec=5404.6,
+            censor="CENSORED_PHASE",
+            params=params,
+        )
+        == 120.0
+    )

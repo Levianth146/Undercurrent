@@ -763,21 +763,23 @@ class BookIntegrityModule:
                     still_open.append(sw)
                     continue
                 elapsed = (ts - sw.t0).total_seconds()
-                recovered = sweep_recovered(
-                    snap,
-                    side=sw.side,
-                    s_pre=sw.s_pre,
-                    q_pre=sw.q_pre,
-                    tick_size=sw.tick,
-                    params=p,
-                )
-                if recovered:
-                    sw.recovered = True
-                    sw.tau_rec = elapsed
-                    sw.closed_at = ts
-                elif elapsed >= p.resilience_censor_sec:
+                # Cap first: never let recovery across lunch produce τ_lb > 120 s
+                if elapsed >= p.resilience_censor_sec:
                     sw.censor = CENSORED_CAP
                     sw.closed_at = ts
+                else:
+                    recovered = sweep_recovered(
+                        snap,
+                        side=sw.side,
+                        s_pre=sw.s_pre,
+                        q_pre=sw.q_pre,
+                        tick_size=sw.tick,
+                        params=p,
+                    )
+                    if recovered:
+                        sw.recovered = True
+                        sw.tau_rec = elapsed
+                        sw.closed_at = ts
                 sw.tau_lb_val = tau_lb(
                     recovered=sw.recovered,
                     tau_rec=sw.tau_rec,
@@ -997,13 +999,17 @@ class BookIntegrityModule:
             for sw in st.open_sweeps:
                 if sw.closed_at is None:
                     elapsed = (bar_ts - sw.t0).total_seconds()
-                    sw.censor = CENSORED_PHASE
+                    # Pathological: open past the 120 s cap → CENSORED_CAP; else phase end
+                    if elapsed >= p.resilience_censor_sec:
+                        sw.censor = CENSORED_CAP
+                    else:
+                        sw.censor = CENSORED_PHASE
                     sw.closed_at = bar_ts
                     sw.tau_lb_val = tau_lb(
                         recovered=False,
                         tau_rec=None,
                         elapsed_sec=elapsed,
-                        censor=CENSORED_PHASE,
+                        censor=sw.censor,
                         params=p,
                     )
                     eid = self._alloc_event()
@@ -1023,7 +1029,7 @@ class BookIntegrityModule:
                                 "q_pre": sw.q_pre,
                                 "tau_rec": None,
                                 "tau_lb": sw.tau_lb_val,
-                                "tau_censor": CENSORED_PHASE,
+                                "tau_censor": sw.censor,
                                 "bronze_refs": list(sw.bronze_refs),
                             },
                             "session_date": self.session_date,
