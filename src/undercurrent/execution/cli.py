@@ -149,9 +149,10 @@ def _submit_sim_order(
     rho: float,
     as_of: datetime | None,
     fees: Any,
-    portfolio_id: str,
+    portfolio_id: int,
     sim_port: Any,
     mid: Decimal,
+    run_id: str,
 ) -> int:
     """FORMULAS §S1a/§S1b — insert exec.sim_order + create reserves on PASS/WARN."""
     from undercurrent.execution.simulator import buy_reserve_vnd, p_hat_hi
@@ -176,6 +177,7 @@ def _submit_sim_order(
         else:
             reserve_qty = int(result.Q)
 
+    # arrival_ts + run_id are NOT NULL in schema — always set
     pretrade_payload = result_to_json(result)
     oid = repos.insert_sim_order(
         conn,
@@ -187,11 +189,11 @@ def _submit_sim_order(
             "limit_px": limit_px,
             "participation": rho,
             "decision_ts": decision_ts,
-            "arrival_ts": decision_ts if status == "WORKING" else None,
+            "arrival_ts": decision_ts,
             "status": status,
             "pretrade": json.dumps(pretrade_payload),
             "tca": None,
-            "run_id": None,
+            "run_id": run_id,
             "research_mode": False,
             "gate_overall": gate,
             "reserve_cash_vnd": reserve_cash if status == "WORKING" else None,
@@ -305,6 +307,9 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     sim_port = None
+    portfolio_db_id: int | None = None
+    portfolio_code = "none"
+    submit_run_id = f"CLI-SUBMIT-{args.date}"
     if args.submit and port_p.name == "portfolio_init.yaml":
         from undercurrent.risk.portfolio import SimPortfolioProvider
 
@@ -330,12 +335,17 @@ def main(argv: list[str] | None = None) -> int:
             print("no equities in _conn universe event", file=sys.stderr)
             return 2
 
-    # Cache history (ADV/σ) once per session for all symbols
+    # Cache history (ADV/σ) once per session for requested symbols only
     hist_cache: dict[str, tuple[Decimal | None, float | None]] = {}
+    feed_snap = None
     if use_db and engine is not None:
         from undercurrent.bars.baseline import adv20_vnd, sigma_d
+        from undercurrent.execution.book_freshness import load_session_feed_from_db
+        from undercurrent.store import repositories as repos
 
-        with engine.connect() as conn:
+        with engine.begin() as conn:
+            if args.submit and port_p.name == "portfolio_init.yaml":
+                portfolio_db_id, portfolio_code = repos.ensure_sim_portfolio(conn, port_p)
             for sym in symbols:
                 adv_f = adv20_vnd(conn, symbol=sym, asof=session_d)
                 sig_f = sigma_d(conn, symbol=sym, asof=session_d)
@@ -343,10 +353,13 @@ def main(argv: list[str] | None = None) -> int:
                     Decimal(str(adv_f)) if adv_f is not None else None,
                     sig_f,
                 )
-
-    # One-time: feed health (disconnect / feed-silent / per-symbol age+p99)
-    feed_snap = None
-    if as_of is not None:
+            # Feed health from silver/ops — never rescan bronze stockInfo
+            if as_of is not None:
+                feed_snap = load_session_feed_from_db(
+                    conn, args.date, as_of, symbols
+                )
+    elif as_of is not None:
+        # Offline fallback only when DB unavailable
         from undercurrent.execution.book_freshness import load_session_feed
 
         for root in (
@@ -383,12 +396,12 @@ def main(argv: list[str] | None = None) -> int:
 
             # per-call work only
             t0 = time.perf_counter()
+            opposite = False
             if use_db and engine is not None:
+                from undercurrent.store import repositories as repos
+
                 with engine.connect() as conn:
                     if ao is None:
-                        # latest book time for symbol
-                        from undercurrent.store import repositories as repos
-
                         row = repos.fetch_book_as_of(
                             conn,
                             symbol=sym,
@@ -419,6 +432,10 @@ def main(argv: list[str] | None = None) -> int:
                         session_date=session_d,
                         config_hash=eng_cfg_hash,
                     )
+                    if args.submit:
+                        opposite = repos.has_opposite_working(
+                            conn, symbol=sym, side=side_u
+                        )
                 adv, sig = hist_cache.get(sym, (None, None))
 
             fh = feed_snap.health_for(sym) if feed_snap is not None else None
@@ -437,14 +454,6 @@ def main(argv: list[str] | None = None) -> int:
                 n_prior_sessions=0,
                 adv20_shares=adv_shares,
             )
-            opposite = False
-            if args.submit and use_db and engine is not None:
-                from undercurrent.store import repositories as repos
-
-                with engine.connect() as conn:
-                    opposite = repos.has_opposite_working(
-                        conn, symbol=sym, side=side_u
-                    )
             result = pretrade(
                 symbol=sym,
                 side=side_u,
@@ -462,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
                 portfolio=port,
                 limits=limits,
                 fees=fees,
-                portfolio_id=str(port_p),
+                portfolio_id=portfolio_code if args.submit else str(port_p),
                 universe=symbols if not single else [sym],
                 opposite_working=opposite,
             )
@@ -480,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
                 _print_text(sym, result, ms, single=single)
 
             if (args.record or args.submit) and use_db and engine is not None:
+                from undercurrent.store import repositories as repos
+
                 with engine.begin() as conn:
                     record(
                         result,
@@ -492,6 +503,9 @@ def main(argv: list[str] | None = None) -> int:
                         },
                     )
                     if args.submit:
+                        if portfolio_db_id is None:
+                            raise RuntimeError("portfolio_db_id missing for --submit")
+                        repos.ensure_instrument(conn, sym, "HOSE", "EQUITY")
                         mid = Decimal(1)
                         if book is not None and book.bids and book.asks:
                             mid = (book.bids[0].px + book.asks[0].px) / 2
@@ -504,16 +518,20 @@ def main(argv: list[str] | None = None) -> int:
                             rho=args.rho or limits.participation_rate,
                             as_of=ao,
                             fees=fees,
-                            portfolio_id=str(port_p),
+                            portfolio_id=portfolio_db_id,
                             sim_port=sim_port,
                             mid=mid,
+                            run_id=submit_run_id,
                         )
                         st = (
                             "WORKING"
                             if result.overall in ("PASS", "WARN")
                             else "REJECTED"
                         )
-                        print(f"sim_order_id={oid} status={st} gate={result.overall}")
+                        print(
+                            f"sim_order_id={oid} status={st} gate={result.overall} "
+                            f"portfolio_id={portfolio_db_id}"
+                        )
             ok += 1
         except PretradeError as e:
             err += 1

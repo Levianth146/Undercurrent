@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from undercurrent.providers.neo.peek import STOCK_INFO, peek_frame
@@ -140,13 +141,45 @@ class SessionFeedSnapshot:
         )
 
 
+def load_session_feed_from_db(
+    conn: Any,
+    session_date: str,
+    as_of: datetime,
+    symbols: Iterable[str],
+) -> SessionFeedSnapshot:
+    """FORMULAS §C feed health from silver / ops (indexed as_of) — no bronze scan."""
+    from undercurrent.store import repositories as repos
+
+    raw = repos.feed_health_from_db(
+        conn, session_date=session_date, as_of=as_of, symbols=list(symbols)
+    )
+    last: dict[str, datetime] = {}
+    for sym, ts in (raw.get("last_recv_by_symbol") or {}).items():
+        if isinstance(ts, datetime):
+            last[str(sym).upper()] = ts
+    p99 = {
+        str(k).upper(): float(v)
+        for k, v in (raw.get("p99_gap_by_symbol") or {}).items()
+    }
+    feed_last = raw.get("feed_last_recv")
+    if feed_last is not None and not isinstance(feed_last, datetime):
+        feed_last = None
+    return SessionFeedSnapshot(
+        as_of=as_of,
+        feed_last_recv=feed_last,
+        in_disconnect=bool(raw.get("in_disconnect")),
+        last_recv_by_symbol=last,
+        p99_gap_by_symbol=p99,
+    )
+
+
 def load_session_feed(
     bronze_root: Path,
     session_date: str,
     as_of: datetime,
     symbols: Iterable[str],
 ) -> SessionFeedSnapshot:
-    """Scan bronze stockInfo ≤ as_of + _conn disconnect windows."""
+    """Scan bronze stockInfo ≤ as_of + _conn disconnect windows (offline fallback)."""
     want = {str(s).upper() for s in symbols}
     last: dict[str, datetime] = {}
     gaps: dict[str, list[float]] = {s: [] for s in want}

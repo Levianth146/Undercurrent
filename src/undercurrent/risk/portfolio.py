@@ -24,6 +24,8 @@ class HoldingModel(BaseModel):
 
 
 class PortfolioYaml(BaseModel):
+    code: str = "sim_default"
+    name: str = "Simulated demo portfolio"
     cash_vnd: Decimal
     holdings: list[HoldingModel] = Field(default_factory=list)
     restricted: list[str] = Field(default_factory=list)

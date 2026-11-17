@@ -1,4 +1,7 @@
 # Fictional initial simulated portfolio for F007 (no real account data).
+# Stable key for risk.portfolio.code — reused across submits.
+code: sim_default
+name: Simulated demo portfolio
 cash_vnd: 50000000000
 holdings:
   - symbol: VIC

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
@@ -996,6 +997,193 @@ def has_opposite_working(
         {"symbol": symbol, "side": opp},
     ).first()
     return row is not None
+
+
+def ensure_sim_portfolio(conn: Connection, path: Path | str) -> tuple[int, str]:
+    """Look up or seed ``risk.portfolio`` from portfolio_init.yaml.
+
+    Returns ``(portfolio_id, code)``. Cash/holdings are inserted only on first create.
+    """
+    import yaml
+    from pydantic import ValidationError
+
+    from undercurrent.risk.portfolio import PortfolioYaml
+
+    p = Path(path)
+    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    try:
+        model = PortfolioYaml.model_validate(raw)
+    except ValidationError as e:
+        msg = f"invalid portfolio config {p}: {e}"
+        raise ValueError(msg) from e
+    code = str(model.code).strip() or "sim_default"
+    existing = conn.execute(
+        text("SELECT portfolio_id FROM risk.portfolio WHERE code = :code"),
+        {"code": code},
+    ).scalar()
+    if existing is not None:
+        return int(existing), code
+
+    pid = conn.execute(
+        text(
+            """
+            INSERT INTO risk.portfolio (code, name, cash_vnd)
+            VALUES (:code, :name, :cash)
+            RETURNING portfolio_id
+            """
+        ),
+        {"code": code, "name": model.name, "cash": model.cash_vnd},
+    ).scalar_one()
+    for h in model.holdings:
+        ensure_instrument(conn, h.symbol, "HOSE", "EQUITY")
+        conn.execute(
+            text(
+                """
+                INSERT INTO risk.position (portfolio_id, symbol, qty, qty_settled, avg_px)
+                VALUES (:pid, :sym, :qty, :settled, 0)
+                ON CONFLICT (portfolio_id, symbol) DO NOTHING
+                """
+            ),
+            {
+                "pid": int(pid),
+                "sym": h.symbol,
+                "qty": int(h.settled_qty + h.unsettled_qty),
+                "settled": int(h.settled_qty),
+            },
+        )
+    return int(pid), code
+
+
+def feed_health_from_db(
+    conn: Connection,
+    *,
+    session_date: str,
+    as_of: Any,
+    symbols: Sequence[str],
+    provider: str = "NEO",
+) -> dict[str, Any]:
+    """Indexed silver feed health ≤ as_of (no bronze scan).
+
+    Returns keys: feed_last_recv, last_recv_by_symbol, p99_gap_by_symbol, in_disconnect.
+    """
+    want = [str(s).upper() for s in symbols]
+    feed_last = conn.execute(
+        text(
+            """
+            SELECT MAX(recv_ts)
+            FROM mkt.quote_snapshot
+            WHERE session_date = CAST(:d AS date)
+              AND provider = :p
+              AND recv_ts <= :t
+            """
+        ),
+        {"d": session_date, "p": provider, "t": as_of},
+    ).scalar()
+
+    last_by: dict[str, Any] = {}
+    p99_by: dict[str, float] = {}
+    if want:
+        rows = conn.execute(
+            text(
+                """
+                SELECT symbol, MAX(recv_ts) AS last_recv
+                FROM mkt.quote_snapshot
+                WHERE session_date = CAST(:d AS date)
+                  AND provider = :p
+                  AND recv_ts <= :t
+                  AND symbol = ANY(:syms)
+                GROUP BY symbol
+                """
+            ),
+            {"d": session_date, "p": provider, "t": as_of, "syms": want},
+        ).mappings()
+        for r in rows:
+            last_by[str(r["symbol"]).upper()] = r["last_recv"]
+
+        # p99 from last ≤500 quotes ≤ as_of (indexed; avoid full-day scan)
+        for sym in want:
+            gap = conn.execute(
+                text(
+                    """
+                    WITH recent AS (
+                      SELECT recv_ts
+                      FROM mkt.quote_snapshot
+                      WHERE session_date = CAST(:d AS date)
+                        AND provider = :p
+                        AND symbol = :s
+                        AND recv_ts <= :t
+                      ORDER BY recv_ts DESC
+                      LIMIT 500
+                    ),
+                    ordered AS (
+                      SELECT EXTRACT(EPOCH FROM (recv_ts - LAG(recv_ts)
+                               OVER (ORDER BY recv_ts))) AS gap_s
+                      FROM recent
+                    )
+                    SELECT percentile_cont(0.99) WITHIN GROUP (ORDER BY gap_s)
+                    FROM ordered
+                    WHERE gap_s IS NOT NULL
+                    """
+                ),
+                {"d": session_date, "p": provider, "t": as_of, "s": sym},
+            ).scalar()
+            if gap is not None:
+                p99_by[sym] = float(gap)
+
+    in_disc = False
+    # Prefer ops.conn_event; fall back to WS_DISCONNECT dq_issue windows
+    conn_rows = list(
+        conn.execute(
+            text(
+                """
+                SELECT ts, event
+                FROM ops.conn_event
+                WHERE provider = :p
+                  AND ts >= CAST(:d AS date)
+                  AND ts < CAST(:d AS date) + INTERVAL '1 day'
+                ORDER BY ts
+                """
+            ),
+            {"p": provider, "d": session_date},
+        ).mappings()
+    )
+    if conn_rows:
+        open_start = None
+        for r in conn_rows:
+            ev = str(r["event"] or "")
+            ts = r["ts"]
+            if ev == "disconnect":
+                open_start = ts
+            elif ev == "connected" and open_start is not None:
+                if open_start <= as_of and as_of <= ts:
+                    in_disc = True
+                    break
+                open_start = None
+        if open_start is not None and open_start <= as_of:
+            in_disc = True
+    else:
+        dq = conn.execute(
+            text(
+                """
+                SELECT 1
+                FROM ops.dq_issue
+                WHERE session_date = CAST(:d AS date)
+                  AND issue_type = 'WS_DISCONNECT'
+                  AND (data_ts IS NULL OR data_ts <= :t)
+                  AND severity IN ('WARN', 'ERROR')
+                LIMIT 1
+                """
+            ),
+            {"d": session_date, "t": as_of},
+        ).first()
+        in_disc = dq is not None
+
+    return {
+        "feed_last_recv": feed_last,
+        "last_recv_by_symbol": last_by,
+        "p99_gap_by_symbol": p99_by,
+        "in_disconnect": in_disc,
+    }
 
 
 def insert_portfolio_snapshot(conn: Connection, row: dict[str, Any]) -> None:
