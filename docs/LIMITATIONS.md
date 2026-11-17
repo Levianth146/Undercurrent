@@ -8,5 +8,6 @@
 - Module A (F004): ΔNFV uses F003 bar Δvol×VWAP only (NEO foreign value fields ignored); cold-start `WARMUP_SAME_SESSION` / `SIGMA_FROM_DAILY` caps severity; room fields are as-of carries and may be NULL; day NFV is PROVISIONAL until SSI daily settles; futures foreign is explanation context only.
 
 - Impact model: square-root law with literature κ range, not calibrated on own executions; visible-book walk only covers 3 levels.
+- Pre-trade EV(slot): when fewer than 5 prior F003 sessions exist for a symbol, schedule uses a **flat** ADV20/225 profile (`FLAT_PROFILE`); real intraday volume is U-shaped (F013 may later backfill SSI 1-minute volumes).
 - Simulation: taker-only fills, no queue position, no market reaction to our own simulated orders.
 - Not investment advice; no real orders are ever placed.

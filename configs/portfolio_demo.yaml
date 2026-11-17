@@ -1,0 +1,15 @@
+# Fictional demo portfolio for F006 pre-trade checks until F007.
+# No real account numbers or credentials.
+cash_vnd: 50000000000
+holdings:
+  - symbol: VIC
+    settled_qty: 10000
+    unsettled_qty: 0
+  - symbol: VNM
+    settled_qty: 5000
+    unsettled_qty: 1000
+  - symbol: HPG
+    settled_qty: 20000
+    unsettled_qty: 0
+restricted:
+  - FLC

@@ -123,43 +123,73 @@ def robust_z_with_baseline(
 
 
 def adv20_vnd(conn: Connection, *, symbol: str, asof: date) -> float | None:
-    row = conn.execute(
+    """Mean of exactly 20 finished sessions with session_date < asof; else None."""
+    rows = conn.execute(
         text(
             """
-            SELECT AVG(value_vnd) FROM (
-              SELECT value_vnd FROM ref.daily_bar
-              WHERE symbol = :s AND session_date < :d AND value_vnd IS NOT NULL
-              ORDER BY session_date DESC LIMIT 20
-            ) t
+            SELECT value_vnd FROM ref.daily_bar
+            WHERE symbol = :s AND session_date < :d AND value_vnd IS NOT NULL
+            ORDER BY session_date DESC LIMIT 20
             """
         ),
         {"s": symbol, "d": asof},
-    ).first()
-    if row is None or row[0] is None:
+    ).fetchall()
+    if len(rows) < 20:
         return None
-    return float(cast(float | int | str, row[0]))
+    vals = [float(cast(float | int | str, r[0])) for r in rows]
+    return sum(vals) / 20.0
 
 
-def sigma_d(conn: Connection, *, symbol: str, asof: date) -> float | None:
-    """σ_d from prior daily close log-returns (simple stdev)."""
+def sigma_d(
+    conn: Connection,
+    *,
+    symbol: str,
+    asof: date,
+    n_sessions: int = 60,
+    n_min: int = 20,
+    mad_scale: float = 1.4826,
+) -> float | None:
+    """FORMULAS §C — robust σ_d of daily log returns; n_min=20 else None."""
+    import math
+
+    from undercurrent.analytics.stats import mad
+
     rows = conn.execute(
         text(
             """
             SELECT close_px FROM ref.daily_bar
             WHERE symbol = :s AND session_date < :d AND close_px IS NOT NULL
-            ORDER BY session_date DESC LIMIT 21
+            ORDER BY session_date DESC LIMIT :lim
             """
         ),
-        {"s": symbol, "d": asof},
+        {"s": symbol, "d": asof, "lim": n_sessions + 1},
     ).fetchall()
     px = [float(r[0]) for r in rows][::-1]
     if len(px) < 2:
         return None
-    import math
-
     rets = [math.log(px[i] / px[i - 1]) for i in range(1, len(px)) if px[i - 1] > 0]
-    if len(rets) < 2:
+    if len(rets) < n_min:
         return None
-    mean = sum(rets) / len(rets)
-    var = sum((r - mean) ** 2 for r in rets) / (len(rets) - 1)
-    return float(var**0.5)
+    sd = mad_scale * mad(rets)
+    return float(sd) if sd > 0.0 else None
+
+
+def count_prior_bar_sessions(
+    conn: Connection,
+    *,
+    symbol: str,
+    session_date: date,
+    bar_sec: int = 60,
+) -> int:
+    """Distinct prior sessions with usable 1m bars (for EV ≥5 gate)."""
+    row = conn.execute(
+        text(
+            """
+            SELECT COUNT(DISTINCT session_date) FROM analytics.bar
+            WHERE symbol = :s AND bar_sec = :b AND session_date < :d
+              AND NOT (quality_flags @> ARRAY['NO_DATA']::text[])
+            """
+        ),
+        {"s": symbol, "b": bar_sec, "d": session_date},
+    ).first()
+    return int(row[0]) if row and row[0] is not None else 0

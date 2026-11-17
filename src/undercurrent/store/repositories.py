@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -687,3 +688,82 @@ def book_events_alerts_hash(
         default=str,
     )
     return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def insert_pretrade_audit(
+    conn: Connection,
+    *,
+    actor: str,
+    entity_id: str,
+    after_state: dict[str, Any],
+) -> None:
+    """F006 — one ops.audit_log row per pretrade.record call."""
+    import json
+
+    conn.execute(
+        text(
+            """
+            INSERT INTO ops.audit_log (actor, action, entity, entity_id, after_state)
+            VALUES (:actor, 'PRETRADE', 'pretrade', :eid, CAST(:after AS jsonb))
+            """
+        ),
+        {"actor": actor, "eid": entity_id, "after": json.dumps(after_state, default=str)},
+    )
+
+
+def fetch_book_as_of(
+    conn: Connection,
+    *,
+    symbol: str,
+    as_of: Any,
+    provider: str = "NEO",
+) -> dict[str, Any] | None:
+    """Latest accepted equity quote ≤ as_of excluding STALE_REGRESS/STALE_BOOK."""
+    row = conn.execute(
+        text(
+            """
+            SELECT exchange_ts, recv_ts, phase,
+                   bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+                   ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3,
+                   ceil_px, floor_px, bronze_ref, quality_flags
+            FROM mkt.quote_snapshot
+            WHERE symbol = :s AND provider = :p AND exchange_ts <= :t
+              AND NOT (quality_flags @> ARRAY['STALE_REGRESS']::text[])
+              AND NOT (quality_flags @> ARRAY['STALE_BOOK']::text[])
+            ORDER BY exchange_ts DESC
+            LIMIT 1
+            """
+        ),
+        {"s": symbol, "p": provider, "t": as_of},
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def fetch_pulls_on_side(
+    conn: Connection,
+    *,
+    symbol: str,
+    side: str,
+    as_of: Any,
+    window_sec: int = 300,
+) -> list[dict[str, Any]]:
+    """PULL book_events on consumed side in (as_of - window, as_of]."""
+    rows = conn.execute(
+        text(
+            """
+            SELECT event_id, ts, side, price, qty, details
+            FROM analytics.book_event
+            WHERE symbol = :s AND kind = 'PULL'
+              AND UPPER(side) = UPPER(:side)
+              AND ts > :t0 AND ts <= :t1
+            ORDER BY ts
+            """
+        ),
+        {
+            "s": symbol,
+            "side": side,
+            "t0": as_of - timedelta(seconds=window_sec),
+            "t1": as_of,
+        },
+    ).mappings().all()
+    return [dict(r) for r in rows]

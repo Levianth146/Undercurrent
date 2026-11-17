@@ -1,8 +1,11 @@
-.PHONY: lint test collector health demo ssi-backfill dq-report ingest replay foreign-report book-report book-inspect
+.PHONY: lint test collector health demo ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade
 
 DATE ?=
 SPEED ?= 0
 BRONZE_ROOT ?= ./bronze
+NOTIONAL ?= 10000000000
+SYMBOL ?=
+RECORD ?=
 
 lint:
 	uv run ruff check src tests
@@ -38,3 +41,6 @@ book-report:
 
 book-inspect:
 	uv run python -m undercurrent.analytics.book_inspect --date $(DATE) --event-id $(EVENT_ID)
+
+pretrade:
+	uv run python -m undercurrent.execution.cli --date $(DATE) --notional $(NOTIONAL) $(if $(SYMBOL),--symbol $(SYMBOL),) $(if $(RECORD),--record,)

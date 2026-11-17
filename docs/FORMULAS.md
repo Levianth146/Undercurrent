@@ -142,7 +142,7 @@ Limitations to state: 3 visible levels only; snapshots, not order-by-order; remo
 ## §C Pre-trade Impact & Limit Gate
 
 Inputs: symbol, side s ∈ {+1 BUY, −1 SELL}, target notional `N` (VND) or quantity, `as_of` (default latest data time), participation cap `ρ` (default 0.10), limit price (optional).
-Reference data: latest book at `as_of`; `ADV20_vnd = mean(total_match_value)` over the last 20 sessions and `σ_d` (robust std of daily log returns on **adjusted** closes, 60 sessions) from SSI history up to d−1; share-equivalent `ADV20 = ADV20_vnd / P_ref` (value-based so corporate actions that change share counts do not distort it); intraday expected volume per slot `EV(slot) = median(vol_b | Baseline)`.
+Reference data: latest **accepted** equity snapshot ≤ `as_of` (F002/F005 path: dedup, STALE_REGRESS and STALE_BOOK excluded; prices rounded to tick; ceiling/floor from the snapshot); book age > 10 s in CONT → `STALE_BOOK_ASOF`; ATO/ATC or non-numeric L1 → `INDICATIVE_ONLY`; `ADV20_vnd = mean(total_match_value)` over the last 20 sessions and `σ_d` (robust std of daily log returns on **adjusted** closes, 60 sessions) from SSI history up to d−1; share-equivalent `ADV20 = ADV20_vnd / P_ref` (value-based so corporate actions that change share counts do not distort it); intraday expected volume per slot `EV(slot) = median(vol_b | Baseline)` from F003 1-minute bars of prior sessions (§0.6, ≥ 5 sessions); otherwise `EV(slot) = ADV20 / 225` (flat profile), flag `FLAT_PROFILE`. Missing ADV20 or σ_d → `DATA_MISSING`.
 
 - §C1 Quantity: `Q = floor(N / (P_ref · lot)) · lot`, `lot = 100`, `P_ref = a1` for BUY / `b1` for SELL.
 - §C2 Visible walk (BUY uses asks): fill `x_k = min(Q_rem, qa_k)` at `pa_k` for k = 1..3 (stop at limit price / ceiling). `Q_vis = Σx_k`, `VWAP_vis = Σx_k·pa_k / Q_vis`, `cost_vis_bps = s·(VWAP_vis − mid)/mid·1e4`.
@@ -150,7 +150,11 @@ Reference data: latest book at `as_of`; `ADV20_vnd = mean(total_match_value)` ov
 - §C4 Band feasibility: expected average price `P̂ = mid·(1 + s·I_hi/1e4)`; if BUY and `P̂ > ceil` (SELL and `< floor`) → flag `BAND_BREACH_LIKELY`; the fraction fillable inside band reported.
 - §C5 Schedule: from `as_of` slot s0, cumulative capacity `Cap(m) = Σ_{j=0}^{m−1} ρ·EV(s0+j)`; `minutes = min m: Cap(m) ≥ Q`; if remaining session capacity < Q → `days ≈ Q / (ρ·ADV20)` and flag `MULTI_DAY`.
 - §C6 Limit gate (configs/limits.yaml), each check returns PASS/WARN/REJECT + measured value + threshold:
-  `ORDER_NOTIONAL_MAX`, `PARTICIPATION_ADV` (Q·P_ref / ADV20_vnd), `POST_TRADE_WEIGHT` (single name), `POST_TRADE_HHI`, `POST_TRADE_TOP3`, `LIQUIDITY_DAYS` (post-trade position / (ρ·ADV20)), `BAND`, `LOT`, `CASH` (BUY: cash ≥ Q·P̂·(1+fee)), `SELLABLE` (SELL: settled qty — T+2), `RESTRICTED`. Overall = worst result.
+  `ORDER_NOTIONAL_MAX`, `PARTICIPATION_ADV` (Q·P_ref / ADV20_vnd), `POST_TRADE_WEIGHT` (single name), `POST_TRADE_HHI`, `POST_TRADE_TOP3`, `LIQUIDITY_DAYS` (post-trade position / (ρ·ADV20)), `BAND`, `LOT`, `CASH` (BUY: cash ≥ Q·P̂·(1+fee)), `SELLABLE` (SELL: settled qty — T+2), `RESTRICTED`, **`DATA_QUALITY`**. Overall = worst result.
+  - `DATA_QUALITY`: REJECT if `DATA_MISSING`; WARN if any of `INDICATIVE_ONLY`, `STALE_BOOK_ASOF`, `VISIBLE_DEPTH_UNRELIABLE`; else PASS (measured value = flag list).
+  - Portfolio source absent → CASH, SELLABLE, RESTRICTED, POST_TRADE_*, LIQUIDITY_DAYS = REJECT (`PORTFOLIO_MISSING`); impact/schedule still computed. A portfolio file that exists but fails validation is a configuration error (fail fast at load).
+- §C6a Book-integrity context (F005), flags only, no haircuts: if a pull event (§B8) hit the consumed side within the 5 minutes before `as_of` → `VISIBLE_DEPTH_UNRELIABLE` with pulled qty/VND; also report active LIQUIDITY_TRAP, THIN_BOOK and session-median τ_lb for that side.
+- §C6b Input errors (no §C7, not audited): `INVALID_INPUT` (both/neither notional and quantity, quantity not a positive multiple of 100, notional ≤ 0, invalid side); `UNSUPPORTED_SYMBOL` (futures, or ticker not in the `as_of` date's universe).
 - §C7 Output contract: `{Q, Q_vis, pct_vis, VWAP_vis, cost_vis_bps, impact_bps:[lo,hi], cost_vnd:[lo,hi], minutes|days, flags[], checks[], inputs_echo, data_as_of, source:"NEO"}`.
 
 ## §S Simulation & TCA
