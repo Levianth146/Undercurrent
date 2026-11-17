@@ -227,11 +227,21 @@ def cancel_ratio(*, cancel_sum: int, depth_prev_sum: int) -> float | None:
 
 @dataclass(frozen=True, slots=True)
 class AttributionResult:
+    """§B5 attribution for one accepted interval.
+
+    ``exec_*`` = this interval's walk against the virtual book V.
+    ``exec_*_since_observed`` = Σ allocations since the last distinct observed book
+    (includes this interval); use for §B7 Cancel when the book changed.
+    """
+
     exec_bid: dict[float, int]
     exec_ask: dict[float, int]
     side: BookSide | None
     ambiguous: bool
     flags: list[str]
+    exec_bid_since_observed: dict[float, int] = field(default_factory=dict)
+    exec_ask_since_observed: dict[float, int] = field(default_factory=dict)
+    book_changed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +425,43 @@ def _walk_levels(
     return out
 
 
+def _walk_and_deplete(
+    v_side: dict[float, int],
+    order: Sequence[float],
+    *,
+    delta_vol: int,
+    last_px: float,
+    ask_side: bool,
+) -> dict[float, int]:
+    """FORMULAS §B5 — walk virtual book V, depleting remaining qty at each price."""
+    rem = delta_vol
+    out: dict[float, int] = {}
+    for price in order:
+        if rem <= 0:
+            break
+        qty = int(v_side.get(price, 0))
+        if qty <= 0:
+            continue
+        if ask_side:
+            if price > last_px:
+                break
+        elif price < last_px:
+            break
+        take = min(rem, qty)
+        if take > 0:
+            out[price] = out.get(price, 0) + take
+            v_side[price] = qty - take
+            rem -= take
+    return out
+
+
+def _merge_exec(a: dict[float, int], b: dict[float, int]) -> dict[float, int]:
+    out = dict(a)
+    for p, q in b.items():
+        out[p] = out.get(p, 0) + int(q)
+    return out
+
+
 def _book_price_bounds(prev: BookSnapshot) -> tuple[float, float] | None:
     bids, asks = _levels(prev.bid), _levels(prev.ask)
     if not bids or not asks:
@@ -430,6 +477,130 @@ def _implied_vwap(exec_map: dict[float, int]) -> float | None:
     return sum(p * q for p, q in exec_map.items()) / total_q
 
 
+@dataclass
+class VirtualBookState:
+    """FORMULAS §B5 — virtual book V = last observed book − allocations since then."""
+
+    observed: BookSnapshot | None = None
+    v_bid: dict[float, int] = field(default_factory=dict)
+    v_ask: dict[float, int] = field(default_factory=dict)
+    bid_order: list[float] = field(default_factory=list)
+    ask_order: list[float] = field(default_factory=list)
+    pending_exec_bid: dict[float, int] = field(default_factory=dict)
+    pending_exec_ask: dict[float, int] = field(default_factory=dict)
+
+    def reset(self, snap: BookSnapshot) -> None:
+        """Set observed book and refill V (clears pending executions)."""
+        self.observed = snap
+        self.bid_order = [lv.price for lv in _levels(snap.bid)]
+        self.ask_order = [lv.price for lv in _levels(snap.ask)]
+        self.v_bid = {lv.price: int(lv.qty) for lv in _levels(snap.bid)}
+        self.v_ask = {lv.price: int(lv.qty) for lv in _levels(snap.ask)}
+        self.pending_exec_bid = {}
+        self.pending_exec_ask = {}
+
+    def on_interval(
+        self,
+        *,
+        cur: BookSnapshot,
+        delta_vol: int,
+        last_px: float,
+        prev_last: float,
+        delta_val: float | None = None,
+        exchange: str = "HOSE",
+        config: dict[str, Any] | None = None,
+    ) -> AttributionResult:
+        """Allocate ΔV against V; on a new observed book, credit Σ Exec since prior book."""
+        empty = AttributionResult(
+            exec_bid={}, exec_ask={}, side=None, ambiguous=False, flags=[]
+        )
+        if self.observed is None:
+            self.reset(cur)
+            return empty
+
+        observed = self.observed
+        book_changed = not books_equal(observed, cur)
+
+        vwap: float | None = None
+        if delta_val is not None and delta_vol > 0:
+            vwap = delta_val / delta_vol
+
+        side = _side_from_quote(
+            prev=observed, last_px=last_px, prev_last=prev_last, vwap=vwap
+        )
+        flags: list[str] = []
+        ambiguous = False
+
+        bounds = _book_price_bounds(observed)
+        if vwap is not None and bounds is not None:
+            lo, hi = bounds
+            if vwap < lo or vwap > hi:
+                ambiguous = True
+                flags.append(AMBIGUOUS_EXEC)
+
+        exec_bid: dict[float, int] = {}
+        exec_ask: dict[float, int] = {}
+        if delta_vol > 0 and observed.bid and observed.ask:
+            if side is BookSide.ASK:
+                exec_ask = _walk_and_deplete(
+                    self.v_ask,
+                    self.ask_order,
+                    delta_vol=delta_vol,
+                    last_px=last_px,
+                    ask_side=True,
+                )
+            elif side is BookSide.BID:
+                exec_bid = _walk_and_deplete(
+                    self.v_bid,
+                    self.bid_order,
+                    delta_vol=delta_vol,
+                    last_px=last_px,
+                    ask_side=False,
+                )
+            else:
+                half = delta_vol // 2
+                if self.bid_order:
+                    p0 = self.bid_order[0]
+                    take_b = min(half, int(self.v_bid.get(p0, 0)))
+                    if take_b:
+                        exec_bid = {p0: take_b}
+                        self.v_bid[p0] = int(self.v_bid.get(p0, 0)) - take_b
+                if self.ask_order:
+                    p0 = self.ask_order[0]
+                    take_a = min(delta_vol - half, int(self.v_ask.get(p0, 0)))
+                    if take_a:
+                        exec_ask = {p0: take_a}
+                        self.v_ask[p0] = int(self.v_ask.get(p0, 0)) - take_a
+
+        if not ambiguous and vwap is not None:
+            implied = _implied_vwap({**exec_bid, **exec_ask})
+            if implied is not None and observed.bid and observed.ask:
+                mid_ref = (observed.bid[0].price + observed.ask[0].price) / 2.0
+                tick = float(tick_size(exchange, mid_ref, config=config))
+                if tick > 0 and abs(implied - vwap) > tick:
+                    ambiguous = True
+                    flags.append(AMBIGUOUS_EXEC)
+
+        self.pending_exec_bid = _merge_exec(self.pending_exec_bid, exec_bid)
+        self.pending_exec_ask = _merge_exec(self.pending_exec_ask, exec_ask)
+        since_bid = dict(self.pending_exec_bid)
+        since_ask = dict(self.pending_exec_ask)
+
+        if book_changed:
+            self.reset(cur)
+
+        return AttributionResult(
+            exec_bid=exec_bid,
+            exec_ask=exec_ask,
+            side=side,
+            ambiguous=ambiguous,
+            flags=flags,
+            exec_bid_since_observed=since_bid,
+            exec_ask_since_observed=since_ask,
+            book_changed=book_changed,
+        )
+
+
 def attribute_exec(
     *,
     prev: BookSnapshot,
@@ -440,60 +611,21 @@ def attribute_exec(
     exchange: str = "HOSE",
     config: dict[str, Any] | None = None,
 ) -> AttributionResult:
-    """FORMULAS §B5 — multi-level Exec_t(p) maps + AMBIGUOUS_EXEC flag."""
-    empty = AttributionResult(exec_bid={}, exec_ask={}, side=None, ambiguous=False, flags=[])
-    if delta_vol <= 0 or not prev.ask or not prev.bid:
-        return empty
+    """FORMULAS §B5 — one-shot attribution against ``prev`` as the observed book.
 
-    vwap: float | None = None
-    if delta_val is not None and delta_vol > 0:
-        vwap = delta_val / delta_vol
-
-    side = _side_from_quote(prev=prev, last_px=last_px, prev_last=prev_last, vwap=vwap)
-    flags: list[str] = []
-    ambiguous = False
-
-    bounds = _book_price_bounds(prev)
-    if vwap is not None and bounds is not None:
-        lo, hi = bounds
-        if vwap < lo or vwap > hi:
-            ambiguous = True
-            flags.append(AMBIGUOUS_EXEC)
-
-    exec_bid: dict[float, int] = {}
-    exec_ask: dict[float, int] = {}
-
-    if side is BookSide.ASK:
-        exec_ask = _walk_levels(prev.ask, delta_vol=delta_vol, last_px=last_px, ask_side=True)
-    elif side is BookSide.BID:
-        exec_bid = _walk_levels(prev.bid, delta_vol=delta_vol, last_px=last_px, ask_side=False)
-    else:
-        # unchanged last: split half across sides at L1 only (legacy Lee–Ready tie)
-        half = delta_vol // 2
-        if prev.bid:
-            take_b = min(half, prev.bid[0].qty)
-            if take_b:
-                exec_bid = {prev.bid[0].price: take_b}
-        if prev.ask:
-            take_a = min(delta_vol - half, prev.ask[0].qty)
-            if take_a:
-                exec_ask = {prev.ask[0].price: take_a}
-
-    if not ambiguous and vwap is not None:
-        implied = _implied_vwap({**exec_bid, **exec_ask})
-        if implied is not None:
-            mid_ref = (prev.bid[0].price + prev.ask[0].price) / 2.0
-            tick = float(tick_size(exchange, mid_ref, config=config))
-            if tick > 0 and abs(implied - vwap) > tick:
-                ambiguous = True
-                flags.append(AMBIGUOUS_EXEC)
-
-    return AttributionResult(
-        exec_bid=exec_bid,
-        exec_ask=exec_ask,
-        side=side,
-        ambiguous=ambiguous,
-        flags=flags,
+    Stateful multi-interval allocation uses :class:`VirtualBookState`.
+    """
+    vb = VirtualBookState()
+    vb.reset(prev)
+    # Allocate against V=prev without treating cur as a book change: pass prev as cur
+    return vb.on_interval(
+        cur=prev,
+        delta_vol=delta_vol,
+        last_px=last_px,
+        prev_last=prev_last,
+        delta_val=delta_val,
+        exchange=exchange,
+        config=config,
     )
 
 

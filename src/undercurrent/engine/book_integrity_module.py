@@ -41,9 +41,9 @@ from undercurrent.analytics.book import (
     BookSide,
     BookSnapshot,
     PullEvent,
+    VirtualBookState,
     WallRegistry,
     WallState,
-    attribute_exec,
     book_interval_valid,
     book_params_from_cfg,
     cancel_ratio,
@@ -190,6 +190,7 @@ class SymbolBState:
     exec_at_wall: dict[tuple[BookSide, float], int] = field(default_factory=dict)
     pending_pulls: list[_PendingPull] = field(default_factory=list)
     stale_book_n: int = 0
+    virtual_book: VirtualBookState = field(default_factory=VirtualBookState)
     cr_history_bid: list[float] = field(default_factory=list)
     cr_history_ask: list[float] = field(default_factory=list)
     last_thin_bid: bool = False
@@ -581,8 +582,10 @@ class BookIntegrityModule:
             ):
                 delta_val = cum_val - st.cum_val
             pl = prev_last if prev_last is not None else st.last_px
-            attr = attribute_exec(
-                prev=prev,
+            if st.virtual_book.observed is None:
+                st.virtual_book.reset(prev)
+            attr = st.virtual_book.on_interval(
+                cur=snap,
                 last_px=last if last is not None else (pl or 0.0),
                 prev_last=pl if pl is not None else (last or 0.0),
                 delta_vol=delta_vol,
@@ -590,13 +593,21 @@ class BookIntegrityModule:
                 exchange=exchange,
                 config=cfg,
             )
+            # §B6 against previous accepted (= previous observed when book was stable)
             rem_bid = removed_depth_per_level(prev, snap, side=BookSide.BID)
             rem_ask = removed_depth_per_level(prev, snap, side=BookSide.ASK)
+            # §B7: when book changed, Exec = Σ since previous observed book
+            exec_bid_c = (
+                attr.exec_bid_since_observed if attr.book_changed else attr.exec_bid
+            )
+            exec_ask_c = (
+                attr.exec_ask_since_observed if attr.book_changed else attr.exec_ask
+            )
             cancel_bid_m = cancellations_per_level(
-                rem_bid, attr.exec_bid, ambiguous=attr.ambiguous
+                rem_bid, exec_bid_c, ambiguous=attr.ambiguous
             )
             cancel_ask_m = cancellations_per_level(
-                rem_ask, attr.exec_ask, ambiguous=attr.ambiguous
+                rem_ask, exec_ask_c, ambiguous=attr.ambiguous
             )
             cb = sum(cancel_bid_m.values())
             ca = sum(cancel_ask_m.values())
@@ -716,8 +727,8 @@ class BookIntegrityModule:
                     st.exec_at_wall.pop(key, None)
 
                 for side, emap in (
-                    (BookSide.BID, attr.exec_bid),
-                    (BookSide.ASK, attr.exec_ask),
+                    (BookSide.BID, exec_bid_c),
+                    (BookSide.ASK, exec_ask_c),
                 ):
                     if is_sweep(
                         prev,
@@ -820,6 +831,9 @@ class BookIntegrityModule:
         if equity and st.walls is not None and st.walls.level_size_warmup:
             seed = sum(ord(c) for c in symbol)
             st.walls.ingest_level_sizes(snap_level_qtys(snap), rng_seed=seed)
+
+        if st.virtual_book.observed is None:
+            st.virtual_book.reset(snap)
 
         st.last_snap = snap
         st.last_ts = ts
