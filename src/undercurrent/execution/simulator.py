@@ -99,24 +99,20 @@ def fillable_at_level(
     qty0: int,
     qty1: int | None,
     exec_sum: int,
+    outside_window: bool = False,
 ) -> tuple[int, int]:
-    """Return (fillable, phantom_refused) using FORMULAS §B8 NetCancel.
+    """Return (fillable, phantom_refused) using FORMULAS §S1 / §B6 / §B8.
 
-    Fillable ≤ qty still present at t1 plus market-executed at p; NetCancel
-    remainder is phantom refused (never fillable).
+    Outside the visible window (§B6): not phantom — only market exec is fillable.
+    Inside window: fillable ≤ still-present + executed; NetCancel remainder is phantom.
     """
+    if outside_window:
+        fillable = max(0, min(int(qty0), int(exec_sum)))
+        return fillable, 0
     q1 = 0 if qty1 is None else int(qty1)
     nc = max(0, net_cancel(qty0=qty0, qty_t1=q1, exec_sum=int(exec_sum)))
     fillable = max(0, int(qty0) - nc)
     return fillable, nc
-
-
-def _qty_at(snap: BookSnapshot, *, side: Side, price: Decimal) -> int | None:
-    levels = snap.ask if side == "BUY" else snap.bid
-    for lv in levels:
-        if Decimal(str(lv.price)) == price:
-            return int(lv.qty)
-    return None
 
 
 def guarded_walk_qty(
@@ -130,11 +126,18 @@ def guarded_walk_qty(
     floor_px: Decimal | None,
     want: int,
 ) -> tuple[list[tuple[Decimal, int]], int, Decimal]:
-    """Walk book with phantom guard. Returns (fills at levels), phantom_qty, phantom_vnd."""
+    """Walk book with phantom guard. Returns (fills at levels), phantom_qty, phantom_vnd.
+
+    FORMULAS §S1 + §B6: absent-outside-window is not phantom; counted refused
+    qty is ``min(refused, remaining need)`` at each level.
+    """
+    from undercurrent.analytics.book import BookSide, level_qty_in_window
+
     rem = want
     out: list[tuple[Decimal, int]] = []
     phantom_q = 0
     phantom_vnd = Decimal(0)
+    book_side = BookSide.ASK if side == "BUY" else BookSide.BID
     for lv in book.levels:
         if rem <= 0:
             break
@@ -149,15 +152,20 @@ def guarded_walk_qty(
                 break
             if floor_px is not None and px < floor_px:
                 break
-        q1 = _qty_at(snap1, side=side, price=px)
+        q_win = level_qty_in_window(snap1, side=book_side, price=float(px))
+        outside = q_win is None
+        qty1_in: int | None = None if outside else int(q_win or 0)
         fillable, refused = fillable_at_level(
             qty0=lv.qty,
-            qty1=q1,
+            qty1=qty1_in,
             exec_sum=int(exec_at_price.get(px, 0)),
+            outside_window=outside,
         )
-        if refused > 0:
-            phantom_q += refused
-            phantom_vnd += Decimal(refused) * px
+        # Count only the refused qty that would have competed for our remaining need
+        counted = min(int(refused), rem)
+        if counted > 0:
+            phantom_q += counted
+            phantom_vnd += Decimal(counted) * px
         take = min(rem, fillable, lv.qty)
         take = round_lot(take)
         if take <= 0:

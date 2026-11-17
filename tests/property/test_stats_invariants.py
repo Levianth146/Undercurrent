@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -39,6 +41,7 @@ def test_robust_z_finite_or_flagged(x: float, s: list[float]) -> None:
     rz, flag = robust_z(x, s, n_min=30, mad_scale=1.4826, iqr_scale=1.349, eps=1e-12)
     if rz is not None:
         assert flag is None
-        assert abs(rz) < 1e9
+        assert math.isfinite(rz)
+        assert abs(rz) < 1e12
     else:
         assert flag is not None

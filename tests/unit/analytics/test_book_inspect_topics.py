@@ -1,52 +1,44 @@
-"""book_inspect accepts stockInfo + legacy type-2 bronze topics (both session days)."""
+"""book_inspect accepts stockInfo + legacy type-2 topics via fixed fixture."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from undercurrent.analytics.book_inspect import _load_event_and_snaps, inspect_event
+from undercurrent.analytics.book_inspect import inspect_event
 from undercurrent.providers.neo.topics import stock_info_bronze_topics
 
-BRONZE = Path("bronze")
-REPORTS = Path("reports/book")
+FIXTURE = Path("tests/fixtures/analytics/book_inspect_topics.json")
 
 
-@pytest.mark.parametrize(
-    ("session_date", "event_id"),
-    [
-        ("2026-11-16", 2464),  # legacy bronze topic type-2
-        ("2026-11-17", 3748),  # canonical bronze topic stockInfo
-    ],
-)
-def test_book_inspect_nonempty_on_both_topic_eras(
-    session_date: str, event_id: int
-) -> None:
-    if not (BRONZE / session_date).is_dir():
-        pytest.skip(f"bronze/{session_date} not present")
-    if not (REPORTS / f"{session_date}.json").is_file():
-        pytest.skip(f"reports/book/{session_date}.json not present")
+@pytest.fixture(scope="module")
+def topic_cases() -> list[dict]:
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return list(payload["cases"])
 
+
+def test_stock_info_topics_cover_both_eras() -> None:
     topics = stock_info_bronze_topics()
     assert "stockInfo" in topics and "type-2" in topics
 
-    event, snaps, src = _load_event_and_snaps(
-        session_date,
-        event_id,
-        bronze_root=BRONZE,
-        report_dir=REPORTS,
-        pad_sec=5.0,
-    )
-    if event is None:
-        pytest.skip(
-            f"event {event_id} missing for {session_date} "
-            "(report/DB has no pulls — regenerate book report)"
-        )
-    assert snaps, f"empty snapshot table for {session_date} event {event_id} (src={src})"
+
+@pytest.mark.parametrize("case_idx", [0, 1])
+def test_book_inspect_nonempty_on_both_topic_eras(
+    topic_cases: list[dict], case_idx: int
+) -> None:
+    case = topic_cases[case_idx]
+    topics = stock_info_bronze_topics()
+    assert case["bronze_topic"] in topics
+
+    event = case["event"]
+    snaps = case["snapshots"]
+    assert event is not None
+    assert snaps, f"empty fixture snaps for {case['session_date']}"
+
     md = inspect_event(event=event, snapshots=snaps, pad_sec=5.0)
     assert "| time_hcm |" in md
-    # At least one data row beyond the header separator
     data_rows = [
         ln
         for ln in md.splitlines()

@@ -57,7 +57,7 @@ def test_cli_batch_as_of_1030_summary(capsys, tmp_path) -> None:
     if code not in (0, 5) or not summary_lines:
         pytest.skip(
             f"batch CLI unavailable (code={code}, err={err[:200]!r}, "
-            f"out_tail={out[-300]!r})"
+            f"out_tail={out[-300:]!r})"
         )
     summary = summary_lines[-1]
     assert re.search(r"summary: n=\d+", summary)

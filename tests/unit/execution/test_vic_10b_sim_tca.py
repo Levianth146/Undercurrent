@@ -23,9 +23,10 @@ def test_vic_phantom_around_pull_and_tca_note() -> None:
         bid=[(247900.0, 100)],
         ask=[(248100.0, 200), (248200.0, 400), (248300.0, 6900)],
     )
+    # Keep amax ≥ 248300 so the vanished wall is absent-*inside*-window (§B6)
     snap1 = snap_from_levels(
         bid=[(247900.0, 100)],
-        ask=[(248100.0, 200), (248200.0, 400)],
+        ask=[(248100.0, 200), (248200.0, 400), (248400.0, 50)],
     )
     decision = datetime(2026, 11, 16, 13, 4, 3, 386000, tzinfo=HCM)
     order = SimOrderState(
@@ -34,7 +35,7 @@ def test_vic_phantom_around_pull_and_tca_note() -> None:
         side="BUY",
         qty=40000,  # ~10bn at ~250k — lot rounded demo qty
         limit_px=None,
-        rho=0.10,
+        rho=1.0,  # full ΔV room so phantom wall is fully counted
         arrival_ts=decision,
         status="WORKING",
         research_mode=True,

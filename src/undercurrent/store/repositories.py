@@ -961,6 +961,43 @@ def load_working_orders(conn: Connection, *, symbol: str | None = None) -> list[
     return list(conn.execute(text(q), params).mappings())
 
 
+def load_sim_order(conn: Connection, order_id: int) -> Any | None:
+    row = conn.execute(
+        text("SELECT * FROM exec.sim_order WHERE order_id = :oid"),
+        {"oid": order_id},
+    ).mappings().first()
+    return row
+
+
+def load_sim_fills(conn: Connection, order_id: int) -> list[Any]:
+    return list(
+        conn.execute(
+            text(
+                "SELECT * FROM exec.sim_fill WHERE order_id = :oid ORDER BY ts, fill_id"
+            ),
+            {"oid": order_id},
+        ).mappings()
+    )
+
+
+def has_opposite_working(
+    conn: Connection, *, symbol: str, side: str
+) -> bool:
+    opp = "SELL" if side.upper() == "BUY" else "BUY"
+    row = conn.execute(
+        text(
+            """
+            SELECT 1 FROM exec.sim_order
+            WHERE symbol = :symbol AND side = :side AND status = 'WORKING'
+              AND research_mode = FALSE
+            LIMIT 1
+            """
+        ),
+        {"symbol": symbol, "side": opp},
+    ).first()
+    return row is not None
+
+
 def insert_portfolio_snapshot(conn: Connection, row: dict[str, Any]) -> None:
     conn.execute(
         text(

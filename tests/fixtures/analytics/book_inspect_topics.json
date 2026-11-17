@@ -1,0 +1,89 @@
+{
+  "disclaimer": "fixed fixture for topic-era book_inspect tests (no live bronze/report)",
+  "cases": [
+    {
+      "session_date": "2026-11-16",
+      "bronze_topic": "type-2",
+      "event": {
+        "event_id": 2464,
+        "symbol": "VIC",
+        "kind": "PULL",
+        "side": "ASK",
+        "ts": "2026-11-16T13:04:37+07:00",
+        "details": {
+          "t0": "2026-11-16T13:04:03.386+07:00",
+          "t1": "2026-11-16T13:04:37+07:00",
+          "price": 248300,
+          "qty": 6900
+        }
+      },
+      "snapshots": [
+        {
+          "ts": "2026-11-16T13:04:03.386+07:00",
+          "recv_ts": "2026-11-16T13:04:03.400+07:00",
+          "bid_px_1": 247900,
+          "bid_qty_1": 100,
+          "ask_px_1": 248100,
+          "ask_qty_1": 200,
+          "ask_px_2": 248200,
+          "ask_qty_2": 400,
+          "ask_px_3": 248300,
+          "ask_qty_3": 6900,
+          "topic": "type-2"
+        },
+        {
+          "ts": "2026-11-16T13:04:37+07:00",
+          "recv_ts": "2026-11-16T13:04:37.010+07:00",
+          "bid_px_1": 247900,
+          "bid_qty_1": 100,
+          "ask_px_1": 248100,
+          "ask_qty_1": 200,
+          "ask_px_2": 248200,
+          "ask_qty_2": 400,
+          "ask_px_3": 248400,
+          "ask_qty_3": 50,
+          "topic": "type-2"
+        }
+      ]
+    },
+    {
+      "session_date": "2026-11-17",
+      "bronze_topic": "stockInfo",
+      "event": {
+        "event_id": 3748,
+        "symbol": "HPG",
+        "kind": "PULL",
+        "side": "BID",
+        "ts": "2026-11-17T10:15:00+07:00",
+        "details": {
+          "t0": "2026-11-17T10:14:55+07:00",
+          "t1": "2026-11-17T10:15:00+07:00",
+          "price": 26500,
+          "qty": 1200
+        }
+      },
+      "snapshots": [
+        {
+          "ts": "2026-11-17T10:14:55+07:00",
+          "recv_ts": "2026-11-17T10:14:55.050+07:00",
+          "bid_px_1": 26500,
+          "bid_qty_1": 1200,
+          "bid_px_2": 26400,
+          "bid_qty_2": 500,
+          "ask_px_1": 26600,
+          "ask_qty_1": 800,
+          "topic": "stockInfo"
+        },
+        {
+          "ts": "2026-11-17T10:15:00+07:00",
+          "recv_ts": "2026-11-17T10:15:00.020+07:00",
+          "bid_px_1": 26400,
+          "bid_qty_1": 500,
+          "ask_px_1": 26600,
+          "ask_qty_1": 800,
+          "topic": "stockInfo"
+        }
+      ]
+    }
+  ]
+}

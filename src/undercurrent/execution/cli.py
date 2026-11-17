@@ -139,6 +139,73 @@ def _print_text(sym: str, result: PretradeResult, ms: float, *, single: bool) ->
             )
 
 
+def _submit_sim_order(
+    conn: Any,
+    *,
+    result: PretradeResult,
+    symbol: str,
+    side: Literal["BUY", "SELL"],
+    limit_px: Decimal | None,
+    rho: float,
+    as_of: datetime | None,
+    fees: Any,
+    portfolio_id: str,
+    sim_port: Any,
+    mid: Decimal,
+) -> int:
+    """FORMULAS §S1a/§S1b — insert exec.sim_order + create reserves on PASS/WARN."""
+    from undercurrent.execution.simulator import buy_reserve_vnd, p_hat_hi
+    from undercurrent.store import repositories as repos
+
+    decision_ts = as_of or datetime.now(tz=HCM)
+    gate = result.overall
+    if gate in ("PASS", "WARN"):
+        status = "WORKING"
+    else:
+        status = "REJECTED"
+
+    reserve_cash = Decimal(0)
+    reserve_qty = 0
+    if status == "WORKING":
+        i_hi = float(result.impact_bps[1])
+        if side == "BUY":
+            ph = p_hat_hi(mid_dec=mid, side="BUY", i_hi_bps=i_hi)
+            reserve_cash = buy_reserve_vnd(
+                qty=result.Q, p_hat=ph, fee_rate=float(fees.buy_fee_rate)
+            )
+        else:
+            reserve_qty = int(result.Q)
+
+    pretrade_payload = result_to_json(result)
+    oid = repos.insert_sim_order(
+        conn,
+        {
+            "portfolio_id": portfolio_id,
+            "symbol": symbol,
+            "side": side,
+            "qty": result.Q,
+            "limit_px": limit_px,
+            "participation": rho,
+            "decision_ts": decision_ts,
+            "arrival_ts": decision_ts if status == "WORKING" else None,
+            "status": status,
+            "pretrade": json.dumps(pretrade_payload),
+            "tca": None,
+            "run_id": None,
+            "research_mode": False,
+            "gate_overall": gate,
+            "reserve_cash_vnd": reserve_cash if status == "WORKING" else None,
+            "reserve_qty": reserve_qty if status == "WORKING" else None,
+        },
+    )
+    if status == "WORKING" and sim_port is not None:
+        if side == "BUY" and reserve_cash > 0:
+            sim_port.reserve_buy(oid, reserve_cash)
+        elif side == "SELL" and reserve_qty > 0:
+            sim_port.reserve_sell(oid, symbol, reserve_qty)
+    return oid
+
+
 def _summary(overalls: list[str], times_ms: list[float]) -> None:
     counts = Counter(overalls)
     parts = [f"{k}={counts[k]}" for k in ("PASS", "WARN", "REJECT") if counts.get(k)]
@@ -167,6 +234,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rho", type=float, default=None)
     p.add_argument("--as-of", dest="as_of", default=None)
     p.add_argument("--record", action="store_true")
+    p.add_argument(
+        "--submit",
+        action="store_true",
+        help="F007: record audit + insert exec.sim_order (WORKING/REJECTED + reserves)",
+    )
     p.add_argument("--portfolio", type=str, default=None)
     p.add_argument("--json", action="store_true")
     p.add_argument("--limits", type=str, default=None)
@@ -224,6 +296,21 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         use_db = False
         engine = None
+
+    if args.submit and not args.symbol:
+        print("--submit requires --symbol", file=sys.stderr)
+        return 2
+    if args.submit and not use_db:
+        print("--submit requires database", file=sys.stderr)
+        return 3
+
+    sim_port = None
+    if args.submit and port_p.name == "portfolio_init.yaml":
+        from undercurrent.risk.portfolio import SimPortfolioProvider
+
+        sim_port = SimPortfolioProvider(port_p)
+        sim_port.load()
+        port = sim_port.get()
 
     if args.symbol:
         symbols = [args.symbol.upper()]
@@ -350,6 +437,14 @@ def main(argv: list[str] | None = None) -> int:
                 n_prior_sessions=0,
                 adv20_shares=adv_shares,
             )
+            opposite = False
+            if args.submit and use_db and engine is not None:
+                from undercurrent.store import repositories as repos
+
+                with engine.connect() as conn:
+                    opposite = repos.has_opposite_working(
+                        conn, symbol=sym, side=side_u
+                    )
             result = pretrade(
                 symbol=sym,
                 side=side_u,
@@ -369,6 +464,7 @@ def main(argv: list[str] | None = None) -> int:
                 fees=fees,
                 portfolio_id=str(port_p),
                 universe=symbols if not single else [sym],
+                opposite_working=opposite,
             )
             ms = (time.perf_counter() - t0) * 1000
             times_ms.append(ms)
@@ -383,13 +479,41 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_text(sym, result, ms, single=single)
 
-            if args.record and use_db and engine is not None:
+            if (args.record or args.submit) and use_db and engine is not None:
                 with engine.begin() as conn:
                     record(
                         result,
                         conn=conn,
-                        run_context={"date": args.date, "cli": True, "call_ms": ms},
+                        run_context={
+                            "date": args.date,
+                            "cli": True,
+                            "call_ms": ms,
+                            "submit": bool(args.submit),
+                        },
                     )
+                    if args.submit:
+                        mid = Decimal(1)
+                        if book is not None and book.bids and book.asks:
+                            mid = (book.bids[0].px + book.asks[0].px) / 2
+                        oid = _submit_sim_order(
+                            conn,
+                            result=result,
+                            symbol=sym,
+                            side=side_u,
+                            limit_px=limit_px,
+                            rho=args.rho or limits.participation_rate,
+                            as_of=ao,
+                            fees=fees,
+                            portfolio_id=str(port_p),
+                            sim_port=sim_port,
+                            mid=mid,
+                        )
+                        st = (
+                            "WORKING"
+                            if result.overall in ("PASS", "WARN")
+                            else "REJECTED"
+                        )
+                        print(f"sim_order_id={oid} status={st} gate={result.overall}")
             ok += 1
         except PretradeError as e:
             err += 1

@@ -6,7 +6,7 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal  # noqa: I001 — Any used by main() fill grouping
 
 from undercurrent.execution.simulator import FillSlice, Side
 
@@ -139,10 +139,111 @@ def tca_to_dict(report: TCAReport) -> dict[str, Any]:
     return d
 
 
+def main(argv: list[str] | None = None) -> int:
+    """Print fills / PHANTOM_REFUSED / §S3 TCA vs F006 forecast for one sim order."""
+    import argparse
+    import sys
+    from collections import defaultdict
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from undercurrent.store import repositories as repos
+    from undercurrent.store.db import make_engine
+
+    HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+    p = argparse.ArgumentParser(prog="undercurrent-tca")
+    p.add_argument("--order-id", type=int, required=True)
+    args = p.parse_args(argv)
+
+    print("Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.")
+    try:
+        eng = make_engine()
+    except Exception as exc:  # noqa: BLE001
+        print(f"db unavailable: {exc}", file=sys.stderr)
+        return 3
+
+    with eng.connect() as conn:
+        order = repos.load_sim_order(conn, args.order_id)
+        if order is None:
+            print(f"order_id={args.order_id} not found", file=sys.stderr)
+            return 2
+        fills = repos.load_sim_fills(conn, args.order_id)
+
+    pretrade = order.get("pretrade") or {}
+    if isinstance(pretrade, str):
+        pretrade = json.loads(pretrade)
+    tca = order.get("tca") or {}
+    if isinstance(tca, str):
+        tca = json.loads(tca)
+
+    forecast = None
+    if isinstance(pretrade, dict):
+        forecast = pretrade.get("impact_bps")
+    if forecast is None and isinstance(tca, dict):
+        forecast = tca.get("forecast_impact_bps")
+
+    print(
+        f"order_id={order['order_id']} {order['symbol']} {order['side']} "
+        f"qty={order['qty']} status={order['status']} gate={order.get('gate_overall')}"
+    )
+    by_min: dict[str, list[Any]] = defaultdict(list)
+    for f in fills:
+        ts = f["ts"]
+        if isinstance(ts, datetime):
+            key = ts.astimezone(HCM).strftime("%Y-%m-%d %H:%M")
+        else:
+            key = str(ts)[:16]
+        by_min[key].append(f)
+    print("## fills per minute")
+    if not by_min:
+        print("(none)")
+    for minute in sorted(by_min):
+        rows = by_min[minute]
+        qty = sum(int(r["qty"]) for r in rows)
+        notional = sum(float(r["px"]) * int(r["qty"]) for r in rows)
+        vwap = notional / qty if qty else 0.0
+        print(f"  {minute}: qty={qty} vwap={vwap:.2f} n_slices={len(rows)}")
+
+    phant_q = tca.get("phantom_refused_qty") if isinstance(tca, dict) else None
+    phant_v = tca.get("phantom_refused_vnd") if isinstance(tca, dict) else None
+    print(f"## PHANTOM_REFUSED qty={phant_q} vnd={phant_v}")
+    print("## §S3 TCA")
+    if isinstance(tca, dict) and tca:
+        for k in (
+            "IS_bps",
+            "Delay_bps",
+            "Arrival_bps",
+            "Fee_bps",
+            "Opp_bps",
+            "P_dec",
+            "P_exec",
+            "filled_qty",
+            "unfilled_qty",
+            "tca_hash",
+            "open_loop_bias_note",
+        ):
+            if k in tca:
+                print(f"  {k}={tca[k]}")
+    else:
+        print("  (no tca payload on order — run engine after submit)")
+    print(f"## F006 forecast impact_bps={forecast}")
+    if isinstance(tca, dict) and tca.get("IS_bps") is not None and forecast:
+        lo, hi = float(forecast[0]), float(forecast[1])
+        is_bps = float(tca["IS_bps"])
+        inside = lo <= is_bps <= hi
+        print(f"  realized IS={is_bps:.4f} vs [{lo:.4f}, {hi:.4f}] inside={inside}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
 __all__ = [
     "OPEN_LOOP_BIAS_NOTE",
     "TCAReport",
     "build_tca",
     "fill_vwap",
+    "main",
     "tca_to_dict",
 ]
