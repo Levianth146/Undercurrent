@@ -52,8 +52,12 @@ def test_vic_integrity_from_latest_engine_run(db_engine: Engine) -> None:
                     "kind": "PULL",
                     "side": "ASK",
                     "price": Decimal("248300"),
-                    "qty": 6700,
-                    "details": {"event_note": 2464},
+                    "qty": 6900,
+                    "details": {
+                        "event_note": 2464,
+                        "net_cancel": 6700,
+                        "qty_vnd": 1713270000.0,
+                    },
                     "session_date": SESSION,
                     "config_hash": CFG,
                     "run_id": RUN,
@@ -74,7 +78,7 @@ def test_vic_integrity_from_latest_engine_run(db_engine: Engine) -> None:
                     "side": "ASK",
                     "price": Decimal("248300"),
                     "qty": 9999,
-                    "details": {},
+                    "details": {"net_cancel": 9999, "qty_vnd": 1.0},
                     "session_date": SESSION,
                     "config_hash": CFG,
                     "run_id": "REPLAY-old",
@@ -116,7 +120,11 @@ def test_vic_integrity_from_latest_engine_run(db_engine: Engine) -> None:
 
     assert integ.available is True
     assert integ.visible_depth_unreliable is True
-    assert integ.pulled_qty == 6700
+    assert integ.wall_qty_t0 == 6900
+    assert integ.wall_vnd_t0 == Decimal("1713270000")
+    assert integ.net_cancelled_qty == 6700
+    assert integ.net_cancelled_vnd == Decimal("1663610000")
+    assert integ.pulled_qty == 6700  # §C6a alias = NetCancel
 
     lp, fp, _ = default_paths()
     limits, fees = load_limits(lp), load_fees(fp)
@@ -153,7 +161,18 @@ def test_vic_integrity_from_latest_engine_run(db_engine: Engine) -> None:
         universe=["VIC"],
     )
     assert r.integrity["visible_depth_unreliable"] is True
+    assert r.integrity["wall_qty_t0"] == 6900
+    assert r.integrity["wall_vnd_t0"] == "1713270000"
+    assert r.integrity["net_cancelled_qty"] == 6700
+    assert r.integrity["net_cancelled_vnd"] == "1663610000"
     assert r.integrity["pulled_qty"] == 6700
+    assert r.integrity["pulled_vnd"] == "1663610000"
+    from undercurrent.execution.format_out import result_to_json
+
+    j = result_to_json(r)
+    assert j["cost_vnd"][0] is not None and "." not in j["cost_vnd"][0]
+    assert j["integrity"]["net_cancelled_vnd"] == "1663610000"
+    assert j["integrity"]["wall_vnd_t0"] == "1713270000"
     assert "VISIBLE_DEPTH_UNRELIABLE" in r.flags
     dq = next(c for c in r.checks if c.name == "DATA_QUALITY")
     assert dq.severity == "WARN"

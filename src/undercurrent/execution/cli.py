@@ -113,8 +113,10 @@ def _print_text(sym: str, result: PretradeResult, ms: float, *, single: bool) ->
         integ = result.integrity
         if integ.get("visible_depth_unreliable"):
             print(
-                f"  integrity: pulled_qty={integ.get('pulled_qty')} "
-                f"pulled_vnd={integ.get('pulled_vnd')}"
+                f"  integrity: wall_qty_t0={integ.get('wall_qty_t0')} "
+                f"wall_vnd_t0={integ.get('wall_vnd_t0')} "
+                f"net_cancelled_qty={integ.get('net_cancelled_qty')} "
+                f"net_cancelled_vnd={integ.get('net_cancelled_vnd')}"
             )
 
 

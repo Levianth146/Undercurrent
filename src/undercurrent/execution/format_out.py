@@ -33,10 +33,14 @@ def fmt_pct(x: float | None) -> float | None:
     return round(float(x), 4)
 
 
+_VND_KEYS = ("pulled_vnd", "wall_vnd_t0", "net_cancelled_vnd")
+
+
 def result_to_json(r: PretradeResult) -> dict[str, Any]:
     integ = dict(r.integrity)
-    if "pulled_vnd" in integ:
-        integ["pulled_vnd"] = fmt_vnd(Decimal(str(integ["pulled_vnd"])))
+    for k in _VND_KEYS:
+        if k in integ and integ[k] is not None:
+            integ[k] = fmt_vnd(Decimal(str(integ[k])))
     return {
         "Q": r.Q,
         "Q_vis": r.Q_vis,

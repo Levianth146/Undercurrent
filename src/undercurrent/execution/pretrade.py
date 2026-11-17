@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -130,6 +130,12 @@ class BookSnapshot:
 class IntegrityContext:
     available: bool = True
     visible_depth_unreliable: bool = False
+    # §B8 wall at t0 vs NetCancel (FORMULAS §C6a)
+    wall_qty_t0: int = 0
+    wall_vnd_t0: Decimal = Decimal(0)
+    net_cancelled_qty: int = 0
+    net_cancelled_vnd: Decimal = Decimal(0)
+    # §C6a aliases: pulled ≡ NetCancel
     pulled_qty: int = 0
     pulled_vnd: Decimal = Decimal(0)
     thin_book: bool = False
@@ -164,6 +170,12 @@ def _dec(x: Any) -> Decimal:
     if isinstance(x, Decimal):
         return x
     return Decimal(str(x))
+
+
+def _vnd_int_str(x: Decimal | float | int) -> str:
+    """Integer VND string (no trailing .00) for §C7 money fields."""
+    d = x if isinstance(x, Decimal) else Decimal(str(x))
+    return str(int(d.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
 
 
 def validate_request(
@@ -638,8 +650,12 @@ def pretrade(
     integrity_out = {
         "available": integ.available,
         "visible_depth_unreliable": integ.visible_depth_unreliable,
+        "wall_qty_t0": integ.wall_qty_t0,
+        "wall_vnd_t0": _vnd_int_str(integ.wall_vnd_t0),
+        "net_cancelled_qty": integ.net_cancelled_qty,
+        "net_cancelled_vnd": _vnd_int_str(integ.net_cancelled_vnd),
         "pulled_qty": integ.pulled_qty,
-        "pulled_vnd": str(integ.pulled_vnd),
+        "pulled_vnd": _vnd_int_str(integ.pulled_vnd),
         "thin_book": integ.thin_book,
         "active_liquidity_trap": integ.active_liquidity_trap,
         "median_tau_lb": integ.median_tau_lb,
@@ -651,7 +667,7 @@ def pretrade(
         "VWAP_vis": str(walk.VWAP_vis) if walk.VWAP_vis is not None else None,
         "cost_vis_bps": walk.cost_vis_bps,
         "impact_bps": list(imp.impact_bps),
-        "cost_vnd": [str(imp.cost_vnd[0]), str(imp.cost_vnd[1])],
+        "cost_vnd": [_vnd_int_str(imp.cost_vnd[0]), _vnd_int_str(imp.cost_vnd[1])],
         "minutes": sched.minutes,
         "days": sched.days,
         "flags": flags,

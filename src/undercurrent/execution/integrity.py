@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy.engine import Connection
 
@@ -23,6 +24,17 @@ def active_engine_config_hash(*, repo_root: str | None = None) -> str:
     return config_hash(root / "configs" / "analytics.yaml", root / "configs" / "market_rules.yaml")
 
 
+def _details(p: dict[str, Any]) -> dict[str, Any]:
+    d = p.get("details")
+    if d is None:
+        return {}
+    if isinstance(d, str):
+        return json.loads(d) if d else {}
+    if isinstance(d, dict):
+        return d
+    return {}
+
+
 def load_integrity_context(
     conn: Connection,
     *,
@@ -38,6 +50,9 @@ def load_integrity_context(
     Uses the **latest** ENGINE_RUN audit row for ``session_date`` with the
     active ``config_hash``. If no such run exists → ``available=False``
     (caller sets ``INTEGRITY_UNAVAILABLE``). Never invents silent zeros as OK.
+
+    For each §B8 PULL: ``qty`` / ``details.qty_vnd`` are wall at t0;
+    ``details.net_cancel`` is NetCancel (§B8). ``pulled_*`` aliases NetCancel.
     """
     ch = config_hash or active_engine_config_hash()
     d = session_date.isoformat() if isinstance(session_date, date) else str(session_date)
@@ -55,14 +70,23 @@ def load_integrity_context(
         run_id=run["run_id"],
         window_sec=window_sec,
     )
-    pulled_qty = 0
-    pulled_vnd = Decimal(0)
+    wall_qty = 0
+    wall_vnd = Decimal(0)
+    net_qty = 0
+    net_vnd = Decimal(0)
     for p in pulls:
-        q = int(p.get("qty") or 0)
+        q_wall = int(p.get("qty") or 0)
         px = p.get("price")
-        pulled_qty += q
-        if px is not None and q:
-            pulled_vnd += Decimal(str(px)) * q
+        det = _details(p)
+        nc = int(det.get("net_cancel") or 0)
+        wall_qty += q_wall
+        if det.get("qty_vnd") is not None:
+            wall_vnd += Decimal(str(det["qty_vnd"]))
+        elif px is not None and q_wall:
+            wall_vnd += Decimal(str(px)) * q_wall
+        net_qty += nc
+        if px is not None and nc:
+            net_vnd += Decimal(str(px)) * nc
 
     trap = repos.fetch_active_trap(
         conn,
@@ -83,8 +107,12 @@ def load_integrity_context(
     return IntegrityContext(
         available=True,
         visible_depth_unreliable=bool(pulls),
-        pulled_qty=pulled_qty,
-        pulled_vnd=pulled_vnd,
+        wall_qty_t0=wall_qty,
+        wall_vnd_t0=wall_vnd,
+        net_cancelled_qty=net_qty,
+        net_cancelled_vnd=net_vnd,
+        pulled_qty=net_qty,
+        pulled_vnd=net_vnd,
         thin_book=thin,
         active_liquidity_trap=trap,
         median_tau_lb=tau,

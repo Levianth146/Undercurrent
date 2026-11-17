@@ -94,6 +94,10 @@ def test_vic_after_pull_unreliable() -> None:
         integrity=IntegrityContext(
             available=True,
             visible_depth_unreliable=True,
+            wall_qty_t0=6900,
+            wall_vnd_t0=Decimal("6900") * Decimal("248300"),
+            net_cancelled_qty=6700,
+            net_cancelled_vnd=Decimal("6700") * Decimal("248300"),
             pulled_qty=6700,
             pulled_vnd=Decimal("6700") * Decimal("248300"),
         ),
@@ -103,6 +107,10 @@ def test_vic_after_pull_unreliable() -> None:
         universe=["VIC"],
     )
     assert "VISIBLE_DEPTH_UNRELIABLE" in r.flags
+    assert r.integrity["wall_qty_t0"] == 6900
+    assert r.integrity["wall_vnd_t0"] == "1713270000"
+    assert r.integrity["net_cancelled_qty"] == 6700
+    assert r.integrity["net_cancelled_vnd"] == "1663610000"
     assert r.integrity["pulled_qty"] == 6700
     dq = next(c for c in r.checks if c.name == "DATA_QUALITY")
     assert dq.severity == "WARN"
