@@ -78,11 +78,20 @@ async def test_seconds_exits_when_stream_silent_and_health_updates(tmp_path: Pat
     rest.stock_detail = AsyncMock(return_value={"status": 1, "data": {"content": []}})
     rest.fu_stock_detail = AsyncMock(return_value={"status": 1, "data": {"content": []}})
     rest.aclose = AsyncMock()
+    stream = NeoStreamClient(
+        host="ws.test",
+        path="/ws",
+        device_id="dev",
+        origin="https://test",
+        batch_size=50,
+    )
+    app._rest = rest
+    app._stream = stream
 
     t0 = time.monotonic()
     with patch("undercurrent.providers.neo.stream.websockets.connect", new=fake_connect):
         with patch.object(NeoStreamClient, "sleep_backoff", new=AsyncMock()):
-            await app._stream_loop(rest, seconds=2.0)
+            await app._stream_loop(rest, stream, seconds=2.0)
     elapsed = time.monotonic() - t0
 
     assert elapsed < 3.0, f"took {elapsed:.2f}s, expected <3s with --seconds 2"

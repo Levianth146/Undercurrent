@@ -70,11 +70,20 @@ async def test_clean_frames_end_records_disconnect(tmp_path) -> None:
     rest.stock_detail = AsyncMock(return_value={"status": 1, "data": {"content": []}})
     rest.fu_stock_detail = AsyncMock(return_value={"status": 1, "data": {"content": []}})
     rest.aclose = AsyncMock()
+    stream = NeoStreamClient(
+        host="ws.test",
+        path="/ws",
+        device_id="dev",
+        origin="https://test",
+        batch_size=50,
+    )
+    app._rest = rest
+    app._stream = stream
 
     with patch("undercurrent.providers.neo.stream.websockets.connect", new=fake_connect):
         with patch.object(NeoStreamClient, "sleep_backoff", new=backoff_then_exit):
             with pytest.raises(SystemExit):
-                await app._stream_loop(rest, seconds=None)
+                await app._stream_loop(rest, stream, seconds=None)
 
     assert app._disconnect_started is not None
     files = list(tmp_path.rglob("_conn-*.jsonl.zst"))  # noqa: ASYNC240

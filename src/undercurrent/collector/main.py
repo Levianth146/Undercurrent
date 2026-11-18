@@ -35,7 +35,8 @@ from undercurrent.collector.universe import (
 from undercurrent.common.clock import now_hcm, session_date_of
 from undercurrent.common.logging import configure_logging, get_logger
 from undercurrent.common.settings import Settings, get_settings
-from undercurrent.providers.neo.auth import ProviderSession, login
+from undercurrent.providers.neo.auth import ProviderSession
+from undercurrent.providers.neo.auth import login as neo_login
 from undercurrent.providers.neo.decode import DecodeSuccess, decode_frame
 from undercurrent.providers.neo.peek import peek_frame
 from undercurrent.providers.neo.rest import NeoRestClient
@@ -94,6 +95,58 @@ def _is_handshake_auth_reject(exc: BaseException) -> bool:
     return "401" in text or "403" in text or "unauthorized" in text or "forbidden" in text
 
 
+def _token_refresh_detail(session: ProviderSession, *, reason: str) -> dict[str, Any]:
+    return {
+        "reason": reason,
+        "iat": session.iat.isoformat() if session.iat else None,
+        "exp": session.exp.isoformat() if session.exp else None,
+        "expires_in": session.expires_in,
+        "expires_at": session.expires_at.isoformat(),
+    }
+
+
+def _mismatch_emitter(dq: DqSink | None) -> Any:
+    def _emit(detail: dict[str, Any]) -> None:
+        if dq is None:
+            return
+        ts = now_hcm()
+        dq.emit(
+            DqIssue(
+                code="AUTH_EXPIRY_MISMATCH",
+                ts=ts,
+                session_date=session_date_of(ts),
+                severity="info",
+                detail=detail,
+            )
+        )
+
+    return _emit
+
+
+async def login(
+    *,
+    auth_url: str,
+    username: str,
+    password: str,
+    device_id: str,
+    refresh_lead_sec: int = 900,
+    client: Any = None,
+    now: datetime | None = None,
+    dq: DqSink | None = None,
+) -> ProviderSession:
+    """Wrapper around neo login that attaches AUTH_EXPIRY_MISMATCH DQ sink."""
+    return await neo_login(
+        auth_url=auth_url,
+        username=username,
+        password=password,
+        device_id=device_id,
+        refresh_lead_sec=refresh_lead_sec,
+        client=client,
+        now=now,
+        on_expiry_mismatch=_mismatch_emitter(dq),
+    )
+
+
 async def login_with_retry(
     login_fn: LoginFn,
     auth_kwargs: dict[str, Any],
@@ -104,9 +157,12 @@ async def login_with_retry(
 ) -> ProviderSession:
     """Synchronous re-login with backoff; emits AUTH_REFRESH_FAILED on each failure."""
     last: BaseException | None = None
+    kwargs = dict(auth_kwargs)
+    if dq is not None and "dq" not in kwargs:
+        kwargs["dq"] = dq
     for attempt in range(1, max_attempts + 1):
         try:
-            return await login_fn(**auth_kwargs)
+            return await login_fn(**kwargs)
         except Exception as exc:  # noqa: BLE001
             last = exc
             if dq is not None:
@@ -137,16 +193,32 @@ async def ensure_fresh_session(
     handshake_rejected: bool,
     dq: DqSink,
     backoff_sec: float = 1.0,
+    now: datetime | None = None,
 ) -> ProviderSession:
-    """Before connect: re-login if token near expiry or last handshake was 401/403."""
-    if not (session.should_refresh or handshake_rejected):
+    """Before connect: re-login if token near/past expiry or last handshake was 401/403.
+
+    Never reconnect with an expired (or within-lead) token.
+    """
+    clock = now if now is not None else now_hcm()
+    need = (
+        handshake_rejected
+        or session.should_refresh_at(clock)
+        or session.is_expired_at(clock)
+    )
+    if not need:
         return session
+    reason = "handshake_rejected" if handshake_rejected else "reconnect"
     new = await login_with_retry(
         login_fn, auth_kwargs, dq=dq, backoff_sec=backoff_sec
     )
     rest.token = new.access_token
     stream.next_handshake_token = new.access_token
-    _conn_record(writer, conn_id=conn_id, event="token_refresh")
+    _conn_record(
+        writer,
+        conn_id=conn_id,
+        event="token_refresh",
+        detail=_token_refresh_detail(new, reason=reason),
+    )
     return new
 
 
@@ -160,12 +232,19 @@ async def apply_token_refresh(
     login_fn: LoginFn,
     auth_kwargs: dict[str, Any],
     dq: DqSink | None = None,
+    reason: str = "proactive",
 ) -> ProviderSession:
     """Re-login without closing the live WebSocket; update REST + next handshake token."""
+    del session  # replaced entirely
     new = await login_with_retry(login_fn, auth_kwargs, dq=dq, backoff_sec=1.0)
     rest.token = new.access_token
     stream.next_handshake_token = new.access_token
-    _conn_record(writer, conn_id=conn_id, event="token_refresh")
+    _conn_record(
+        writer,
+        conn_id=conn_id,
+        event="token_refresh",
+        detail=_token_refresh_detail(new, reason=reason),
+    )
     return new
 
 
@@ -321,6 +400,12 @@ class CollectorApp:
         self._force_cont: bool | None = None  # None = phase-aware
         self._handshake_rejected: bool = False
         self._stop: bool = False
+        self._active_conn_id: str = "boot"
+        self._token_watch_task: asyncio.Task[None] | None = None
+        self._rest: NeoRestClient | None = None
+        self._stream: NeoStreamClient | None = None
+        # Test hook: override sleep in token watcher (fake clock tests)
+        self._token_watch_poll_sec: float = 30.0
 
     async def run(self, *, seconds: float | None = None) -> None:
         configure_logging(self.settings.log_level)
@@ -344,14 +429,34 @@ class CollectorApp:
             password=self.settings.neo_password,
             device_id=self.settings.neo_device_id,
             refresh_lead_sec=self.settings.neo_token_refresh_lead_sec,
+            dq=self.dq,
         )
         self.auth_ok = True
+        _conn_record(
+            self.writer,
+            conn_id="boot",
+            event="token_refresh",
+            detail=_token_refresh_detail(self.session, reason="boot"),
+        )
         rest = NeoRestClient(
             base_url=self.settings.neo_base_url,
             token=self.session.access_token,
             device_id=self.settings.neo_device_id,
             limiter=self.limiter,
             dq=self.dq,
+        )
+        self._rest = rest
+        stream = NeoStreamClient(
+            host=self.settings.neo_ws_host,
+            path=self.settings.neo_ws_path,
+            device_id=self.settings.neo_device_id,
+            origin=self.settings.neo_origin,
+            batch_size=self.settings.neo_sub_batch_size,
+        )
+        self._stream = stream
+        # Single long-lived watcher — independent of streaming / reconnects
+        self._token_watch_task = asyncio.create_task(
+            self._token_refresh_watch(), name="token_refresh_watch"
         )
         try:
             today = now_hcm().date()
@@ -361,8 +466,14 @@ class CollectorApp:
             self.coverage.expected_futures_keys = set(self.universe.futures_codes)
             # Full membership snapshot for F003/F013 (in addition to later refresh diffs)
             _emit_full_universe(self.writer, conn_id="boot", universe=self.universe)
-            await self._stream_loop(rest, seconds=seconds)
+            await self._stream_loop(rest, stream, seconds=seconds)
         finally:
+            self._stop = True
+            if self._token_watch_task is not None:
+                self._token_watch_task.cancel()
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await self._token_watch_task
+                self._token_watch_task = None
             await rest.aclose()
             self.writer.close()
 
@@ -380,23 +491,35 @@ class CollectorApp:
             return self._force_cont
         return self.phases.should_arm_coverage(now)
 
-    async def _token_refresh_watch(
-        self, rest: NeoRestClient, stream: NeoStreamClient, conn_id: str
-    ) -> None:
-        assert self.session is not None
-        while self.streaming and not self._stop:
+    async def _token_refresh_watch(self) -> None:
+        """Collector-owned watcher: runs until shutdown, ignores streaming state.
+
+        Never cancelled on disconnect/reconnect; uses current REST/stream handles.
+        """
+        while not self._stop:
             try:
-                if self.session.should_refresh:
+                sess = self.session
+                rest = self._rest
+                stream = self._stream
+                if (
+                    sess is not None
+                    and rest is not None
+                    and stream is not None
+                    and sess.should_refresh
+                ):
                     self.session = await apply_token_refresh(
-                        session=self.session,
+                        session=sess,
                         rest=rest,
                         stream=stream,
                         writer=self.writer,
-                        conn_id=conn_id,
+                        conn_id=self._active_conn_id or "token",
                         login_fn=login,
                         auth_kwargs=self._auth_kwargs(),
                         dq=self.dq,
+                        reason="proactive",
                     )
+            except asyncio.CancelledError:
+                raise
             except Exception as exc:  # noqa: BLE001 — never die
                 ts = now_hcm()
                 self.dq.emit(
@@ -409,7 +532,7 @@ class CollectorApp:
                     )
                 )
                 log.warning("token_refresh_watch_error", error=type(exc).__name__)
-            await asyncio.sleep(30)
+            await asyncio.sleep(self._token_watch_poll_sec)
 
     async def _health_ticker(self) -> None:
         """Publish health every 1s so stall detection works when the stream is silent."""
@@ -525,22 +648,21 @@ class CollectorApp:
         _emit_full_universe(self.writer, conn_id=conn_id, universe=new_u)
 
     async def _stream_loop(
-        self, rest: NeoRestClient, *, seconds: float | None
+        self,
+        rest: NeoRestClient,
+        stream: NeoStreamClient,
+        *,
+        seconds: float | None,
     ) -> None:
         assert self.session and self.universe
-        stream = NeoStreamClient(
-            host=self.settings.neo_ws_host,
-            path=self.settings.neo_ws_path,
-            device_id=self.settings.neo_device_id,
-            origin=self.settings.neo_origin,
-            batch_size=self.settings.neo_sub_batch_size,
-        )
         deadline_ts = (now_hcm().timestamp() + seconds) if seconds else None
         attempt = 0
         while not self._stop:
             conn_id = uuid.uuid4().hex[:12]
+            self._active_conn_id = conn_id
             bg_tasks: list[asyncio.Task[None]] = []
             try:
+                # Never handshake with a stale/expired token
                 self.session = await ensure_fresh_session(
                     session=self.session,
                     rest=rest,
@@ -584,9 +706,7 @@ class CollectorApp:
                     self.coverage.reset_window(now)
                     self._coverage_slot = slot
                 attempt = 0
-                bg_tasks.append(
-                    asyncio.create_task(self._token_refresh_watch(rest, stream, conn_id))
-                )
+                # Token watcher is collector-owned (started in run); not per connection
                 bg_tasks.append(asyncio.create_task(self._health_ticker()))
                 if deadline_ts is not None:
                     bg_tasks.append(

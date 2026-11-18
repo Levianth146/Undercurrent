@@ -5,14 +5,22 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
 from undercurrent.common.settings import get_settings
 from undercurrent.store.db import make_engine
+
+HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+# HOSE CONT windows (FORMULAS §0.2) — disconnects counted only during CONT
+_CONT_WINDOWS: tuple[tuple[time, time], ...] = (
+    (time(9, 15), time(11, 30)),
+    (time(13, 0), time(14, 30)),
+)
 
 
 def _percentile(xs: list[float], p: float) -> float | None:
@@ -40,6 +48,113 @@ def _latest_run_id(conn: Any, d: date) -> str | None:
         {"d": d},
     ).scalar()
     return str(rid) if rid is not None else None
+
+
+def _in_cont(ts: datetime) -> bool:
+    local = ts.astimezone(HCM) if ts.tzinfo else ts.replace(tzinfo=HCM)
+    t = local.time()
+    return any(a <= t < b for a, b in _CONT_WINDOWS)
+
+
+def _feed_reliability(session_date: str, conn: Any) -> dict[str, Any]:
+    """Disconnects during CONT, FEED_GAP bars, token renewals."""
+    from undercurrent.execution.book_freshness import disconnect_intervals
+
+    settings = get_settings()
+    bronze = Path(settings.bronze_dir)
+    intervals = disconnect_intervals(bronze, session_date)
+    disc_list: list[dict[str, Any]] = []
+    total_gap_s = 0.0
+    for start, end in intervals:
+        if not _in_cont(start):
+            continue
+        end_eff = end or start
+        dur = max(0.0, (end_eff - start).total_seconds())
+        total_gap_s += dur
+        # reason from bronze if available — reconnect snapshot may lack it
+        disc_list.append(
+            {
+                "time": start.isoformat(),
+                "duration_s": dur,
+                "reason": "disconnect",
+                "reconnected_at": end.isoformat() if end else None,
+            }
+        )
+
+    feed_gap_bars = int(
+        conn.execute(
+            text(
+                """
+                SELECT count(*) FROM analytics.bar
+                WHERE session_date = :d
+                  AND quality_flags @> ARRAY['FEED_GAP']::text[]
+                """
+            ),
+            {"d": date.fromisoformat(session_date)},
+        ).scalar()
+        or 0
+    )
+
+    # Token renewals from bronze _conn
+    renewals: list[dict[str, Any]] = []
+    try:
+        from undercurrent.store.bronze_reader import iter_conn_records
+
+        if bronze.is_dir():
+            for rec in iter_conn_records(bronze, session_date, provider="NEO"):
+                payload = rec.payload if isinstance(rec.payload, dict) else {}
+                if payload.get("event") != "token_refresh":
+                    continue
+                raw_detail = payload.get("detail")
+                detail: dict[str, Any] = (
+                    raw_detail if isinstance(raw_detail, dict) else {}
+                )
+                renewals.append(
+                    {
+                        "time": rec.recv_ts.isoformat() if rec.recv_ts else None,
+                        "reason": detail.get("reason"),
+                        "iat": detail.get("iat"),
+                        "exp": detail.get("exp"),
+                        "expires_in": detail.get("expires_in"),
+                    }
+                )
+    except Exception:  # noqa: BLE001
+        pass
+    # Also ops.conn_event if populated
+    try:
+        rows = conn.execute(
+            text(
+                """
+                SELECT ts, event, details FROM ops.conn_event
+                WHERE provider = 'NEO'
+                  AND event = 'token_refresh'
+                  AND ts::date = CAST(:d AS date)
+                ORDER BY ts
+                """
+            ),
+            {"d": session_date},
+        ).mappings().all()
+        for r in rows:
+            det = r["details"] if isinstance(r["details"], dict) else {}
+            renewals.append(
+                {
+                    "time": r["ts"].isoformat() if r["ts"] else None,
+                    "reason": det.get("reason"),
+                    "iat": det.get("iat"),
+                    "exp": det.get("exp"),
+                    "expires_in": det.get("expires_in"),
+                }
+            )
+    except Exception:  # noqa: BLE001 — table may be empty / missing in unit envs
+        pass
+
+    return {
+        "disconnects_during_cont": len(disc_list),
+        "total_gap_seconds": total_gap_s,
+        "feed_gap_bars": feed_gap_bars,
+        "disconnects": disc_list,
+        "token_renewals": renewals,
+    }
 
 
 def build_report(session_date: str, *, run_id: str | None = None) -> dict[str, Any]:
@@ -205,6 +320,9 @@ def build_report(session_date: str, *, run_id: str | None = None) -> dict[str, A
             }
         )
 
+    with engine.connect() as conn2:
+        feed = _feed_reliability(session_date, conn2)
+
     return {
         "session_date": session_date,
         "run_id": latest or run_id or f"REPORT-{session_date}",
@@ -220,6 +338,7 @@ def build_report(session_date: str, *, run_id: str | None = None) -> dict[str, A
             for r in issue_rows
         ],
         "duplicates": duplicates,
+        "feed_reliability": feed,
     }
 
 
@@ -258,6 +377,12 @@ def write_report(session_date: str, out_dir: Path | None = None) -> Path:
         "",
         "```json",
         json.dumps(report["duplicates"], indent=2),
+        "```",
+        "",
+        "## Feed reliability",
+        "",
+        "```json",
+        json.dumps(report.get("feed_reliability") or {}, indent=2, default=str),
         "```",
         "",
     ]

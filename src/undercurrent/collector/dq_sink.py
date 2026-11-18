@@ -17,6 +17,7 @@ DqCode = Literal[
     "PEEK_FAIL",
     "AUTH_FAILED",
     "AUTH_REFRESH_FAILED",
+    "AUTH_EXPIRY_MISMATCH",
     "REST_ERROR",
     "UNIVERSE_EMPTY_REJECTED",
 ]
