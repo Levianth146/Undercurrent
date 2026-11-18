@@ -266,12 +266,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         limits = load_limits(limits_p)
         fees = load_fees(fees_p)
-        if port_p.name == "portfolio_init.yaml":
-            from undercurrent.risk.portfolio import SimPortfolioProvider
-
-            sp = SimPortfolioProvider(port_p)
-            port = sp.get()
-        else:
+        # Placeholder — ledger / YAML resolved after DB probe below
+        port = None
+        if port_p.name != "portfolio_init.yaml":
             port = YamlDemoPortfolioProvider(port_p).get()
     except ValueError as e:
         print(str(e), file=sys.stderr)
@@ -310,12 +307,41 @@ def main(argv: list[str] | None = None) -> int:
     portfolio_db_id: int | None = None
     portfolio_code = "none"
     submit_run_id = f"CLI-SUBMIT-{args.date}"
-    if args.submit and port_p.name == "portfolio_init.yaml":
+    if port_p.name == "portfolio_init.yaml":
         from undercurrent.risk.portfolio import SimPortfolioProvider
+        from undercurrent.risk.portfolio_ledger import load_provider_for_session
 
-        sim_port = SimPortfolioProvider(port_p)
-        sim_port.load()
-        port = sim_port.get()
+        if use_db and engine is not None:
+            try:
+                from undercurrent.store import repositories as repos
+
+                with engine.begin() as conn:
+                    try:
+                        pid_row, portfolio_code = repos.ensure_sim_portfolio(conn, port_p)
+                        portfolio_db_id = int(pid_row)
+                    except Exception:  # noqa: BLE001
+                        portfolio_db_id = None
+                    sim_port = load_provider_for_session(
+                        conn,
+                        session_date=session_d,
+                        config_hash=eng_cfg_hash or "",
+                        init_path=port_p,
+                        portfolio_id=portfolio_db_id,
+                        as_of=as_of,
+                    )
+                    port = sim_port.get()
+            except Exception:  # noqa: BLE001
+                sim_port = SimPortfolioProvider(port_p)
+                sim_port.load()
+                port = sim_port.get()
+        else:
+            sim_port = SimPortfolioProvider(port_p)
+            sim_port.load()
+            port = sim_port.get()
+        if args.submit and sim_port is None:
+            sim_port = SimPortfolioProvider(port_p)
+            sim_port.load()
+            port = sim_port.get()
 
     if args.symbol:
         symbols = [args.symbol.upper()]
@@ -355,9 +381,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             # Feed health from silver/ops — never rescan bronze stockInfo
             if as_of is not None:
-                feed_snap = load_session_feed_from_db(
-                    conn, args.date, as_of, symbols
-                )
+                feed_snap = load_session_feed_from_db(conn, args.date, as_of, symbols)
     elif as_of is not None:
         # Offline fallback only when DB unavailable
         from undercurrent.execution.book_freshness import load_session_feed
@@ -407,17 +431,19 @@ def main(argv: list[str] | None = None) -> int:
                             symbol=sym,
                             as_of=datetime(2099, 1, 1, tzinfo=HCM),
                         )
-                        ao = row["exchange_ts"] if row else datetime(
-                            session_d.year,
-                            session_d.month,
-                            session_d.day,
-                            14,
-                            30,
-                            tzinfo=HCM,
+                        ao = (
+                            row["exchange_ts"]
+                            if row
+                            else datetime(
+                                session_d.year,
+                                session_d.month,
+                                session_d.day,
+                                14,
+                                30,
+                                tzinfo=HCM,
+                            )
                         )
-                    last_r = (
-                        feed_snap.last_recv_by_symbol.get(sym) if feed_snap else None
-                    )
+                    last_r = feed_snap.last_recv_by_symbol.get(sym) if feed_snap else None
                     book = _book_from_db(
                         conn,
                         sym,
@@ -433,9 +459,7 @@ def main(argv: list[str] | None = None) -> int:
                         config_hash=eng_cfg_hash,
                     )
                     if args.submit:
-                        opposite = repos.has_opposite_working(
-                            conn, symbol=sym, side=side_u
-                        )
+                        opposite = repos.has_opposite_working(conn, symbol=sym, side=side_u)
                 adv, sig = hist_cache.get(sym, (None, None))
 
             fh = feed_snap.health_for(sym) if feed_snap is not None else None
@@ -523,11 +547,7 @@ def main(argv: list[str] | None = None) -> int:
                             mid=mid,
                             run_id=submit_run_id,
                         )
-                        st = (
-                            "WORKING"
-                            if result.overall in ("PASS", "WARN")
-                            else "REJECTED"
-                        )
+                        st = "WORKING" if result.overall in ("PASS", "WARN") else "REJECTED"
                         print(
                             f"sim_order_id={oid} status={st} gate={result.overall} "
                             f"portfolio_id={portfolio_db_id}"
@@ -560,9 +580,7 @@ def main(argv: list[str] | None = None) -> int:
             side=side_u,
             notional_vnd=notional,
         )
-        md_path, json_path = write_report(
-            payload, out_dir=Path(args.out_dir), stem=stem
-        )
+        md_path, json_path = write_report(payload, out_dir=Path(args.out_dir), stem=stem)
         print(f"pretrade_report wrote {md_path} + {json_path.name}")
 
     if err and ok:

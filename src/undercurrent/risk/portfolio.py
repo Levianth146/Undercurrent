@@ -45,10 +45,11 @@ class PortfolioView:
     restricted: frozenset[str] = field(default_factory=frozenset)
     open_buy_reserves_vnd: Decimal = Decimal(0)
     open_sell_reserves: dict[str, int] = field(default_factory=dict)
+    unsettled_cash_vnd: Decimal = Decimal(0)  # SELL proceeds pending T+2
 
     @property
     def available_cash(self) -> Decimal:
-        """FORMULAS §S1b — cash − Σ open BUY reserves."""
+        """FORMULAS §S1b — settled cash − Σ open BUY reserves (not unsettled proceeds)."""
         return self.cash_vnd - self.open_buy_reserves_vnd
 
     def settled(self, symbol: str) -> int:
@@ -112,19 +113,35 @@ class _MutableHolding:
     unsettled_qty: int
 
 
+@dataclass
+class _PendingLot:
+    """T+2 lot: BUY qty unsettled→settled; SELL cash proceeds unsettled→cash."""
+
+    key: int
+    symbol: str
+    side: str  # BUY | SELL
+    qty: int
+    cash_proceeds: Decimal
+    trade_date: date
+    settle_on: date
+
+
 _DEFAULT_INIT = Path("configs") / "portfolio_init.yaml"
 
 
 class SimPortfolioProvider:
-    """In-memory simulated portfolio with reserves (FORMULAS §S1b)."""
+    """In-memory simulated portfolio with reserves + T+2 lots (FORMULAS §S1b)."""
 
     def __init__(self, path: Path | str | None = None) -> None:
         self.path = Path(path) if path is not None else _DEFAULT_INIT
         self.cash_vnd = Decimal(0)
+        self.unsettled_cash_vnd = Decimal(0)
         self._holdings: dict[str, _MutableHolding] = {}
         self.restricted: frozenset[str] = frozenset()
         self._buy_reserves: dict[int, Decimal] = {}
         self._sell_reserves: dict[int, tuple[str, int]] = {}
+        self._pending: list[_PendingLot] = []
+        self._pending_seq = 0
         self._loaded = False
 
     def load(self) -> None:
@@ -138,6 +155,7 @@ class SimPortfolioProvider:
             msg = f"invalid portfolio config {self.path}: {e}"
             raise ValueError(msg) from e
         self.cash_vnd = model.cash_vnd
+        self.unsettled_cash_vnd = Decimal(0)
         self._holdings = {
             h.symbol: _MutableHolding(h.symbol, h.settled_qty, h.unsettled_qty)
             for h in model.holdings
@@ -145,6 +163,28 @@ class SimPortfolioProvider:
         self.restricted = frozenset(model.restricted)
         self._buy_reserves.clear()
         self._sell_reserves.clear()
+        self._pending.clear()
+        self._pending_seq = 0
+        self._loaded = True
+
+    def load_from_view(self, view: PortfolioView) -> None:
+        """Hydrate mutable state from a ledger PortfolioView (no YAML re-read)."""
+        self.cash_vnd = view.cash_vnd
+        self.unsettled_cash_vnd = view.unsettled_cash_vnd
+        self._holdings = {
+            h.symbol: _MutableHolding(h.symbol, h.settled_qty, h.unsettled_qty)
+            for h in view.holdings
+        }
+        self.restricted = view.restricted
+        self._buy_reserves.clear()
+        self._sell_reserves.clear()
+        # Collapse open reserves into synthetic keys for further sim
+        if view.open_buy_reserves_vnd > 0:
+            self._buy_reserves[-1] = view.open_buy_reserves_vnd
+        for i, (sym, qty) in enumerate(view.open_sell_reserves.items()):
+            self._sell_reserves[-(i + 2)] = (sym, qty)
+        self._pending.clear()
+        self._pending_seq = 0
         self._loaded = True
 
     def get(self) -> PortfolioView | None:
@@ -164,6 +204,7 @@ class SimPortfolioProvider:
             restricted=self.restricted,
             open_buy_reserves_vnd=sum(self._buy_reserves.values(), Decimal(0)),
             open_sell_reserves=sell_open,
+            unsettled_cash_vnd=self.unsettled_cash_vnd,
         )
 
     def reserve_buy(self, order_id: int, vnd: Decimal) -> None:
@@ -194,12 +235,30 @@ class SimPortfolioProvider:
         notional: Decimal,
         fee: Decimal,
         reserve_remaining: Decimal,
+        trade_ts: datetime | None = None,
     ) -> None:
         self.cash_vnd -= notional + fee
         h = self._holdings.get(symbol) or _MutableHolding(symbol, 0, 0)
         h.unsettled_qty += qty
         self._holdings[symbol] = h
         self.set_buy_reserve(order_id, reserve_remaining)
+        td = trade_ts.date() if trade_ts is not None else date.min
+        if trade_ts is not None and trade_ts.tzinfo is not None:
+            from undercurrent.common.clock import session_date_of
+
+            td = session_date_of(trade_ts)
+        self._pending_seq += 1
+        self._pending.append(
+            _PendingLot(
+                key=self._pending_seq,
+                symbol=symbol,
+                side="BUY",
+                qty=qty,
+                cash_proceeds=Decimal(0),
+                trade_date=td,
+                settle_on=settle_date(td) if td != date.min else date.max,
+            )
+        )
 
     def on_fill_sell(
         self,
@@ -210,8 +269,9 @@ class SimPortfolioProvider:
         notional: Decimal,
         fee_and_tax: Decimal,
         reserve_remaining: int,
+        trade_ts: datetime | None = None,
     ) -> None:
-        self.cash_vnd += notional - fee_and_tax
+        proceeds = notional - fee_and_tax
         h = self._holdings.get(symbol) or _MutableHolding(symbol, 0, 0)
         from_settled = min(h.settled_qty, qty)
         h.settled_qty -= from_settled
@@ -219,20 +279,62 @@ class SimPortfolioProvider:
         h.unsettled_qty = max(0, h.unsettled_qty - rem)
         self._holdings[symbol] = h
         self.set_sell_reserve(order_id, reserve_remaining)
+        td = date.min
+        if trade_ts is not None:
+            from undercurrent.common.clock import session_date_of
+
+            td = session_date_of(trade_ts) if trade_ts.tzinfo else trade_ts.date()
+        if trade_ts is None:
+            # Legacy path (no trade clock): credit cash immediately
+            self.cash_vnd += proceeds
+            return
+        self.unsettled_cash_vnd += proceeds
+        self._pending_seq += 1
+        self._pending.append(
+            _PendingLot(
+                key=self._pending_seq,
+                symbol=symbol,
+                side="SELL",
+                qty=qty,
+                cash_proceeds=proceeds,
+                trade_date=td,
+                settle_on=settle_date(td),
+            )
+        )
+
+    def settle_as_of(self, as_of: date) -> None:
+        """FORMULAS §S1b — settle lots with settle_date ≤ as_of (opening of as_of)."""
+        remain: list[_PendingLot] = []
+        for lot in self._pending:
+            if lot.settle_on <= as_of:
+                if lot.side == "BUY":
+                    h = self._holdings.get(lot.symbol)
+                    if h is not None:
+                        move = min(lot.qty, h.unsettled_qty)
+                        h.unsettled_qty -= move
+                        h.settled_qty += move
+                else:
+                    self.cash_vnd += lot.cash_proceeds
+                    self.unsettled_cash_vnd = max(
+                        Decimal(0), self.unsettled_cash_vnd - lot.cash_proceeds
+                    )
+            else:
+                remain.append(lot)
+        self._pending = remain
 
     def settle_t2(self, as_of: object) -> None:
-        """Move unsettled → settled when settle_date(trade) ≤ as_of (approx: all aged)."""
-        # Minimal: treat all unsettled as settled when caller passes a date ≥ T+2
-        # from a known trade_date; for unit tests we settle all unsettled.
-        _ = as_of
-        for h in self._holdings.values():
-            if h.unsettled_qty > 0:
-                h.settled_qty += h.unsettled_qty
-                h.unsettled_qty = 0
+        """Settle all lots due on/before as_of (date or datetime)."""
+        if isinstance(as_of, datetime):
+            from undercurrent.common.clock import session_date_of
 
-    def settle_lot(
-        self, *, symbol: str, qty: int, trade_date: date, as_of: date
-    ) -> None:
+            d = session_date_of(as_of) if as_of.tzinfo else as_of.date()
+        elif isinstance(as_of, date):
+            d = as_of
+        else:
+            d = date.max
+        self.settle_as_of(d)
+
+    def settle_lot(self, *, symbol: str, qty: int, trade_date: date, as_of: date) -> None:
         if settle_date(trade_date) <= as_of:
             h = self._holdings.get(symbol)
             if h is None:
@@ -275,8 +377,9 @@ class SimPortfolioProvider:
             ld = liquidity_days(qty=qty, price=px, rho=rho, adv20_vnd=adv)
             if ld is not None:
                 ld_vals.append(ld)
-        w = weights(view.cash_vnd, pos_vnd)
-        n = nav(view.cash_vnd, pos_vnd)
+        cash_for_nav = view.cash_vnd + view.unsettled_cash_vnd
+        w = weights(cash_for_nav, pos_vnd)
+        n = nav(cash_for_nav, pos_vnd)
         return {
             "ts": ts,
             "portfolio_id": portfolio_id,

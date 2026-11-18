@@ -59,12 +59,18 @@ def _load_sim_orders_for_mode(
 
     REPLAY: reset every non-research order with decision_ts on ``session_date``
     (any fillable status), clear prior fills for ``config_hash_s``, re-simulate.
+    Also continue overnight WORKING (decision_ts < D) without resetting prior fills.
     LIVE: WORKING non-research only. No-op if DB unavailable.
     """
     from undercurrent.execution.replay_semantics import (
         clear_order_results_for_replay,
         prepare_sim_orders_for_engine,
+        reset_order_state_for_replay,
+        session_date_of_order,
+        sort_orders_for_sim,
     )
+    from undercurrent.risk.portfolio_ledger import session_start
+    from undercurrent.store import repositories as repos
 
     try:
         eng_load = make_engine()
@@ -76,15 +82,13 @@ def _load_sim_orders_for_mode(
                 fee_rate=fee_rate,
                 default_rho=default_rho,
             )
+            day_ids = {s.order_id for s in states}
             if mode == "REPLAY" and states:
                 clear_order_results_for_replay(
                     conn,
                     order_ids=[s.order_id for s in states],
                     config_hash=config_hash_s,
                 )
-                # Restore full reserves on DB rows after clear
-                from undercurrent.store import repositories as repos
-
                 for s in states:
                     repos.update_sim_order(
                         conn,
@@ -96,17 +100,132 @@ def _load_sim_orders_for_mode(
                             "reserve_qty": s.reserve_qty,
                         },
                     )
+            # Overnight WORKING: continue across days (reserves already on ledger)
+            if mode == "REPLAY":
+                start = session_start(session_date)
+                overnight_rows = repos.load_working_reserves_before(
+                    conn, before=start, portfolio_id=None
+                )
+                prior_fills = repos.load_ledger_fills(
+                    conn,
+                    config_hash=config_hash_s,
+                    before=start,
+                    portfolio_id=None,
+                )
+                filled_by_oid: dict[int, int] = {}
+                for f in prior_fills:
+                    oid_f = int(f["order_id"])
+                    filled_by_oid[oid_f] = filled_by_oid.get(oid_f, 0) + int(f["qty"])
+                overnight_ids: list[int] = []
+                for row in overnight_rows:
+                    oid = int(row["order_id"])
+                    if oid in day_ids:
+                        continue
+                    row_full = dict(row)
+                    row_full.setdefault("status", "WORKING")
+                    row_full.setdefault("research_mode", False)
+                    row_full.setdefault("pretrade", {})
+                    st = reset_order_state_for_replay(
+                        row_full, fee_rate=fee_rate, default_rho=default_rho
+                    )
+                    st.filled_qty = filled_by_oid.get(oid, 0)
+                    overnight_ids.append(oid)
+                    states.append(st)
+                    day_ids.add(oid)
+                if overnight_ids:
+                    repos.clear_session_fills_for_orders(
+                        conn,
+                        order_ids=overnight_ids,
+                        config_hash=config_hash_s,
+                        session_start_ts=start,
+                    )
+                states = sort_orders_for_sim(states)
+
             for s in states:
                 sim_mod.register(s)
-                if sim_mod.portfolio is not None and not s.research_mode:
+                # Day-D resets need reserves applied; overnight already on ledger
+                on_day = session_date_of_order(s) == session_date
+                if (
+                    sim_mod.portfolio is not None
+                    and not s.research_mode
+                    and (mode == "LIVE" or on_day)
+                ):
                     if s.side == "BUY" and s.reserve_cash_vnd > 0:
                         sim_mod.portfolio.reserve_buy(s.order_id, s.reserve_cash_vnd)
                     elif s.side == "SELL" and s.reserve_qty > 0:
-                        sim_mod.portfolio.reserve_sell(
-                            s.order_id, s.symbol, s.reserve_qty
-                        )
+                        sim_mod.portfolio.reserve_sell(s.order_id, s.symbol, s.reserve_qty)
     except Exception:  # noqa: BLE001
         return
+
+
+def _load_sim_portfolio_ledger(
+    *,
+    session_date: date,
+    config_hash_s: str,
+    portfolio_id: int | None,
+) -> SimPortfolioProvider:
+    """Opening ledger for D; falls back to YAML seed if DB unavailable."""
+    init = Path("configs") / "portfolio_init.yaml"
+    try:
+        from undercurrent.risk.portfolio_ledger import load_provider_for_session
+
+        eng = make_engine()
+        with eng.connect() as conn:
+            return load_provider_for_session(
+                conn,
+                session_date=session_date,
+                config_hash=config_hash_s,
+                init_path=init,
+                portfolio_id=portfolio_id,
+            )
+    except Exception:  # noqa: BLE001
+        port = SimPortfolioProvider(init)
+        port.load()
+        return port
+
+
+def _print_portfolio_open(port: SimPortfolioProvider, *, session_date: date) -> None:
+    view = port.get()
+    if view is None:
+        print(f"portfolio_open date={session_date} status=MISSING")
+        return
+    holdings = ", ".join(
+        f"{h.symbol}:settled={h.settled_qty}/unsettled={h.unsettled_qty}" for h in view.holdings
+    )
+    print(
+        f"portfolio_open date={session_date} cash={view.cash_vnd} "
+        f"unsettled_cash={view.unsettled_cash_vnd} "
+        f"buy_reserves={view.open_buy_reserves_vnd} "
+        f"holdings=[{holdings}]"
+    )
+
+
+def _warn_stale_later_dates(
+    *,
+    session_date: date,
+    config_hash_s: str,
+    portfolio_id: int | None,
+) -> list[date]:
+    from undercurrent.risk.portfolio_ledger import format_stale_replay_warning
+    from undercurrent.store import repositories as repos
+
+    try:
+        eng = make_engine()
+        with eng.connect() as conn:
+            stale = list(
+                repos.list_sim_session_dates_after(
+                    conn,
+                    after=session_date,
+                    config_hash=config_hash_s,
+                    portfolio_id=portfolio_id,
+                )
+            )
+    except Exception:  # noqa: BLE001
+        return []
+    msg = format_stale_replay_warning(stale)
+    if msg:
+        print(msg)
+    return stale
 
 
 def _resolve_sim_portfolio_id() -> int | None:
@@ -202,6 +321,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bars", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--config", default=None)
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument(
+        "--cascade",
+        action="store_true",
+        help="After REPLAY of D, re-run stale later session dates in order",
+    )
     return p.parse_args(argv)
 
 
@@ -367,9 +491,14 @@ def run_engine(args: argparse.Namespace) -> int:
         tax_r = float(fees.sell_tax_rate)
     except Exception:  # noqa: BLE001
         rho_p, fee_r, tax_r = 0.10, 0.0015, 0.001
-    sim_port = SimPortfolioProvider()
-    sim_port.load()
     sim_portfolio_id = _resolve_sim_portfolio_id()
+    sim_port = _load_sim_portfolio_ledger(
+        session_date=d,
+        config_hash_s=chash,
+        portfolio_id=sim_portfolio_id,
+    )
+    # Opening ledger state (before day-D order reserves are applied)
+    _print_portfolio_open(sim_port, session_date=d)
     sim_mod = SimExecutionModule(
         rho_portfolio=rho_p,
         fee_rate=fee_r,
@@ -389,6 +518,12 @@ def run_engine(args: argparse.Namespace) -> int:
         print(
             f"sim_orders_loaded={len(sim_mod.orders)} mode={args.mode} "
             f"portfolio_id={sim_mod.portfolio_id}"
+        )
+    if str(args.mode) == "REPLAY":
+        _warn_stale_later_dates(
+            session_date=d,
+            config_hash_s=chash,
+            portfolio_id=sim_portfolio_id,
         )
     clock = EventClock()
     last_ts: datetime | None = None
@@ -421,9 +556,7 @@ def run_engine(args: argparse.Namespace) -> int:
             if book_in_cont and not cont:
                 book_mod.end_session_phase(ts=last_ts or quote.recv_ts)
                 # §S1: BREAK pauses; ATC finalizes (phase from clock)
-                sim_mod.end_session_phase(
-                    ts=last_ts or quote.recv_ts, phase=clock_ph
-                )
+                sim_mod.end_session_phase(ts=last_ts or quote.recv_ts, phase=clock_ph)
             builder.on_quote(
                 symbol=quote.symbol,
                 ts=quote.recv_ts,
@@ -519,9 +652,7 @@ def run_engine(args: argparse.Namespace) -> int:
     sim_mod.set_pull_events(book_mod.events)
     sim_mod.rewrite_all_tca()
 
-    ordered = sorted(
-        builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
-    )
+    ordered = sorted(builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat()))
     dicts = [_bar_row_dict(r, config_hash_s=chash) for r in ordered]
     hash_rows: list[dict[str, object]] = [
         {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()}
@@ -575,8 +706,7 @@ def run_engine(args: argparse.Namespace) -> int:
     mahash = metrics_alerts_hash(ff.metrics, ff.alerts)
     sanity = ff.summary.line() if ff.summary else "module_a_sanity n/a"
     print(
-        f"module_a metrics={len(ff.metrics)} alerts={len(ff.alerts)} "
-        f"metrics_alerts_hash={mahash}"
+        f"module_a metrics={len(ff.metrics)} alerts={len(ff.alerts)} metrics_alerts_hash={mahash}"
     )
     print(sanity)
 
@@ -630,8 +760,7 @@ def run_engine(args: argparse.Namespace) -> int:
             mid = st[len(st) // 2]
             tmax = st[-1]
             print(
-                f"module_b_tau n={len(st)} median_tau_lb={mid:.3f}s "
-                f"min={st[0]:.3f} max={tmax:.3f}"
+                f"module_b_tau n={len(st)} median_tau_lb={mid:.3f}s min={st[0]:.3f} max={tmax:.3f}"
             )
             if tmax > 120.0 + 1e-9:
                 print(
@@ -656,9 +785,7 @@ def run_engine(args: argparse.Namespace) -> int:
                 (
                     r
                     for r in ordered
-                    if r.symbol == sym
-                    and r.bar_sec == 60
-                    and (r.f_buy_val or 0) > 0
+                    if r.symbol == sym and r.bar_sec == 60 and (r.f_buy_val or 0) > 0
                 ),
                 None,
             )
@@ -697,22 +824,15 @@ def run_engine(args: argparse.Namespace) -> int:
     ok_bars = _persist_isolated(
         eng,
         name="bars",
-        fn=lambda c: replace_bars_for_config(
-            c, session_date=d, config_hash=chash, rows=dicts
-        ),
+        fn=lambda c: replace_bars_for_config(c, session_date=d, config_hash=chash, rows=dicts),
     )
+
     def _persist_a(c: Any) -> None:
-        replace_metrics_for_config(
-            c, session_date=d, config_hash=chash, rows=ff.metrics
-        )
-        replace_alerts_for_config(
-            c, session_date=d, config_hash=chash, rows=ff.alerts, module="A"
-        )
+        replace_metrics_for_config(c, session_date=d, config_hash=chash, rows=ff.metrics)
+        replace_alerts_for_config(c, session_date=d, config_hash=chash, rows=ff.alerts, module="A")
 
     def _persist_b(c: Any) -> None:
-        replace_book_metrics_for_config(
-            c, session_date=d, config_hash=chash, rows=book_mod.metrics
-        )
+        replace_book_metrics_for_config(c, session_date=d, config_hash=chash, rows=book_mod.metrics)
         replace_book_events_for_config(
             c,
             session_date=d,
@@ -819,6 +939,22 @@ def run_engine(args: argparse.Namespace) -> int:
         run_report(_Args(), sanity=sanity_payload)  # type: ignore[arg-type]
     except Exception as exc:  # noqa: BLE001
         print(f"foreign_report warning: {exc}", file=sys.stderr)
+
+    # REPLAY cascade: re-run stale later dates so ledger stays consistent
+    if str(args.mode) == "REPLAY" and bool(getattr(args, "cascade", False)):
+        later_dates = _warn_stale_later_dates(
+            session_date=d,
+            config_hash_s=chash,
+            portfolio_id=sim_portfolio_id,
+        )
+        for later in later_dates:
+            print(f"cascade REPLAY {later.isoformat()}")
+            child = argparse.Namespace(**vars(args))
+            child.date = later.isoformat()
+            child.cascade = False  # only one level; dates already ordered
+            rc = run_engine(child)
+            if rc != 0:
+                return rc
 
     return 0
 

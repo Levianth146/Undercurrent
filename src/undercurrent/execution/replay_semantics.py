@@ -134,6 +134,11 @@ def sort_orders_for_sim(orders: list[SimOrderState]) -> list[SimOrderState]:
     return sorted(orders, key=lambda o: (o.arrival_ts, o.order_id))
 
 
+def session_date_of_order(order: SimOrderState) -> date:
+    ts = order.decision_ts or order.arrival_ts
+    return session_date_of(ts)
+
+
 def load_orders_for_mode(
     conn: Connection,
     *,
@@ -277,5 +282,6 @@ __all__ = [
     "prepare_sim_orders_for_engine",
     "replace_sim_fills_for_config",
     "reset_order_state_for_replay",
+    "session_date_of_order",
     "sort_orders_for_sim",
 ]

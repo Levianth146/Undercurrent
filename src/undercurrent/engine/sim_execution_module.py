@@ -264,6 +264,7 @@ class SimExecutionModule:
                         notional=notional,
                         fee=sl.fee_vnd,
                         reserve_remaining=order.reserve_cash_vnd,
+                        trade_ts=sl.ts,
                     )
                 else:
                     self.portfolio.on_fill_sell(
@@ -273,6 +274,7 @@ class SimExecutionModule:
                         notional=notional,
                         fee_and_tax=sl.fee_vnd,
                         reserve_remaining=order.reserve_qty,
+                        trade_ts=sl.ts,
                     )
         self._fill_counts[order.order_id] = len(order.fills)
         if order.status in {"FILLED", "PARTIAL_EOD", "CANCELLED"} and self.portfolio:

@@ -993,6 +993,147 @@ def load_sim_fills(conn: Connection, order_id: int) -> list[Any]:
     )
 
 
+def load_ledger_fills(
+    conn: Connection,
+    *,
+    config_hash: str,
+    before: Any | None = None,
+    until: Any | None = None,
+    portfolio_id: int | None = None,
+) -> list[Any]:
+    """Non-research fills joined to order side/symbol, ordered by (ts, fill_id)."""
+    clauses = ["o.research_mode = FALSE"]
+    params: dict[str, Any] = {"h": config_hash}
+    if config_hash:
+        clauses.append("(f.config_hash = :h OR f.config_hash = '')")
+    if before is not None:
+        clauses.append("f.ts < :before")
+        params["before"] = before
+    if until is not None:
+        clauses.append("f.ts <= :until")
+        params["until"] = until
+    if portfolio_id is not None:
+        clauses.append("o.portfolio_id = :pid")
+        params["pid"] = portfolio_id
+    where = " AND ".join(clauses)
+    return list(
+        conn.execute(
+            text(
+                f"""
+                SELECT f.fill_id, f.order_id, f.ts, f.px, f.qty, f.fee_vnd, f.config_hash,
+                       o.side, o.symbol
+                FROM exec.sim_fill f
+                JOIN exec.sim_order o ON o.order_id = f.order_id
+                WHERE {where}
+                ORDER BY f.ts, f.fill_id
+                """
+            ),
+            params,
+        ).mappings()
+    )
+
+
+def load_working_reserves_before(
+    conn: Connection,
+    *,
+    before: Any,
+    portfolio_id: int | None = None,
+) -> list[Any]:
+    """WORKING non-research orders with arrival_ts < before (overnight carry)."""
+    params: dict[str, Any] = {"before": before}
+    extra = ""
+    if portfolio_id is not None:
+        extra = " AND portfolio_id = :pid"
+        params["pid"] = portfolio_id
+    return list(
+        conn.execute(
+            text(
+                f"""
+                SELECT order_id, side, symbol, reserve_cash_vnd, reserve_qty,
+                       arrival_ts, decision_ts, qty, participation, limit_px, gate_overall
+                FROM exec.sim_order
+                WHERE status = 'WORKING' AND research_mode = FALSE
+                  AND arrival_ts < :before
+                  {extra}
+                ORDER BY arrival_ts, order_id
+                """
+            ),
+            params,
+        ).mappings()
+    )
+
+
+def list_sim_session_dates_after(
+    conn: Connection,
+    *,
+    after: Any,
+    config_hash: str,
+    portfolio_id: int | None = None,
+) -> list[Any]:
+    """Distinct HCM session dates > after that have non-research fills or snapshots."""
+    params: dict[str, Any] = {"after": after, "h": config_hash}
+    pid_clause = ""
+    if portfolio_id is not None:
+        pid_clause = " AND o.portfolio_id = :pid"
+        params["pid"] = portfolio_id
+    rows = conn.execute(
+        text(
+            f"""
+            SELECT DISTINCT (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d
+            FROM exec.sim_fill f
+            JOIN exec.sim_order o ON o.order_id = f.order_id
+            WHERE o.research_mode = FALSE
+              AND (f.config_hash = :h OR f.config_hash = '')
+              AND (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date > :after
+              {pid_clause}
+            ORDER BY 1
+            """
+        ),
+        params,
+    ).fetchall()
+    dates = [r[0] for r in rows]
+    if portfolio_id is not None:
+        snap = conn.execute(
+            text(
+                """
+                SELECT DISTINCT (ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d
+                FROM risk.portfolio_snapshot
+                WHERE portfolio_id = :pid
+                  AND (ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date > :after
+                ORDER BY 1
+                """
+            ),
+            {"pid": portfolio_id, "after": after},
+        ).fetchall()
+        for r in snap:
+            if r[0] not in dates:
+                dates.append(r[0])
+        dates = sorted(dates)
+    return dates
+
+
+def clear_session_fills_for_orders(
+    conn: Connection,
+    *,
+    order_ids: list[int],
+    config_hash: str,
+    session_start_ts: Any,
+) -> None:
+    """Delete fills on/after session start for given orders + config (REPLAY day slice)."""
+    for oid in order_ids:
+        conn.execute(
+            text(
+                """
+                DELETE FROM exec.sim_fill
+                WHERE order_id = :oid
+                  AND ts >= :start
+                  AND (config_hash = :h OR (:h <> '' AND config_hash = ''))
+                """
+            ),
+            {"oid": oid, "start": session_start_ts, "h": config_hash},
+        )
+
+
 def has_opposite_working(
     conn: Connection, *, symbol: str, side: str
 ) -> bool:
