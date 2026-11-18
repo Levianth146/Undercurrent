@@ -46,42 +46,65 @@ from undercurrent.store.repositories import (
 )
 
 
-def _load_working_sim_orders(sim_mod: SimExecutionModule, *, default_rho: float) -> None:
-    """Best-effort load of WORKING user orders from DB (no-op if DB unavailable)."""
-    from undercurrent.execution.simulator import SimOrderState
-    from undercurrent.store import repositories as repos
+def _load_sim_orders_for_mode(
+    sim_mod: SimExecutionModule,
+    *,
+    mode: str,
+    session_date: date,
+    config_hash_s: str,
+    default_rho: float,
+    fee_rate: float,
+) -> None:
+    """Load sim orders for engine mode (REPLAY recompute vs LIVE WORKING-only).
+
+    REPLAY: reset every non-research order with decision_ts on ``session_date``
+    (any fillable status), clear prior fills for ``config_hash_s``, re-simulate.
+    LIVE: WORKING non-research only. No-op if DB unavailable.
+    """
+    from undercurrent.execution.replay_semantics import (
+        clear_order_results_for_replay,
+        prepare_sim_orders_for_engine,
+    )
 
     try:
         eng_load = make_engine()
-        with eng_load.connect() as conn:
-            for row in repos.load_working_orders(conn):
-                cash = Decimal(str(row.get("reserve_cash_vnd") or 0))
-                qty_r = int(row.get("reserve_qty") or 0)
-                arrival = row["arrival_ts"] or row["decision_ts"]
-                decision = row.get("decision_ts") or arrival
-                sim_mod.register(
-                    SimOrderState(
-                        order_id=int(row["order_id"]),
-                        symbol=str(row["symbol"]),
-                        side=str(row["side"]),  # type: ignore[arg-type]
-                        qty=int(row["qty"]),
-                        limit_px=(
-                            Decimal(str(row["limit_px"]))
-                            if row.get("limit_px") is not None
-                            else None
-                        ),
-                        rho=float(row.get("participation") or default_rho),
-                        arrival_ts=arrival,
-                        decision_ts=decision,
-                        status="WORKING",
-                        research_mode=bool(row.get("research_mode")),
-                        gate_overall=row.get("gate_overall"),
-                        reserve_cash_vnd=cash,
-                        reserve_qty=qty_r,
-                        reserve_initial_cash=cash,
-                        reserve_initial_qty=qty_r,
-                    )
+        with eng_load.begin() as conn:
+            states = prepare_sim_orders_for_engine(
+                conn,
+                mode=mode,  # type: ignore[arg-type]
+                session_date=session_date,
+                fee_rate=fee_rate,
+                default_rho=default_rho,
+            )
+            if mode == "REPLAY" and states:
+                clear_order_results_for_replay(
+                    conn,
+                    order_ids=[s.order_id for s in states],
+                    config_hash=config_hash_s,
                 )
+                # Restore full reserves on DB rows after clear
+                from undercurrent.store import repositories as repos
+
+                for s in states:
+                    repos.update_sim_order(
+                        conn,
+                        s.order_id,
+                        {
+                            "status": "WORKING",
+                            "tca": None,
+                            "reserve_cash_vnd": s.reserve_cash_vnd,
+                            "reserve_qty": s.reserve_qty,
+                        },
+                    )
+            for s in states:
+                sim_mod.register(s)
+                if sim_mod.portfolio is not None and not s.research_mode:
+                    if s.side == "BUY" and s.reserve_cash_vnd > 0:
+                        sim_mod.portfolio.reserve_buy(s.order_id, s.reserve_cash_vnd)
+                    elif s.side == "SELL" and s.reserve_qty > 0:
+                        sim_mod.portfolio.reserve_sell(
+                            s.order_id, s.symbol, s.reserve_qty
+                        )
     except Exception:  # noqa: BLE001
         return
 
@@ -119,20 +142,38 @@ def _persist_isolated(
         return False
 
 
-def persist_sim_results(conn: Any, sim_mod: SimExecutionModule) -> None:
-    """Write sim fills / order status+TCA / portfolio snapshots (one txn)."""
+def persist_sim_results(
+    conn: Any,
+    sim_mod: SimExecutionModule,
+    *,
+    config_hash_s: str = "",
+) -> None:
+    """Write sim fills / order status+TCA / portfolio snapshots (one txn).
+
+    Fills are replaced per (order_id, config_hash) like analytics.bar — never
+    appended on re-REPLAY.
+    """
+    from undercurrent.execution.replay_semantics import replace_sim_fills_for_config
     from undercurrent.store import repositories as repos
 
+    fills_by_oid: dict[int, list[dict[str, Any]]] = {}
     for oid, sl in sim_mod.fills_log:
-        repos.insert_sim_fill(
-            conn,
+        fills_by_oid.setdefault(oid, []).append(
             {
                 "order_id": oid,
                 "ts": sl.ts,
                 "px": sl.px,
                 "qty": sl.qty,
                 "fee_vnd": sl.fee_vnd,
-            },
+                "config_hash": config_hash_s,
+            }
+        )
+    for oid in sim_mod.orders:
+        replace_sim_fills_for_config(
+            conn,
+            order_id=oid,
+            config_hash=config_hash_s,
+            fills=fills_by_oid.get(oid, []),
         )
     for oid, order in sim_mod.orders.items():
         fields: dict[str, Any] = {
@@ -336,10 +377,17 @@ def run_engine(args: argparse.Namespace) -> int:
         portfolio=sim_port if sim_port.get() is not None else None,
         portfolio_id=int(sim_portfolio_id or 0),
     )
-    _load_working_sim_orders(sim_mod, default_rho=rho_p)
+    _load_sim_orders_for_mode(
+        sim_mod,
+        mode=str(args.mode),
+        session_date=d,
+        config_hash_s=chash,
+        default_rho=rho_p,
+        fee_rate=fee_r,
+    )
     if sim_mod.orders:
         print(
-            f"sim_orders_working={len(sim_mod.orders)} "
+            f"sim_orders_loaded={len(sim_mod.orders)} mode={args.mode} "
             f"portfolio_id={sim_mod.portfolio_id}"
         )
     clock = EventClock()
@@ -730,7 +778,7 @@ def run_engine(args: argparse.Namespace) -> int:
     ok_sim = _persist_isolated(
         eng,
         name="sim_execution",
-        fn=lambda c: persist_sim_results(c, sim_mod),
+        fn=lambda c: persist_sim_results(c, sim_mod, config_hash_s=chash),
     )
     ok_state = _persist_isolated(eng, name="engine_state_audit", fn=_persist_state)
     persist_flags = {

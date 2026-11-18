@@ -176,3 +176,20 @@ def test_schema_f005_book_event_and_alert_side(db_engine: Engine, test_database:
         assert "NULLS NOT DISTINCT" in defs or "NULLS NOT DISTINCT" in defs.replace(
             "  ", " "
         )
+
+
+@pytest.mark.usefixtures("test_database")
+def test_schema_f007_sim_fill_config_hash(db_engine: Engine, test_database: str) -> None:
+    """F007: sim_fill.config_hash for REPLAY replace-per-config."""
+    assert database_name(test_database) == TEST_DB_NAME
+    with db_engine.connect() as conn:
+        cols = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='exec' AND table_name='sim_fill'"
+                )
+            )
+        }
+        assert "config_hash" in cols

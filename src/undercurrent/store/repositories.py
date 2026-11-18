@@ -928,15 +928,17 @@ def insert_sim_order(conn: Connection, row: dict[str, Any]) -> int:
 
 
 def insert_sim_fill(conn: Connection, row: dict[str, Any]) -> int:
+    payload = dict(row)
+    payload.setdefault("config_hash", "")
     res = conn.execute(
         text(
             """
-            INSERT INTO exec.sim_fill (order_id, ts, px, qty, fee_vnd)
-            VALUES (:order_id, :ts, :px, :qty, :fee_vnd)
+            INSERT INTO exec.sim_fill (order_id, ts, px, qty, fee_vnd, config_hash)
+            VALUES (:order_id, :ts, :px, :qty, :fee_vnd, :config_hash)
             RETURNING fill_id
             """
         ),
-        row,
+        payload,
     )
     return int(res.scalar_one())
 
@@ -945,13 +947,17 @@ def update_sim_order(conn: Connection, order_id: int, fields: dict[str, Any]) ->
     if not fields:
         return
     parts: list[str] = []
-    params = dict(fields)
-    params["order_id"] = order_id
-    for k in fields:
+    params: dict[str, Any] = {"order_id": order_id}
+    for k, v in fields.items():
         if k == "tca":
-            parts.append(f"{k} = CAST(:{k} AS jsonb)")
+            if v is None:
+                parts.append("tca = NULL")
+            else:
+                parts.append("tca = CAST(:tca AS jsonb)")
+                params["tca"] = v
         else:
             parts.append(f"{k} = :{k}")
+            params[k] = v
     cols = ", ".join(parts)
     conn.execute(text(f"UPDATE exec.sim_order SET {cols} WHERE order_id = :order_id"), params)
 

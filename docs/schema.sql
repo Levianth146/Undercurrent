@@ -219,8 +219,10 @@ CREATE TABLE exec.sim_order (
 );
 CREATE TABLE exec.sim_fill (
     fill_id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES exec.sim_order,
-    ts TIMESTAMPTZ NOT NULL, px NUMERIC(18,2) NOT NULL, qty BIGINT NOT NULL, fee_vnd NUMERIC(18,2) NOT NULL
+    ts TIMESTAMPTZ NOT NULL, px NUMERIC(18,2) NOT NULL, qty BIGINT NOT NULL, fee_vnd NUMERIC(18,2) NOT NULL,
+    config_hash TEXT NOT NULL DEFAULT ''   -- F007 REPLAY replace partition (order_id, config_hash) like bars
 );
+CREATE INDEX ix_sim_fill_order_config ON exec.sim_fill (order_id, config_hash);
 
 -- ───────────────────────── ops ─────────────────────────
 CREATE TABLE ops.dq_issue (

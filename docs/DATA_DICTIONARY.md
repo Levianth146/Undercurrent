@@ -34,4 +34,5 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | analytics.book_event | config_hash | — | — | — | F005 replace with run_id |
 | analytics.book_event | run_id | — | — | — | Engine run id |
 | analytics.book_event | details | JSON | — | — | dt, qty_vnd, distances, tau_*, bronze_refs |
+| exec.sim_fill | config_hash | — | — | — | F007 REPLAY replace partition with order_id (like bars) |
 

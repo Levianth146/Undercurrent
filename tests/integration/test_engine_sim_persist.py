@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
+from tests.integration.conftest import TEST_DB_NAME, database_name
 
 from undercurrent.engine.main import persist_sim_results
 from undercurrent.engine.sim_execution_module import SimExecutionModule
@@ -23,18 +25,16 @@ from undercurrent.execution.simulator import (
 from undercurrent.execution.tca import build_tca, tca_to_dict
 from undercurrent.risk.portfolio import SimPortfolioProvider
 from undercurrent.store import repositories as repos
-from undercurrent.store.db import make_engine
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
-def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap() -> None:
-    try:
-        eng = make_engine()
-        with eng.connect() as c:
-            c.execute(text("SELECT 1"))
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"db unavailable: {exc}")
+@pytest.mark.usefixtures("test_database")
+def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap(
+    db_engine: Engine, test_database: str
+) -> None:
+    assert database_name(test_database) == TEST_DB_NAME
+    eng = db_engine
 
     path = Path("configs/portfolio_init.yaml")
     if not path.is_file():
@@ -131,9 +131,7 @@ def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap() -> None:
         sim.fills_log.append((oid, sl))
     sim.tca_by_order[oid] = tca_to_dict(tca)
     # valid minute mark
-    sim.snapshots.append(
-        port.mark(decision, {"VIC": mid}, portfolio_id=pid)
-    )
+    sim.snapshots.append(port.mark(decision, {"VIC": mid}, portfolio_id=pid))
     # poisoned snap must be skipped (string id) and must NOT abort txn
     sim.snapshots.append(
         {
@@ -149,7 +147,7 @@ def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap() -> None:
     )
 
     with eng.begin() as conn:
-        persist_sim_results(conn, sim)
+        persist_sim_results(conn, sim, config_hash_s="test_cfg_sim_persist")
 
     with eng.connect() as conn:
         row = repos.load_sim_order(conn, oid)
@@ -164,9 +162,7 @@ def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap() -> None:
         assert all(f["order_id"] == oid for f in fills)
         # numeric portfolio snapshot present
         n_snap = conn.execute(
-            text(
-                "SELECT count(*) FROM risk.portfolio_snapshot WHERE portfolio_id = :p"
-            ),
+            text("SELECT count(*) FROM risk.portfolio_snapshot WHERE portfolio_id = :p"),
             {"p": pid},
         ).scalar()
         assert int(n_snap or 0) >= 1
