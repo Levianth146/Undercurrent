@@ -11,7 +11,7 @@ Status legend: ✅ from docs · 🔎 must be confirmed on EC2 with `scripts/neo_
 | REST base (UAT) | `https://neopro-uat.vpbanks.com.vn/neo-api/` | overview ✅ |
 | Auth endpoint | `POST https://external.vpbanks.com.vn/auth/token` (different host!) | 1.1 ✅ |
 | Auth body | `{"username": "<số lưu ký>", "password": "<mật khẩu>"}` | 1.1 ✅ |
-| Auth response | `data.access_token`, `token_type=Bearer`, `refresh_token`, `expires_in=10800` (3 h) | 1.1 ✅ |
+| Auth response | `data.access_token`, `token_type=Bearer`, `refresh_token`, `expires_in` — docs example 10800 (3 h); **live 2026-11-18: 28800 (8 h)**, JWT `exp − iat` = 8 h, consistent | 1.1 ✅ / live ✅ |
 | Token refresh | `refresh_token` returned but **no refresh endpoint documented** → re-login before expiry (plan: at `expires_in − 15 min`) | 🔎 ⚠ |
 | Required REST headers | `Authorization: Bearer <jwt>`, `x-device: <id>`, `x-devicetype: <Chrome/…>` | overview ✅ |
 | Response envelope | `status` (1 ok / 0 fail), `code`, `message`, `timestamp` (`"YYYY-MM-DD HH:mm:ss"`, local), `data` (paged: `data.content[]`, `totalPages`, `last`…) | overview ✅ |
@@ -144,7 +144,7 @@ Float32 prices must be rounded to the tick (equities: integer VND; futures: 0.1)
 3. **Full messages** ✅: no merger. Dedup byte-identical consecutive frames per symbol (≈70 % of equity frames during the morning).
 4. **String prices** `bidPrice1/askPrice1` (`"29750.0"`, `"ATO"`, `"ATC"`): parse to Decimal; non-numeric → None + phase-aware flag (expected in ATO/ATC, `MALFORMED` otherwise).
 5. **Foreign flow is in the stream** → no REST polling needed for Module A; REST `stockDetail` only for gap fill after reconnect.
-6. **Token**: 3 h lifetime → at least 2 re-logins per trading day. Because WS auth is in the handshake header, a new token requires a **reconnect** (plan: reconnect at token refresh, outside burst periods, e.g. during lunch break).
+6. **Token**: lifetime read from `expires_in` and the JWT `exp` claim at every login (live: 8 h, not the 3 h of the docs example). Proactive re-login at `exp − 15 min` (observed 2026-11-18 13:40 VN for a 05:54 token); a new token takes effect on the next WS handshake, and REST uses it immediately. Never hardcode the lifetime.
 7. **Universe** from `stockDetailByIndex?indexCode=VN30` (NEO) at startup; SSI only for history + reconciliation.
 8. **Transport**: `wss://` only (confirmed). Never log the token or handshake headers.
 9. **Binary Avro decoding**: `providers/neo/avro.py` = schema-less decoder driven by per-`type_id` field lists taken from the docs (field order) + types confirmed from recorded frames. Bronze stores the **raw bytes base64-encoded** (`"b64"`) so decoding can be fixed and replayed later. Unknown `type_id` → keep raw, DQ `MALFORMED` (info), never drop.
