@@ -74,8 +74,10 @@ class AccuracyRow:
     bias: float | None
     coverage: float | None
     insufficient: bool
-    mean_refused_at_pull_bps: float | None = None
-    mean_refused_cancel_bps: float | None = None
+    mean_refused_at_pull_share_pct: float | None = None
+    p90_refused_at_pull_share_pct: float | None = None
+    mean_refused_cancel_share_pct: float | None = None
+    p90_refused_cancel_share_pct: float | None = None
 
 
 @dataclass
@@ -95,10 +97,13 @@ class SampleOrder:
     status: str = "PARTIAL_EOD"
     filled_qty: int = 0
     phantom_refused_qty: int = 0
-    refused_at_pull_bps: float = 0.0
-    refused_cancel_bps: float = 0.0
     refused_at_pull_qty: int = 0
     refused_cancel_qty: int = 0
+    refused_at_pull_vnd: str = "0"
+    refused_cancel_vnd: str = "0"
+    # FORMULAS §S4 — share % = qty / (filled + total refused) · 100
+    refused_at_pull_share_pct: float = 0.0
+    refused_cancel_share_pct: float = 0.0
     tca_hash: str = ""
     forecast_result_hash: str | None = None
 
@@ -182,6 +187,35 @@ def notional_bucket_bn(notional_vnd: float) -> str:
     return NOTIONAL_BUCKETS_BN[-1][0]
 
 
+def _percentile(xs: list[float], p: float) -> float | None:
+    """Linear-interpolation percentile; ``p`` in [0, 1]."""
+    if not xs:
+        return None
+    ys = sorted(xs)
+    if len(ys) == 1:
+        return ys[0]
+    k = (len(ys) - 1) * p
+    f = math.floor(k)
+    c = math.ceil(k)
+    if f == c:
+        return ys[int(k)]
+    return ys[f] * (c - k) + ys[c] * (k - f)
+
+
+def refused_share_pct(
+    *,
+    refused_qty: int,
+    filled_qty: int,
+    refused_at_pull_qty: int,
+    refused_cancel_qty: int,
+) -> float:
+    """FORMULAS §S4 — refused_qty / (filled + total refused) as percent."""
+    denom = int(filled_qty) + int(refused_at_pull_qty) + int(refused_cancel_qty)
+    if denom <= 0:
+        return 0.0
+    return 100.0 * float(refused_qty) / float(denom)
+
+
 def _cell_stats(
     rows: list[SampleOrder],
 ) -> tuple[
@@ -192,17 +226,29 @@ def _cell_stats(
     bool,
     float | None,
     float | None,
+    float | None,
+    float | None,
 ]:
     n = len(rows)
     if n == 0:
-        return 0, None, None, None, True, None, None
+        return 0, None, None, None, True, None, None, None, None
     errs = [r.is_bps - 0.5 * (r.i_lo + r.i_hi) for r in rows]
     mae = sum(abs(e) for e in errs) / n
     bias = sum(errs) / n
     cov = sum(1 for r in rows if r.i_lo <= r.is_bps <= r.i_hi) / n
-    mean_pull = sum(r.refused_at_pull_bps for r in rows) / n
-    mean_cancel = sum(r.refused_cancel_bps for r in rows) / n
-    return n, mae, bias, cov, n < 20, mean_pull, mean_cancel
+    pulls = [r.refused_at_pull_share_pct for r in rows]
+    cancels = [r.refused_cancel_share_pct for r in rows]
+    return (
+        n,
+        mae,
+        bias,
+        cov,
+        n < 20,
+        sum(pulls) / n,
+        _percentile(pulls, 0.90),
+        sum(cancels) / n,
+        _percentile(cancels, 0.90),
+    )
 
 
 def accuracy_table(
@@ -226,7 +272,17 @@ def accuracy_table(
                 == bname
                 and (gate == "ALL" or s.gate_overall == gate)
             ]
-            n, mae, bias, cov, insuff, mean_pull, mean_cancel = _cell_stats(subset)
+            (
+                n,
+                mae,
+                bias,
+                cov,
+                insuff,
+                mean_pull,
+                p90_pull,
+                mean_cancel,
+                p90_cancel,
+            ) = _cell_stats(subset)
             out.append(
                 AccuracyRow(
                     bucket=bname,
@@ -236,8 +292,10 @@ def accuracy_table(
                     bias=bias,
                     coverage=cov,
                     insufficient=insuff,
-                    mean_refused_at_pull_bps=mean_pull,
-                    mean_refused_cancel_bps=mean_cancel,
+                    mean_refused_at_pull_share_pct=mean_pull,
+                    p90_refused_at_pull_share_pct=p90_pull,
+                    mean_refused_cancel_share_pct=mean_cancel,
+                    p90_refused_cancel_share_pct=p90_cancel,
                 )
             )
     return out
@@ -253,8 +311,10 @@ def table_hash(rows: list[AccuracyRow]) -> str:
             "bias": r.bias,
             "coverage": r.coverage,
             "insufficient": r.insufficient,
-            "mean_refused_at_pull_bps": r.mean_refused_at_pull_bps,
-            "mean_refused_cancel_bps": r.mean_refused_cancel_bps,
+            "mean_refused_at_pull_share_pct": r.mean_refused_at_pull_share_pct,
+            "p90_refused_at_pull_share_pct": r.p90_refused_at_pull_share_pct,
+            "mean_refused_cancel_share_pct": r.mean_refused_cancel_share_pct,
+            "p90_refused_cancel_share_pct": r.p90_refused_cancel_share_pct,
         }
         for r in rows
     ]
@@ -290,8 +350,10 @@ def render_report(
         lines.append(
             f"- {r.bucket}: n={r.n} mae={r.mae} bias={r.bias} "
             f"coverage={r.coverage} insufficient={r.insufficient} "
-            f"mean_refused_at_pull_bps={r.mean_refused_at_pull_bps} "
-            f"mean_refused_cancel_bps={r.mean_refused_cancel_bps}"
+            f"mean_refused_at_pull_share_pct={r.mean_refused_at_pull_share_pct} "
+            f"p90_refused_at_pull_share_pct={r.p90_refused_at_pull_share_pct} "
+            f"mean_refused_cancel_share_pct={r.mean_refused_cancel_share_pct} "
+            f"p90_refused_cancel_share_pct={r.p90_refused_cancel_share_pct}"
         )
     lines += ["", "## Secondary (notional bn)", ""]
     for r in secondary:
@@ -300,8 +362,10 @@ def render_report(
         lines.append(
             f"- {r.bucket}: n={r.n} mae={r.mae} bias={r.bias} "
             f"coverage={r.coverage} insufficient={r.insufficient} "
-            f"mean_refused_at_pull_bps={r.mean_refused_at_pull_bps} "
-            f"mean_refused_cancel_bps={r.mean_refused_cancel_bps}"
+            f"mean_refused_at_pull_share_pct={r.mean_refused_at_pull_share_pct} "
+            f"p90_refused_at_pull_share_pct={r.p90_refused_at_pull_share_pct} "
+            f"mean_refused_cancel_share_pct={r.mean_refused_cancel_share_pct} "
+            f"p90_refused_cancel_share_pct={r.p90_refused_cancel_share_pct}"
         )
     return "\n".join(lines) + "\n"
 
@@ -605,12 +669,6 @@ def replay_date(
             draw.mid_end = draw.p_dec or Decimal(1)
 
 
-def _refused_bps(vnd: Decimal, notional_vnd: float) -> float:
-    if notional_vnd <= 0:
-        return 0.0
-    return float(vnd) / float(notional_vnd) * 1e4
-
-
 def _load_pull_windows_for_date(session_date: str) -> list[PullWindow]:
     """Best-effort: F005 PULL events already persisted for this session."""
     try:
@@ -687,8 +745,21 @@ def draws_to_samples(
             forecast_result_hash=d.forecast_hash,
         )
         is_bps = float(tca.IS_bps) if tca.IS_bps is not None else 0.0
-        pull_bps = _refused_bps(o.refused_at_pull_vnd, d.notional_vnd)
-        cancel_bps = _refused_bps(o.refused_cancel_vnd, d.notional_vnd)
+        pull_q = int(o.refused_at_pull_qty)
+        cancel_q = int(o.refused_cancel_qty)
+        filled = int(o.filled_qty)
+        pull_share = refused_share_pct(
+            refused_qty=pull_q,
+            filled_qty=filled,
+            refused_at_pull_qty=pull_q,
+            refused_cancel_qty=cancel_q,
+        )
+        cancel_share = refused_share_pct(
+            refused_qty=cancel_q,
+            filled_qty=filled,
+            refused_at_pull_qty=pull_q,
+            refused_cancel_qty=cancel_q,
+        )
         out.append(
             SampleOrder(
                 notional_vnd=d.notional_vnd,
@@ -703,12 +774,14 @@ def draws_to_samples(
                 decision_ts=d.decision_ts.isoformat(),
                 minutes=d.minutes,
                 status=status,
-                filled_qty=o.filled_qty,
+                filled_qty=filled,
                 phantom_refused_qty=o.phantom_refused_qty,
-                refused_at_pull_bps=pull_bps,
-                refused_cancel_bps=cancel_bps,
-                refused_at_pull_qty=o.refused_at_pull_qty,
-                refused_cancel_qty=o.refused_cancel_qty,
+                refused_at_pull_qty=pull_q,
+                refused_cancel_qty=cancel_q,
+                refused_at_pull_vnd=str(o.refused_at_pull_vnd),
+                refused_cancel_vnd=str(o.refused_cancel_vnd),
+                refused_at_pull_share_pct=pull_share,
+                refused_cancel_share_pct=cancel_share,
                 tca_hash=tca.tca_hash,
                 forecast_result_hash=d.forecast_hash,
             )
@@ -810,8 +883,10 @@ def run_batch(
             "phantom_refused_qty": sample.phantom_refused_qty,
             "refused_at_pull_qty": sample.refused_at_pull_qty,
             "refused_cancel_qty": sample.refused_cancel_qty,
-            "refused_at_pull_bps": sample.refused_at_pull_bps,
-            "refused_cancel_bps": sample.refused_cancel_bps,
+            "refused_at_pull_vnd": sample.refused_at_pull_vnd,
+            "refused_cancel_vnd": sample.refused_cancel_vnd,
+            "refused_at_pull_share_pct": sample.refused_at_pull_share_pct,
+            "refused_cancel_share_pct": sample.refused_cancel_share_pct,
             "tca_hash": sample.tca_hash,
             "forecast_result_hash": sample.forecast_result_hash,
         }

@@ -171,7 +171,7 @@ Reference data: latest **accepted** equity snapshot ≤ `as_of` (F002/F005 path:
   `IS_bps = s·(P_exec − P_dec)/P_dec·1e4`; `Delay_bps = s·(P_arr − P_dec)/P_dec·1e4`; `Arrival_bps = s·(P_exec − P_arr)/P_arr·1e4`; `Fee_bps = fee/notional·1e4`; `Opp_bps = s·(P_end − P_dec)/P_dec · Q_unfilled/Q · 1e4` (Perold 1988).
   Also report `refused_at_pull_qty/vnd` and `refused_cancel_qty/vnd` (§S1 split) alongside total `phantom_refused_*`.
 - §S4 Forecast accuracy: `err = IS_bps_realized − mid(I_lo, I_hi)`; report MAE, bias, coverage `P(I_lo ≤ IS ≤ I_hi)`.
-  Per bucket also mean `refused_at_pull_bps` and `refused_cancel_bps` = refused_vnd / order_notional · 1e4.
+  Per order `refused_share` (at_pull / cancel) = `refused_*_qty / (filled_qty + refused_at_pull_qty + refused_cancel_qty)` reported as % (0 if denom=0). Per bucket: mean and p90 of each share %. Raw `refused_*_qty/vnd` kept on per-order JSON (not as bps of notional).
   - Primary table by participation `Q·P_ref/ADV20_vnd`: [0,1%), [1,5%), [5,10%), [10,25%), [25%,∞); secondary by notional (bn VND): [0.5,2), [2,5), [5,10), [10,20]; both also split by `gate_overall`. Notionals sampled log-uniform over 0.5–20 bn at random CONT times with a fixed seed; cells with n < 20 marked insufficient; fewer than 5 sessions → whole table PRELIMINARY.
   - Known bias: replay is open-loop (the simulated order does not move later prices), so realized IS lacks permanent impact and is biased low relative to the square-root forecast.
 
