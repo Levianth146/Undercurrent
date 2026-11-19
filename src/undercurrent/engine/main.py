@@ -254,8 +254,11 @@ def _persist_isolated(
     *,
     name: str,
     fn: Any,
+    timer: StageTimer | None = None,
 ) -> bool:
     """Run one persist module in its own transaction; never poison siblings."""
+    if timer is not None:
+        timer.begin(f"db_write_{name}")
     try:
         with eng.begin() as conn:
             fn(conn)
@@ -263,6 +266,9 @@ def _persist_isolated(
     except Exception as exc:  # noqa: BLE001
         print(f"persist failed [{name}]: {exc}", file=sys.stderr)
         return False
+    finally:
+        if timer is not None:
+            timer.end(f"db_write_{name}")
 
 
 def persist_sim_results(
@@ -1038,6 +1044,7 @@ def run_engine(args: argparse.Namespace) -> int:
             fn=lambda c: replace_bars_for_config(
                 c, session_date=d, config_hash=chash, rows=dicts
             ),
+            timer=timer,
         )
 
     def _persist_a(c: Any) -> None:
@@ -1105,14 +1112,19 @@ def run_engine(args: argparse.Namespace) -> int:
     timer.begin("db_write")
     ok_a = True
     if want_a and ff is not None:
-        ok_a = _persist_isolated(eng, name="module_a", fn=_persist_a)
-    ok_b = _persist_isolated(eng, name="module_b", fn=_persist_b) if want_b else True
+        ok_a = _persist_isolated(eng, name="module_a", fn=_persist_a, timer=timer)
+    ok_b = (
+        _persist_isolated(eng, name="module_b", fn=_persist_b, timer=timer)
+        if want_b
+        else True
+    )
     ok_dq = True
     if builder.dq_issues:
         ok_dq = _persist_isolated(
             eng,
             name="dq_issues",
             fn=lambda c: insert_issues(c, builder.dq_issues, run_id=run_id),
+            timer=timer,
         )
     ok_sim = True
     if want_sim:
@@ -1121,13 +1133,24 @@ def run_engine(args: argparse.Namespace) -> int:
             eng,
             name="sim_execution",
             fn=lambda c: persist_sim_results(c, sim_mod, config_hash_s=chash),
+            timer=timer,
         )
         timer.end("sim")
-    ok_state = _persist_isolated(eng, name="engine_state_audit", fn=_persist_state)
+    ok_state = _persist_isolated(
+        eng, name="engine_state_audit", fn=_persist_state, timer=timer
+    )
     timer.end("db_write")
     if timer.enabled:
         timer.note_frames(state.frames_seen)
         print(timer.summary_line(prefix="profile_engine"))
+        from undercurrent.store.copy_stats import copy_fallback_count
+
+        if copy_fallback_count():
+            print(
+                f"WARNING: copy_fallback_n={copy_fallback_count()} "
+                "(must be 0 on dev schema)",
+                file=sys.stderr,
+            )
     persist_flags = {
         "bars": ok_bars,
         "module_a": ok_a,

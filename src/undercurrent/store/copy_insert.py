@@ -471,6 +471,289 @@ def insert_futures_copy(conn: Connection, rows: Sequence[FutureSnapshot]) -> int
     )
 
 
+def _copy_insert(
+    conn: Connection,
+    *,
+    temp_name: str,
+    create_temp_sql: str,
+    columns: list[str],
+    rows: Sequence[tuple[Any, ...]],
+    insert_select_sql: str,
+    pg_types: list[str],
+) -> int:
+    """COPY into TEMP then INSERT…SELECT (caller already deleted the target slice)."""
+    if not rows:
+        return 0
+    if len(pg_types) != len(columns):
+        msg = f"pg_types length {len(pg_types)} != columns {len(columns)}"
+        raise ValueError(msg)
+    raw = conn.connection.driver_connection
+    if raw is None:
+        raise RuntimeError("no driver connection for COPY")
+    with raw.cursor() as cur:
+        cur.execute(create_temp_sql)
+        col_list = ", ".join(columns)
+        with cur.copy(
+            f"COPY {temp_name} ({col_list}) FROM STDIN (FORMAT BINARY)"
+        ) as copy:
+            copy.set_types(pg_types)
+            for row in rows:
+                copy.write_row(row)
+        cur.execute(insert_select_sql)
+        n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else len(rows)
+        cur.execute(f"DROP TABLE IF EXISTS {temp_name}")
+        return int(n)
+
+
+def _as_float(v: Any) -> float | None:
+    if v is None:
+        return None
+    return float(v)
+
+
+def _as_int(v: Any) -> int | None:
+    if v is None:
+        return None
+    return int(v)
+
+
+def copy_analytics_bars(conn: Connection, rows: Sequence[dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    cols = [
+        "bar_end",
+        "symbol",
+        "bar_sec",
+        "session_date",
+        "slot",
+        "config_hash",
+        "last_px",
+        "mid_px",
+        "vol",
+        "val",
+        "f_buy_val",
+        "f_sell_val",
+        "spread_ticks_twa",
+        "depth_bid_vnd_twa",
+        "depth_ask_vnd_twa",
+        "obi_twa",
+        "wobi_twa",
+        "ofi",
+        "cancel_bid",
+        "cancel_ask",
+        "exec_bid",
+        "exec_ask",
+        "open_interest",
+        "n_snapshots",
+        "quality_flags",
+    ]
+    # Use float8 for all numeric bar measures — avoids NumericBinaryDumper vs float.
+    pg_types = [
+        "timestamptz",
+        "text",
+        "int4",
+        "date",
+        "int4",
+        "text",
+        "float8",
+        "float8",
+        "int8",
+        "float8",
+        "float8",
+        "float8",
+        "float8",
+        "float8",
+        "float8",
+        "float8",
+        "float8",
+        "float8",
+        "int8",
+        "int8",
+        "int8",
+        "int8",
+        "int8",
+        "int4",
+        "text[]",
+    ]
+    float_cols = {
+        "last_px",
+        "mid_px",
+        "val",
+        "f_buy_val",
+        "f_sell_val",
+        "spread_ticks_twa",
+        "depth_bid_vnd_twa",
+        "depth_ask_vnd_twa",
+        "obi_twa",
+        "wobi_twa",
+        "ofi",
+    }
+    int_cols = {
+        "bar_sec",
+        "slot",
+        "vol",
+        "cancel_bid",
+        "cancel_ask",
+        "exec_bid",
+        "exec_ask",
+        "open_interest",
+        "n_snapshots",
+    }
+    tuples = []
+    for r in rows:
+        qf = r.get("quality_flags") or []
+        if isinstance(qf, str):
+            qf = [qf]
+        row_vals: list[Any] = []
+        for c in cols:
+            if c == "quality_flags":
+                row_vals.append(list(qf))
+            elif c in float_cols:
+                row_vals.append(_as_float(r.get(c)))
+            elif c in int_cols:
+                row_vals.append(_as_int(r.get(c)))
+            else:
+                row_vals.append(r.get(c))
+        tuples.append(tuple(row_vals))
+    create = """
+    CREATE TEMP TABLE tmp_bar (
+      bar_end timestamptz, symbol text, bar_sec int, session_date date, slot int,
+      config_hash text, last_px float8, mid_px float8, vol int8, val float8,
+      f_buy_val float8, f_sell_val float8, spread_ticks_twa float8,
+      depth_bid_vnd_twa float8, depth_ask_vnd_twa float8, obi_twa float8,
+      wobi_twa float8, ofi float8, cancel_bid int8, cancel_ask int8,
+      exec_bid int8, exec_ask int8, open_interest int8, n_snapshots int,
+      quality_flags text[]
+    ) ON COMMIT DROP
+    """
+    insert = f"""
+    INSERT INTO analytics.bar ({", ".join(cols)})
+    SELECT {", ".join(cols)} FROM tmp_bar
+    """
+    return _copy_insert(
+        conn,
+        temp_name="tmp_bar",
+        create_temp_sql=create,
+        columns=cols,
+        rows=tuples,
+        insert_select_sql=insert,
+        pg_types=pg_types,
+    )
+
+
+def copy_analytics_metrics(conn: Connection, rows: Sequence[dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    import json as _json
+
+    cols = ["ts", "symbol", "name", "value", "session_date", "details", "config_hash"]
+    pg_types = ["timestamptz", "text", "text", "float8", "date", "jsonb", "text"]
+    tuples = []
+    for r in rows:
+        details = r.get("details")
+        if details is not None and not isinstance(details, str):
+            details = _json.dumps(details)
+        tuples.append(
+            (
+                r["ts"],
+                r["symbol"],
+                r["name"],
+                float(r["value"]) if r.get("value") is not None else None,
+                r["session_date"],
+                details,
+                r["config_hash"],
+            )
+        )
+    create = """
+    CREATE TEMP TABLE tmp_metric (
+      ts timestamptz, symbol text, name text, value float8,
+      session_date date, details jsonb, config_hash text
+    ) ON COMMIT DROP
+    """
+    insert = f"""
+    INSERT INTO analytics.metric ({", ".join(cols)})
+    SELECT {", ".join(cols)} FROM tmp_metric
+    """
+    return _copy_insert(
+        conn,
+        temp_name="tmp_metric",
+        create_temp_sql=create,
+        columns=cols,
+        rows=tuples,
+        insert_select_sql=insert,
+        pg_types=pg_types,
+    )
+
+
+def copy_book_events(conn: Connection, rows: Sequence[dict[str, Any]]) -> int:
+    if not rows:
+        return 0
+    import json as _json
+
+    cols = [
+        "ts",
+        "symbol",
+        "kind",
+        "side",
+        "price",
+        "qty",
+        "details",
+        "session_date",
+        "config_hash",
+        "run_id",
+    ]
+    pg_types = [
+        "timestamptz",
+        "text",
+        "text",
+        "text",
+        "float8",
+        "int8",
+        "jsonb",
+        "date",
+        "text",
+        "text",
+    ]
+    tuples = []
+    for r in rows:
+        details = r.get("details")
+        if details is not None and not isinstance(details, str):
+            details = _json.dumps(details)
+        tuples.append(
+            (
+                r["ts"],
+                r["symbol"],
+                r["kind"],
+                r.get("side"),
+                _as_float(r.get("price")),
+                _as_int(r.get("qty")),
+                details,
+                r["session_date"],
+                r["config_hash"],
+                r["run_id"],
+            )
+        )
+    create = """
+    CREATE TEMP TABLE tmp_book_event (
+      ts timestamptz, symbol text, kind text, side text, price float8, qty int8,
+      details jsonb, session_date date, config_hash text, run_id text
+    ) ON COMMIT DROP
+    """
+    insert = f"""
+    INSERT INTO analytics.book_event ({", ".join(cols)})
+    SELECT {", ".join(cols)} FROM tmp_book_event
+    """
+    return _copy_insert(
+        conn,
+        temp_name="tmp_book_event",
+        create_temp_sql=create,
+        columns=cols,
+        rows=tuples,
+        insert_select_sql=insert,
+        pg_types=pg_types,
+    )
+
+
 # Prefer COPY; fall back to executemany path on any driver issue.
 def _with_fallback(
     copy_fn: Callable[[Connection, Sequence[Any]], int],

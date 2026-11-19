@@ -27,10 +27,12 @@ def insert_quotes(conn: Connection, rows: Sequence[QuoteSnapshot]) -> int:
     if not rows:
         return 0
     from undercurrent.store.copy_insert import insert_quotes_copy
+    from undercurrent.store.copy_stats import note_copy_fallback
 
     try:
         return insert_quotes_copy(conn, rows)
-    except Exception:  # noqa: BLE001 — fall back to executemany
+    except Exception as exc:  # noqa: BLE001 — fall back to executemany
+        note_copy_fallback("mkt.quote_snapshot", exc)
         sql = text(
             """
             INSERT INTO mkt.quote_snapshot (
@@ -97,10 +99,12 @@ def insert_foreign(conn: Connection, rows: Sequence[ForeignSnapshot]) -> int:
     if not rows:
         return 0
     from undercurrent.store.copy_insert import insert_foreign_copy
+    from undercurrent.store.copy_stats import note_copy_fallback
 
     try:
         return insert_foreign_copy(conn, rows)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        note_copy_fallback("flow.foreign_snapshot", exc)
         sql = text(
             """
             INSERT INTO flow.foreign_snapshot (
@@ -142,10 +146,12 @@ def insert_index(conn: Connection, rows: Sequence[IndexSnapshot]) -> int:
     if not rows:
         return 0
     from undercurrent.store.copy_insert import insert_index_copy
+    from undercurrent.store.copy_stats import note_copy_fallback
 
     try:
         return insert_index_copy(conn, rows)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        note_copy_fallback("mkt.index_snapshot", exc)
         sql = text(
             """
             INSERT INTO mkt.index_snapshot (
@@ -191,10 +197,12 @@ def insert_futures(conn: Connection, rows: Sequence[FutureSnapshot]) -> int:
     if not rows:
         return 0
     from undercurrent.store.copy_insert import insert_futures_copy
+    from undercurrent.store.copy_stats import note_copy_fallback
 
     try:
         return insert_futures_copy(conn, rows)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        note_copy_fallback("deriv.future_snapshot", exc)
         sql = text(
             """
             INSERT INTO deriv.future_snapshot (
@@ -368,6 +376,9 @@ def replace_bars_for_config(
     rows: Sequence[dict[str, Any]],
 ) -> int:
     """Delete bars for (session_date, config_hash) then insert ``rows`` (one txn)."""
+    from undercurrent.store.copy_insert import copy_analytics_bars
+    from undercurrent.store.copy_stats import note_copy_fallback
+
     conn.execute(
         text(
             "DELETE FROM analytics.bar WHERE session_date = :d AND config_hash = :h"
@@ -376,24 +387,29 @@ def replace_bars_for_config(
     )
     if not rows:
         return 0
-    sql = text(
-        """
-        INSERT INTO analytics.bar (
-          bar_end, symbol, bar_sec, session_date, slot, config_hash,
-          last_px, mid_px, vol, val, f_buy_val, f_sell_val,
-          spread_ticks_twa, depth_bid_vnd_twa, depth_ask_vnd_twa,
-          obi_twa, wobi_twa, ofi, cancel_bid, cancel_ask, exec_bid, exec_ask,
-          open_interest, n_snapshots, quality_flags
-        ) VALUES (
-          :bar_end, :symbol, :bar_sec, :session_date, :slot, :config_hash,
-          :last_px, :mid_px, :vol, :val, :f_buy_val, :f_sell_val,
-          :spread_ticks_twa, :depth_bid_vnd_twa, :depth_ask_vnd_twa,
-          :obi_twa, :wobi_twa, :ofi, :cancel_bid, :cancel_ask, :exec_bid, :exec_ask,
-          :open_interest, :n_snapshots, :quality_flags
+    try:
+        with conn.begin_nested():
+            return copy_analytics_bars(conn, rows)
+    except Exception as exc:  # noqa: BLE001
+        note_copy_fallback("analytics.bar", exc)
+        sql = text(
+            """
+            INSERT INTO analytics.bar (
+              bar_end, symbol, bar_sec, session_date, slot, config_hash,
+              last_px, mid_px, vol, val, f_buy_val, f_sell_val,
+              spread_ticks_twa, depth_bid_vnd_twa, depth_ask_vnd_twa,
+              obi_twa, wobi_twa, ofi, cancel_bid, cancel_ask, exec_bid, exec_ask,
+              open_interest, n_snapshots, quality_flags
+            ) VALUES (
+              :bar_end, :symbol, :bar_sec, :session_date, :slot, :config_hash,
+              :last_px, :mid_px, :vol, :val, :f_buy_val, :f_sell_val,
+              :spread_ticks_twa, :depth_bid_vnd_twa, :depth_ask_vnd_twa,
+              :obi_twa, :wobi_twa, :ofi, :cancel_bid, :cancel_ask, :exec_bid, :exec_ask,
+              :open_interest, :n_snapshots, :quality_flags
+            )
+            """
         )
-        """
-    )
-    return conn.execute(sql, list(rows)).rowcount or 0
+        return conn.execute(sql, list(rows)).rowcount or 0
 
 
 def count_bars_for_config(
@@ -463,6 +479,9 @@ def replace_metrics_for_config(
     """Delete metrics for (session_date, config_hash, name LIKE prefix) then insert."""
     import json
 
+    from undercurrent.store.copy_insert import copy_analytics_metrics
+    from undercurrent.store.copy_stats import note_copy_fallback
+
     conn.execute(
         text(
             "DELETE FROM analytics.metric WHERE session_date = :d AND config_hash = :h "
@@ -481,16 +500,21 @@ def replace_metrics_for_config(
                 "details": json.dumps(details) if details is not None else None,
             }
         )
-    sql = text(
-        """
-        INSERT INTO analytics.metric (
-          ts, symbol, name, value, session_date, details, config_hash
-        ) VALUES (
-          :ts, :symbol, :name, :value, :session_date, CAST(:details AS jsonb), :config_hash
+    try:
+        with conn.begin_nested():
+            return copy_analytics_metrics(conn, payload)
+    except Exception as exc:  # noqa: BLE001
+        note_copy_fallback("analytics.metric", exc)
+        sql = text(
+            """
+            INSERT INTO analytics.metric (
+              ts, symbol, name, value, session_date, details, config_hash
+            ) VALUES (
+              :ts, :symbol, :name, :value, :session_date, CAST(:details AS jsonb), :config_hash
+            )
+            """
         )
-        """
-    )
-    return conn.execute(sql, payload).rowcount or 0
+        return conn.execute(sql, payload).rowcount or 0
 
 
 def replace_book_metrics_for_config(
@@ -520,6 +544,9 @@ def replace_book_events_for_config(
 ) -> int:
     """Delete book_event for (session_date, config_hash, run_id) then insert."""
     import json
+
+    from undercurrent.store.copy_insert import copy_book_events
+    from undercurrent.store.copy_stats import note_copy_fallback
 
     conn.execute(
         text(
@@ -551,18 +578,23 @@ def replace_book_events_for_config(
                 "run_id": r.get("run_id", run_id),
             }
         )
-    sql = text(
-        """
-        INSERT INTO analytics.book_event (
-          ts, symbol, kind, side, price, qty, details,
-          session_date, config_hash, run_id
-        ) VALUES (
-          :ts, :symbol, :kind, :side, :price, :qty, CAST(:details AS jsonb),
-          :session_date, :config_hash, :run_id
+    try:
+        with conn.begin_nested():
+            return copy_book_events(conn, payload)
+    except Exception as exc:  # noqa: BLE001
+        note_copy_fallback("analytics.book_event", exc)
+        sql = text(
+            """
+            INSERT INTO analytics.book_event (
+              ts, symbol, kind, side, price, qty, details,
+              session_date, config_hash, run_id
+            ) VALUES (
+              :ts, :symbol, :kind, :side, :price, :qty, CAST(:details AS jsonb),
+              :session_date, :config_hash, :run_id
+            )
+            """
         )
-        """
-    )
-    return conn.execute(sql, payload).rowcount or 0
+        return conn.execute(sql, payload).rowcount or 0
 
 
 def replace_alerts_for_config(

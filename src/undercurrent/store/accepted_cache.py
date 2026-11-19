@@ -219,14 +219,88 @@ def _dump_model(m: Any) -> dict[str, Any]:
     return out
 
 
+_DECIMAL_KEYS = frozenset(
+    {
+        "last_px",
+        "cum_val",
+        "pct_change",
+        "open_px",
+        "high_px",
+        "low_px",
+        "ref_px",
+        "ceil_px",
+        "floor_px",
+        "bid_px_1",
+        "bid_px_2",
+        "bid_px_3",
+        "ask_px_1",
+        "ask_px_2",
+        "ask_px_3",
+        "cum_buy_val",
+        "cum_sell_val",
+        "index_value",
+        "change",
+        "change_pct",
+    }
+)
+_INT_KEYS = frozenset(
+    {
+        "last_vol",
+        "cum_vol",
+        "bid_qty_1",
+        "bid_qty_2",
+        "bid_qty_3",
+        "ask_qty_1",
+        "ask_qty_2",
+        "ask_qty_3",
+        "cum_buy_vol",
+        "cum_sell_vol",
+        "room_remaining",
+        "room_total",
+        "advances",
+        "declines",
+        "unchanged",
+        "ceilings",
+        "floors",
+        "open_interest",
+    }
+)
+
+
+def _coerce_construct_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """Reverse _dump_model coercions for model_construct (no validation)."""
+    out = dict(data)
+    ph = out.get("payload_hash")
+    if isinstance(ph, str):
+        out["payload_hash"] = bytes.fromhex(ph)
+    for key in ("exchange_ts", "recv_ts"):
+        v = out.get(key)
+        if isinstance(v, str):
+            out[key] = datetime.fromisoformat(v)
+    sd = out.get("session_date")
+    if isinstance(sd, str):
+        out["session_date"] = date.fromisoformat(sd)
+    for key in _DECIMAL_KEYS:
+        val = out.get(key)
+        if val is None or isinstance(val, Decimal):
+            continue
+        out[key] = Decimal(str(val))
+    for key in _INT_KEYS:
+        val = out.get(key)
+        if val is None or isinstance(val, int):
+            continue
+        out[key] = int(val)
+    qf = out.get("quality_flags")
+    if qf is None:
+        out["quality_flags"] = []
+    return out
+
+
 def _load_model(cls: Any, raw: dict[str, Any] | None) -> Any:
+    """Rebuild snapshot via model_construct — cache rows were validated at write time."""
     if not raw:
         return None
-    data = dict(raw)
-    ph = data.get("payload_hash")
-    if isinstance(ph, str):
-        data["payload_hash"] = bytes.fromhex(ph)
-    return cls.model_validate(data)
+    return cls.model_construct(**_coerce_construct_fields(dict(raw)))
 
 
 def iter_accepted_frame_dicts_from_bronze(

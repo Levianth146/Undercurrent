@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -14,19 +15,85 @@ from undercurrent.common.versions import DECODER_SCHEMA_VERSION, MODULE_LOGIC_VE
 from undercurrent.engine.run_id import config_hash
 from undercurrent.store.bronze_reader import iter_bronze_files
 
+_CHUNK = 8 * 1024 * 1024  # 8 MiB
+FINGERPRINT_CACHE_ROOT = Path("cache/fingerprints")
+
 
 def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _sha256_file_streamed(path: Path, *, chunk_size: int = _CHUNK) -> str:
+    """Stream file bytes into sha256 (never read_bytes() of the whole file)."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _fingerprint_cache_path(session_date: str) -> Path:
+    return FINGERPRINT_CACHE_ROOT / f"{session_date}.json"
+
+
+def _load_fp_cache(session_date: str) -> dict[str, Any]:
+    p = _fingerprint_cache_path(session_date)
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_fp_cache(session_date: str, cache: dict[str, Any]) -> None:
+    FINGERPRINT_CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+    path = _fingerprint_cache_path(session_date)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(cache, sort_keys=True, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def bronze_file_hashes(
     bronze_root: Path, session_date: str, *, provider: str = "all"
 ) -> dict[str, str]:
-    """Map relative path → sha256 of file bytes (sorted keys in fingerprint)."""
+    """Map relative path → sha256; stream 8 MiB chunks; cache by (rel, size, mtime_ns)."""
+    cache = _load_fp_cache(session_date)
+    raw_files = cache.get("files")
+    files_cache: dict[str, Any] = dict(raw_files) if isinstance(raw_files, dict) else {}
     out: dict[str, str] = {}
+    dirty = False
     for p in iter_bronze_files(bronze_root, session_date, provider):
         rel = str(p.relative_to(bronze_root)) if p.is_relative_to(bronze_root) else p.name
-        out[rel] = _sha256_hex(p.read_bytes())
+        st = p.stat()
+        size = int(st.st_size)
+        mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
+        prev = files_cache.get(rel)
+        if (
+            isinstance(prev, dict)
+            and int(prev.get("size", -1)) == size
+            and int(prev.get("mtime_ns", -1)) == mtime_ns
+            and isinstance(prev.get("sha256"), str)
+        ):
+            out[rel] = prev["sha256"]
+            continue
+        digest = _sha256_file_streamed(p)
+        out[rel] = digest
+        files_cache[rel] = {"size": size, "mtime_ns": mtime_ns, "sha256": digest}
+        dirty = True
+    # Drop cache entries for files that disappeared
+    live = set(out)
+    for stale in [k for k in files_cache if k not in live]:
+        # Only drop if this provider pass would have seen them (path prefix).
+        if provider.upper() == "ALL" or stale.upper().startswith(provider.upper() + "/"):
+            del files_cache[stale]
+            dirty = True
+    if dirty or cache.get("files") is None:
+        _save_fp_cache(session_date, {"session_date": session_date, "files": files_cache})
     return out
 
 

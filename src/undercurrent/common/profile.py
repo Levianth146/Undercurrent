@@ -59,9 +59,17 @@ class StageTimer:
             total = sum(self.stages.values())
             if total > 0:
                 fps = f" frames_per_s={self.frames / total:.1f}"
+        extra = ""
+        try:
+            from undercurrent.store.copy_stats import copy_fallback_count
+
+            n_fb = copy_fallback_count()
+            extra = f" copy_fallback_n={n_fb}"
+        except Exception:  # noqa: BLE001
+            extra = ""
         return (
             f"{prefix} frames={self.frames} peak_rss_mb={self.peak_rss_mb:.1f}"
-            f"{fps} " + " ".join(parts)
+            f"{fps}{extra} " + " ".join(parts)
         ).rstrip()
 
     def as_dict(self) -> dict[str, Any]:
