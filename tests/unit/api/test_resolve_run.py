@@ -15,11 +15,15 @@ def _conn_with(
     *,
     run_ids: list[str],
     has_bars: bool = True,
-    warn_n: int = 0,
+    warn_types: list[str] | None = None,
     disc_n: int = 0,
     gap_n: int = 0,
+    partial_n: int = 0,
+    no_data_n: int = 0,
+    mal_n: int = 0,
 ) -> MagicMock:
     conn = MagicMock()
+    warn_types = list(warn_types or [])
 
     def execute(stmt: Any, params: Any = None) -> Any:
         sql = str(stmt)
@@ -30,21 +34,32 @@ def _conn_with(
         if "analytics.bar" in sql and "LIMIT 1" in sql:
             result.first.return_value = (1,) if has_bars else None
             return result
+        if "DISTINCT issue_type" in sql:
+            result.scalars.return_value.all.return_value = list(warn_types)
+            return result
         if "FEED_GAP" in sql:
             result.scalar.return_value = gap_n
             return result
         if "WS_DISCONNECT" in sql:
             result.scalar.return_value = disc_n
             return result
-        if "ops.dq_issue" in sql and "WARN" in sql:
-            result.scalar.return_value = warn_n
+        if "MALFORMED" in sql:
+            result.scalar.return_value = mal_n
+            return result
+        if "NO_DATA" in sql and "analytics.bar" in sql:
+            result.scalar.return_value = no_data_n
+            return result
+        if "PARTIAL" in sql and "analytics.bar" in sql:
+            result.scalar.return_value = partial_n
             return result
         if "ops.dq_issue" in sql:
             result.scalar.return_value = 0
+            result.scalars.return_value.all.return_value = []
             return result
         result.fetchall.return_value = []
         result.first.return_value = None
         result.scalar.return_value = 0
+        result.scalars.return_value.all.return_value = []
         result.mappings.return_value.first.return_value = None
         return result
 
@@ -95,11 +110,12 @@ def test_stale_with_dq_flags(monkeypatch: pytest.MonkeyPatch) -> None:
         "output_hashes": {"run_id": "REPLAY-1", "config_hash": "hash1"},
     }
     monkeypatch.setattr(deps_mod, "get_stage_run", lambda *a, **k: stage)
-    conn = _conn_with(run_ids=[], warn_n=2, gap_n=3)
+    conn = _conn_with(run_ids=[], warn_types=["STALE_REGRESS"], gap_n=3)
     r = resolve_run(conn, session_date=d, engine_config_hash="hash1")
     assert r.quality == "STALE"
-    assert "dq_issue_warn_or_error" in r.dq_flags
+    assert "STALE_REGRESS" in r.dq_flags
     assert "feed_gap_bars" in r.dq_flags
+    assert "dq_issue_warn_or_error" not in r.dq_flags
 
 
 def test_degraded_from_dq(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,10 +127,11 @@ def test_degraded_from_dq(monkeypatch: pytest.MonkeyPatch) -> None:
         "output_hashes": {"run_id": "REPLAY-1", "config_hash": "hash1"},
     }
     monkeypatch.setattr(deps_mod, "get_stage_run", lambda *a, **k: stage)
-    conn = _conn_with(run_ids=[], disc_n=1)
+    conn = _conn_with(run_ids=[], disc_n=1, warn_types=["WS_DISCONNECT"])
     r = resolve_run(conn, session_date=d, engine_config_hash="hash1")
     assert r.quality == "DEGRADED"
-    assert "disconnects_during_cont" in r.dq_flags
+    assert "WS_DISCONNECT" in r.dq_flags
+    assert "dq_issue_warn_or_error" not in r.dq_flags
 
 
 def test_duplicate_runs_table_path(monkeypatch: pytest.MonkeyPatch) -> None:

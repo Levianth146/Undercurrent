@@ -40,23 +40,82 @@ def check_stale_regress(
     return False
 
 
+def _dq_config() -> dict[str, Any]:
+    """Load ``configs/dq.yaml`` (not hashed into engine config_hash)."""
+    try:
+        from pathlib import Path
+
+        import yaml
+
+        from undercurrent.common.settings import get_settings
+
+        root = Path(get_settings().analytics_config).resolve().parent
+        path = root / "dq.yaml"
+        if not path.is_file():
+            return {}
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        return raw if isinstance(raw, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _stale_regress_warn_share() -> float:
+    """``dq.stale_regress_warn_share`` (default 0.10)."""
+    return float(_dq_config().get("stale_regress_warn_share", 0.10))
+
+
+def stale_regress_severity(
+    *,
+    count: int,
+    frames_total: int,
+    warn_share: float,
+    overlaps_feed_gap: bool,
+) -> str:
+    """INFO normally; WARN when share > threshold or overlaps FEED_GAP."""
+    if overlaps_feed_gap:
+        return "WARN"
+    if frames_total > 0 and (count / frames_total) > warn_share:
+        return "WARN"
+    return "INFO"
+
+
 def finalize_stale_regress_issues(
     state: IngestState,
     *,
     session_date: Any,
+    warn_share: float | None = None,
+    feed_gap_symbols: set[str] | frozenset[str] | None = None,
 ) -> list[Issue]:
+    """One STALE_REGRESS issue per symbol. Severity INFO unless share/FEED_GAP."""
+    thr = _stale_regress_warn_share() if warn_share is None else float(warn_share)
+    gap_syms = {s.upper() for s in (feed_gap_symbols or ())}
     out: list[Issue] = []
     for symbol, stats in state.regress_stats.items():
         if stats.count <= 0:
             continue
+        dup = state.dup_stats.get(symbol)
+        frames_total = int(dup.total) if dup is not None and dup.total > 0 else 0
+        # Denominator: stockInfo frames seen for the symbol (dup counter includes regress).
+        share = (stats.count / frames_total) if frames_total > 0 else 0.0
+        overlaps = symbol.upper() in gap_syms
+        sev = stale_regress_severity(
+            count=stats.count,
+            frames_total=frames_total,
+            warn_share=thr,
+            overlaps_feed_gap=overlaps,
+        )
         out.append(
             Issue(
                 issue_type="STALE_REGRESS",
-                severity="WARN",
+                severity=sev,  # type: ignore[arg-type]
                 symbol=symbol,
                 session_date=session_date,
                 details={
                     "count": stats.count,
+                    "frames_total": frames_total,
+                    "share": round(share, 6),
+                    "warn_share": thr,
+                    "overlaps_feed_gap": overlaps,
                     "min_delta": stats.min_delta,
                     "max_delta": stats.max_delta,
                     "samples": list(stats.samples),

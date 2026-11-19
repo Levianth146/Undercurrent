@@ -1,0 +1,9 @@
+# DQ thresholds — NOT part of engine config_hash (analytics.yaml + market_rules.yaml).
+# Changing these must not invalidate A/B/bars content hashes.
+#
+# STALE_REGRESS is a handled NEO quirk (~40–49k frames/day). INFO by default;
+# WARN only when share of that symbol's frames exceeds stale_regress_warn_share,
+# or when the symbol overlaps a FEED_GAP bar.
+stale_regress_warn_share: 0.10
+# MALFORMED frame count at/above this → DEGRADED flag (issue severity stays ERROR).
+malformed_warn_count: 1

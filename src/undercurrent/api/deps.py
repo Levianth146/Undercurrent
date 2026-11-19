@@ -107,25 +107,46 @@ def _has_bars(conn: Connection, *, session_date: date, engine_hash: str) -> bool
     return n is not None
 
 
+def _malformed_warn_count() -> int:
+    try:
+        from pathlib import Path
+
+        import yaml
+
+        from undercurrent.common.settings import get_settings
+
+        root = Path(get_settings().analytics_config).resolve().parent
+        raw = yaml.safe_load((root / "dq.yaml").read_text(encoding="utf-8")) or {}
+        return int(raw.get("malformed_warn_count", 1))
+    except Exception:  # noqa: BLE001
+        return 1
+
+
 def collect_dq_flags(conn: Connection, *, session_date: date) -> list[str]:
     """DQ reasons that force DEGRADED (or accompany STALE).
 
-    Triggers: disconnects_during_cont > 0, feed_gap_bars > 0, or any
-    ``ops.dq_issue`` with severity WARN/ERROR.
+    Triggers: disconnects_during_cont > 0, feed_gap_bars > 0, NO_DATA/PARTIAL bars
+    in CONT, MALFORMED at/above threshold, and any ``ops.dq_issue`` with severity
+    WARN/ERROR (flagged by concrete ``issue_type``, never a generic bucket).
     """
     flags: list[str] = []
-    warn_n = conn.execute(
+
+    warn_types = conn.execute(
         text(
             """
-            SELECT COUNT(*)::int FROM ops.dq_issue
+            SELECT DISTINCT issue_type
+            FROM ops.dq_issue
             WHERE session_date = :d
               AND severity IN ('WARN', 'ERROR')
+            ORDER BY issue_type
             """
         ),
         {"d": session_date},
-    ).scalar()
-    if int(warn_n or 0) > 0:
-        flags.append("dq_issue_warn_or_error")
+    ).scalars().all()
+    for t in warn_types:
+        name = str(t)
+        if name and name not in flags:
+            flags.append(name)
 
     disc_n = conn.execute(
         text(
@@ -137,8 +158,10 @@ def collect_dq_flags(conn: Connection, *, session_date: date) -> list[str]:
         ),
         {"d": session_date},
     ).scalar()
-    if int(disc_n or 0) > 0:
-        flags.append("disconnects_during_cont")
+    if int(disc_n or 0) > 0 and "disconnects_during_cont" not in flags:
+        # Prefer concrete type if present; else the session-level alias
+        if "WS_DISCONNECT" not in flags:
+            flags.append("disconnects_during_cont")
 
     gap_n = conn.execute(
         text(
@@ -150,8 +173,47 @@ def collect_dq_flags(conn: Connection, *, session_date: date) -> list[str]:
         ),
         {"d": session_date},
     ).scalar()
-    if int(gap_n or 0) > 0:
+    if int(gap_n or 0) > 0 and "feed_gap_bars" not in flags:
         flags.append("feed_gap_bars")
+
+    # NO_DATA / PARTIAL on CONT bars (bar_sec=60; quality_flags)
+    for flag_name, arr in (
+        ("NO_DATA", "NO_DATA"),
+        ("PARTIAL", "PARTIAL"),
+    ):
+        n = conn.execute(
+            text(
+                f"""
+                SELECT COUNT(*)::int FROM analytics.bar
+                WHERE session_date = :d
+                  AND bar_sec = 60
+                  AND quality_flags @> ARRAY['{arr}']::text[]
+                  AND (
+                    (bar_end AT TIME ZONE 'Asia/Ho_Chi_Minh')::time >= TIME '09:15'
+                    AND (bar_end AT TIME ZONE 'Asia/Ho_Chi_Minh')::time < TIME '11:30'
+                    OR
+                    (bar_end AT TIME ZONE 'Asia/Ho_Chi_Minh')::time >= TIME '13:00'
+                    AND (bar_end AT TIME ZONE 'Asia/Ho_Chi_Minh')::time < TIME '14:30'
+                  )
+                """
+            ),
+            {"d": session_date},
+        ).scalar()
+        if int(n or 0) > 0 and flag_name not in flags:
+            flags.append(flag_name)
+
+    mal_n = conn.execute(
+        text(
+            """
+            SELECT coalesce(sum( (details->>'count')::int ), count(*))::int
+            FROM ops.dq_issue
+            WHERE session_date = :d AND issue_type = 'MALFORMED'
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    if int(mal_n or 0) >= _malformed_warn_count() and "MALFORMED" not in flags:
+        flags.append("MALFORMED")
 
     return flags
 

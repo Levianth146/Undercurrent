@@ -48,10 +48,15 @@ def test_stale_regress_aggregated_one_issue_per_symbol() -> None:
         check_stale_regress(
             symbol="AAA", session_date=d, cum_vol=v, bronze_file="f.jsonl", seq=i, state=state
         )
-    issues = finalize_stale_regress_issues(state, session_date=d)
+    # Give a large frame total so share stays below WARN threshold (INFO default).
+    from undercurrent.dq.state import DupStats
+
+    state.dup_stats["AAA"] = DupStats(total=10_000, suppressed=0)
+    issues = finalize_stale_regress_issues(state, session_date=d, warn_share=0.10)
     assert len(issues) == 1
     iss = issues[0]
     assert iss.issue_type == "STALE_REGRESS"
+    assert iss.severity == "INFO"
     assert iss.symbol == "AAA"
     assert iss.details["count"] == 2
     assert iss.details["min_delta"] == 50

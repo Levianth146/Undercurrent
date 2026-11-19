@@ -192,17 +192,19 @@ def build_report(session_date: str, *, run_id: str | None = None) -> dict[str, A
         if latest:
             params["rid"] = latest
 
+        # All issue types for the session (ingest + engine). Coverage still uses
+        # the ingest run_id so FOREIGN_SEED_LATE does not zero frames_seen.
         issue_rows = conn.execute(
             text(
-                f"""
+                """
                 SELECT issue_type, severity, count(*) AS c
                 FROM ops.dq_issue
-                WHERE session_date = :d {run_filter}
+                WHERE session_date = :d
                 GROUP BY issue_type, severity
                 ORDER BY issue_type, severity
                 """
             ),
-            params,
+            {"d": d},
         ).mappings().all()
         dup_rows = conn.execute(
             text(
