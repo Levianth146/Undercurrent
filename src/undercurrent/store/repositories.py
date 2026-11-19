@@ -247,13 +247,31 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
         """
     )
     import json
+    from datetime import timedelta
 
     payloads = []
     for r in rows:
         d = r.model_dump()
         d["meta"] = json.dumps(d["meta"]) if d.get("meta") is not None else None
         payloads.append(d)
-    return conn.execute(sql, payloads).rowcount or 0
+    n = conn.execute(sql, payloads).rowcount or 0
+    # σ/ADV for session S uses SSI bars with date < S (last ~61 sessions). A bar on D
+    # invalidates engines in (D, D+~100d]; mark dirty so the next dry-run cannot stay CLEAN.
+    ssi_dates = sorted(
+        {r.session_date for r in rows if str(r.provider).upper() == "SSI"}
+    )
+    if ssi_dates:
+        from undercurrent.ops.stage_run import mark_engine_dirty_from
+
+        # ~61 trading days ≈ 90 calendar; pad to 100 so we never miss a window edge.
+        _window_pad = timedelta(days=100)
+        for d0 in ssi_dates:
+            mark_engine_dirty_from(
+                conn,
+                from_date=d0 + timedelta(days=1),
+                to_date=d0 + _window_pad,
+            )
+    return n
 
 
 def ensure_instrument(conn: Connection, symbol: str, exchange: str, instrument_type: str) -> None:

@@ -67,20 +67,40 @@ def upsert_stage_run(
 
 
 def mark_engine_dirty_from(
-    conn: Connection, *, from_date: date
+    conn: Connection, *, from_date: date, to_date: date | None = None
 ) -> None:
-    """Invalidate engine stage_run rows on/after from_date (fingerprint mismatch next cycle)."""
+    """Invalidate engine stage_run rows on/after from_date (fingerprint mismatch next cycle).
+
+    Optional ``to_date`` caps the range (inclusive) so a deep SSI backfill does not
+    dirty sessions whose ADV20/σ window cannot include the changed bar.
+    """
+    if to_date is None:
+        conn.execute(
+            text(
+                """
+                UPDATE ops.stage_run
+                SET input_fingerprint = 'DIRTY:' || input_fingerprint,
+                    status = 'skipped'
+                WHERE stage = 'engine' AND session_date >= :d
+                  AND input_fingerprint NOT LIKE 'DIRTY:%'
+                """
+            ),
+            {"d": from_date},
+        )
+        return
     conn.execute(
         text(
             """
             UPDATE ops.stage_run
             SET input_fingerprint = 'DIRTY:' || input_fingerprint,
                 status = 'skipped'
-            WHERE stage = 'engine' AND session_date >= :d
+            WHERE stage = 'engine'
+              AND session_date >= :d
+              AND session_date <= :t
               AND input_fingerprint NOT LIKE 'DIRTY:%'
             """
         ),
-        {"d": from_date},
+        {"d": from_date, "t": to_date},
     )
 
 

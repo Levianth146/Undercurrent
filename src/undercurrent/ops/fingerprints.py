@@ -192,8 +192,17 @@ def ledger_state_hash(
     return "sha256:" + _sha256_hex(raw)
 
 
+# σ_d uses n_sessions+1 closes (default 61); ADV20 uses 20 value_vnd rows — hash the union.
+_ADV_SIGMA_WINDOW_BARS = 61
+
+
 def adv_sigma_window_hash(conn: Connection, *, session_date: date, symbols: list[str]) -> str:
-    """Hash of ADV20/σ input window (daily bars strictly before session_date)."""
+    """Hash of ADV20/σ input window (SSI daily bars strictly before session_date).
+
+    Only the last ``_ADV_SIGMA_WINDOW_BARS`` prior SSI bars per symbol are hashed
+    (same horizon as ``load_sigma_d_by_symbol``). Presence and values both matter:
+    inserting/updating/deleting any bar inside that window must change this digest.
+    """
     from sqlalchemy import text
 
     if not symbols:
@@ -201,13 +210,24 @@ def adv_sigma_window_hash(conn: Connection, *, session_date: date, symbols: list
     rows = conn.execute(
         text(
             """
-            SELECT symbol, session_date::text, close_px::text, volume, value_vnd::text
-            FROM ref.daily_bar
-            WHERE session_date < :d AND symbol = ANY(:syms)
+            WITH ranked AS (
+              SELECT symbol, session_date::text AS session_date,
+                     close_px::text AS close_px, volume, value_vnd::text AS value_vnd,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY symbol ORDER BY session_date DESC
+                     ) AS rn
+              FROM ref.daily_bar
+              WHERE provider = 'SSI'
+                AND session_date < :d
+                AND symbol = ANY(:syms)
+            )
+            SELECT symbol, session_date, close_px, volume, value_vnd
+            FROM ranked
+            WHERE rn <= :lim
             ORDER BY symbol, session_date
             """
         ),
-        {"d": session_date, "syms": symbols},
+        {"d": session_date, "syms": symbols, "lim": _ADV_SIGMA_WINDOW_BARS},
     ).mappings().all()
     raw = json.dumps([dict(r) for r in rows], sort_keys=True, separators=(",", ":")).encode()
     return "sha256:" + _sha256_hex(raw)

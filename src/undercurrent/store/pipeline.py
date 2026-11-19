@@ -74,26 +74,45 @@ def _flush(
     futures: list[Any],
     daily: list[Any],
     state: IngestState,
+    profile: StageTimer | None = None,
 ) -> None:
-    for q in quotes:
-        ensure_instrument(conn, q.symbol, "HOSE", "EQUITY")
-    for f in futures:
-        ensure_instrument(conn, f.symbol, "HNX_DERIV", "FUTURE")
-    for ix in indexes:
-        ensure_instrument(conn, ix.symbol, "INDEX", "INDEX")
-    for b in daily:
-        ensure_instrument(
-            conn,
-            b.symbol,
-            "INDEX" if b.open_px is None and b.high_px is None else "HOSE",
-            "INDEX" if b.open_px is None and b.high_px is None else "EQUITY",
-        )
+    def _timed(name: str, fn: Callable[[], int] | Callable[[], None]) -> int:
+        if profile is None:
+            out = fn()
+            return int(out or 0)
+        t0 = time.perf_counter()
+        out = fn()
+        profile.add(name, time.perf_counter() - t0)
+        return int(out or 0)
+
+    # One ensure_instrument per distinct symbol — per-row calls dominated day-19 db_write (~6 min).
+    def _ensure_all() -> None:
+        for sym in {q.symbol for q in quotes}:
+            ensure_instrument(conn, sym, "HOSE", "EQUITY")
+        for sym in {f.symbol for f in futures}:
+            ensure_instrument(conn, sym, "HNX_DERIV", "FUTURE")
+        for sym in {ix.symbol for ix in indexes}:
+            ensure_instrument(conn, sym, "INDEX", "INDEX")
+        seen_daily: set[str] = set()
+        for b in daily:
+            if b.symbol in seen_daily:
+                continue
+            seen_daily.add(b.symbol)
+            ensure_instrument(
+                conn,
+                b.symbol,
+                "INDEX" if b.open_px is None and b.high_px is None else "HOSE",
+                "INDEX" if b.open_px is None and b.high_px is None else "EQUITY",
+            )
+
+    _timed("db_write_ensure", _ensure_all)
     n = 0
-    n += insert_quotes(conn, quotes)
-    n += insert_foreign(conn, foreigns)
-    n += insert_index(conn, indexes)
-    n += insert_futures(conn, futures)
-    n += upsert_daily_bars(conn, daily)
+
+    n += _timed("db_write_quotes", lambda: insert_quotes(conn, quotes))
+    n += _timed("db_write_foreign", lambda: insert_foreign(conn, foreigns))
+    n += _timed("db_write_index", lambda: insert_index(conn, indexes))
+    n += _timed("db_write_futures", lambda: insert_futures(conn, futures))
+    n += _timed("db_write_daily", lambda: upsert_daily_bars(conn, daily))
     state.silver_written += n
     quotes.clear()
     foreigns.clear()
@@ -354,6 +373,7 @@ def run_pipeline(
                         futures=futures,
                         daily=daily,
                         state=state,
+                        profile=timer,
                     )
                     timer.add("db_write", time.perf_counter() - t2)
                 else:
@@ -382,6 +402,7 @@ def run_pipeline(
                 futures=futures,
                 daily=daily,
                 state=state,
+                profile=timer,
             )
             insert_issues(conn, issues, run_id=run_id)
             timer.add("db_write", time.perf_counter() - t2)
