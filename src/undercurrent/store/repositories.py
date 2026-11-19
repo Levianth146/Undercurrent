@@ -993,8 +993,37 @@ def fetch_thin_and_tau(
     return thin, tau
 
 
+def ensure_sim_order_seq_at_least_max(conn: Connection) -> int:
+    """Bump exec.sim_order_order_id_seq up to MAX(order_id); never rewind.
+
+    Repairs accidental ``setval`` rewinds that would reuse ids. Safe no-op when
+    the sequence is already ahead of MAX(order_id).
+    """
+    mx = int(
+        conn.execute(text("SELECT COALESCE(MAX(order_id), 0) FROM exec.sim_order")).scalar()
+        or 0
+    )
+    if mx <= 0:
+        return 0
+    conn.execute(
+        text(
+            "SELECT setval(pg_get_serial_sequence('exec.sim_order', 'order_id'), "
+            ":m, true)"
+        ),
+        {"m": mx},
+    )
+    return mx
+
+
 def insert_sim_order(conn: Connection, row: dict[str, Any]) -> int:
-    """Insert exec.sim_order; returns order_id. F007 stub."""
+    """Insert exec.sim_order; returns sequence-assigned order_id. F007 stub.
+
+    Refuses hand-picked ``order_id`` keys (never impersonate earlier records).
+    """
+    if "order_id" in row:
+        msg = "insert_sim_order refuses explicit order_id; let the sequence assign"
+        raise ValueError(msg)
+    ensure_sim_order_seq_at_least_max(conn)
     res = conn.execute(
         text(
             """
@@ -1472,21 +1501,41 @@ def reset_sim_portfolio(
     portfolio_name: str,
     init_path: Path | str,
     yes: bool,
+    i_am_nam: bool = False,
 ) -> dict[str, Any]:
     """Delete NON-research sim orders/fills/snapshots; re-seed cash/holdings from YAML.
 
     Never touches research_mode rows. Refuses when yes=False (dry counts only).
+    ``code=sim_default`` requires ``i_am_nam=True`` (owner only).
+    Never rewinds ``exec.sim_order_order_id_seq`` (may bump up to MAX after apply).
     """
     import yaml
     from pydantic import ValidationError
+    from sqlalchemy.engine.url import make_url
 
+    from undercurrent.common.settings import get_settings
     from undercurrent.risk.portfolio import PortfolioYaml
+
+    db_name = make_url(get_settings().database_url).database or ""
+    # Unit/agent safety: never mutate the named dev DB unless owner override.
+    if db_name == "undercurrent" and not i_am_nam:
+        msg = (
+            "refusing portfolio_reset against database 'undercurrent' "
+            "(dev DB). Use undercurrent_test / a scratch DB, or pass --i-am-nam"
+        )
+        raise ValueError(msg)
 
     resolved = resolve_portfolio_id(conn, portfolio_name)
     if resolved is None:
         msg = f"portfolio not found: {portfolio_name!r}"
         raise ValueError(msg)
     pid, code = resolved
+    if code == "sim_default" and not i_am_nam:
+        msg = (
+            "refusing to reset portfolio code=sim_default without --i-am-nam "
+            "(owner only). Create a scratch portfolio for experiments."
+        )
+        raise ValueError(msg)
     p = Path(init_path)
     raw = yaml.safe_load(p.read_text(encoding="utf-8"))
     try:
@@ -1608,6 +1657,8 @@ def reset_sim_portfolio(
                 "settled": int(h.settled_qty),
             },
         )
+    # Repair accidental sequence rewinds; never lower the sequence.
+    ensure_sim_order_seq_at_least_max(conn)
     counts["applied"] = True
     return counts
 

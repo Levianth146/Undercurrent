@@ -2,6 +2,12 @@
 
 Deletes NON-research sim orders/fills and portfolio snapshots; re-seeds
 cash/holdings. Never touches research_mode rows.
+
+Guards:
+- ``sim_default`` requires ``--i-am-nam`` (owner only). Agents/tests must use a
+  scratch portfolio they created for the task.
+- Never rewinds ``exec.sim_order_order_id_seq`` (may bump it up to MAX(order_id)
+  to repair an accidental setval rewind).
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ def reset(
     portfolio: str,
     init_path: Path,
     yes: bool,
+    i_am_nam: bool = False,
 ) -> dict[str, Any]:
     eng = make_engine()
     with eng.begin() as conn:
@@ -28,6 +35,7 @@ def reset(
             portfolio_name=portfolio,
             init_path=init_path,
             yes=yes,
+            i_am_nam=i_am_nam,
         )
 
 
@@ -54,13 +62,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Apply the reset (without this flag: print counts and refuse)",
     )
+    p.add_argument(
+        "--i-am-nam",
+        action="store_true",
+        dest="i_am_nam",
+        help="Required to reset code=sim_default (owner only; agents must not use)",
+    )
     args = p.parse_args(argv)
     init_path = Path(args.init)
     if not init_path.is_file():
         print(f"init file not found: {init_path}", file=sys.stderr)
         return 2
     try:
-        counts = reset(portfolio=args.portfolio, init_path=init_path, yes=args.yes)
+        counts = reset(
+            portfolio=args.portfolio,
+            init_path=init_path,
+            yes=args.yes,
+            i_am_nam=bool(args.i_am_nam),
+        )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1

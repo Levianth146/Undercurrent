@@ -1,4 +1,8 @@
-"""portfolio_reset — delete NON-research sim state; re-seed from YAML."""
+"""portfolio_reset — delete NON-research sim state; re-seed from YAML.
+
+Never targets the named destinational-dev database ``undercurrent`` or
+``sim_default`` (those require --i-am-nam on a deliberate owner run).
+"""
 
 from __future__ import annotations
 
@@ -10,15 +14,63 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine.url import make_url
 
+from undercurrent.common.settings import get_settings
 from undercurrent.execution.portfolio_reset import main as reset_main
 from undercurrent.store import repositories as repos
 from undercurrent.store.db import make_engine
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+SCRATCH_CODE = "scratch_portfolio_reset_ut"
+
+
+def _require_non_dev_db() -> None:
+    db = make_url(get_settings().database_url).database or ""
+    if db == "undercurrent":
+        pytest.skip("refusing unit test against destinational-dev DB 'undercurrent'")
+    if db != "undercurrent_test":
+        pytest.skip(f"portfolio_reset unit test requires undercurrent_test, got {db!r}")
+
+
+def test_portfolio_reset_refuses_sim_default_without_i_am_nam() -> None:
+    """Pure guard test — no DB writes."""
+    from undercurrent.common import settings as settings_mod
+    from undercurrent.store import repositories as repos_mod
+
+    class _Conn:
+        pass
+
+    class _Settings:
+        database_url = "postgresql+psycopg://u:p@127.0.0.1:5432/undercurrent_test"
+
+    def fake_resolve(_conn: object, _name: str) -> tuple[int, str]:
+        return 1, "sim_default"
+
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(repos_mod, "resolve_portfolio_id", fake_resolve)
+    monkey.setattr(settings_mod, "get_settings", lambda: _Settings())
+    try:
+        with pytest.raises(ValueError, match="sim_default"):
+            repos_mod.reset_sim_portfolio(
+                _Conn(),  # type: ignore[arg-type]
+                portfolio_name="sim_default",
+                init_path=Path("configs/portfolio_init.yaml"),
+                yes=False,
+                i_am_nam=False,
+            )
+    finally:
+        monkey.undo()
+
+
+def test_insert_sim_order_refuses_explicit_order_id() -> None:
+    with pytest.raises(ValueError, match="explicit order_id"):
+        # Connection unused before the guard.
+        repos.insert_sim_order(None, {"order_id": 33, "symbol": "VIC"})  # type: ignore[arg-type]
 
 
 def test_portfolio_reset_refuses_without_yes_and_applies_with_yes() -> None:
+    _require_non_dev_db()
     try:
         eng = make_engine()
         with eng.connect() as c:
@@ -26,12 +78,49 @@ def test_portfolio_reset_refuses_without_yes_and_applies_with_yes() -> None:
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"db unavailable: {exc}")
 
-    path = Path("configs/portfolio_init.yaml")
+    path = Path("configs") / "portfolio_init.yaml"
     if not path.is_file():
         pytest.skip("portfolio_init.yaml missing")
 
     with eng.begin() as conn:
-        pid, code = repos.ensure_sim_portfolio(conn, path)
+        # Scratch portfolio — never sim_default.
+        conn.execute(
+            text("DELETE FROM risk.portfolio_snapshot WHERE portfolio_id IN "
+                 "(SELECT portfolio_id FROM risk.portfolio WHERE code = :c)"),
+            {"c": SCRATCH_CODE},
+        )
+        conn.execute(
+            text(
+                "DELETE FROM exec.sim_fill f USING exec.sim_order o "
+                "WHERE f.order_id = o.order_id AND o.portfolio_id IN "
+                "(SELECT portfolio_id FROM risk.portfolio WHERE code = :c)"
+            ),
+            {"c": SCRATCH_CODE},
+        )
+        conn.execute(
+            text(
+                "DELETE FROM exec.sim_order WHERE portfolio_id IN "
+                "(SELECT portfolio_id FROM risk.portfolio WHERE code = :c)"
+            ),
+            {"c": SCRATCH_CODE},
+        )
+        conn.execute(
+            text("DELETE FROM risk.position WHERE portfolio_id IN "
+                 "(SELECT portfolio_id FROM risk.portfolio WHERE code = :c)"),
+            {"c": SCRATCH_CODE},
+        )
+        conn.execute(
+            text("DELETE FROM risk.portfolio WHERE code = :c"), {"c": SCRATCH_CODE}
+        )
+        pid = int(
+            conn.execute(
+                text(
+                    "INSERT INTO risk.portfolio (code, name, cash_vnd) "
+                    "VALUES (:c, 'scratch reset ut', 1) RETURNING portfolio_id"
+                ),
+                {"c": SCRATCH_CODE},
+            ).scalar_one()
+        )
         repos.ensure_instrument(conn, "VIC", "HOSE", "EQUITY")
         ts = datetime(2026, 11, 16, 13, 4, tzinfo=HCM)
         user_oid = repos.insert_sim_order(
@@ -86,11 +175,6 @@ def test_portfolio_reset_refuses_without_yes_and_applies_with_yes() -> None:
                 "reserve_qty": None,
             },
         )
-        # dirty cash so reset is observable
-        conn.execute(
-            text("UPDATE risk.portfolio SET cash_vnd = 1 WHERE portfolio_id = :p"),
-            {"p": pid},
-        )
         repos.insert_portfolio_snapshot(
             conn,
             {
@@ -104,9 +188,16 @@ def test_portfolio_reset_refuses_without_yes_and_applies_with_yes() -> None:
                 "details": "{}",
             },
         )
+        seq_before = int(
+            conn.execute(
+                text(
+                    "SELECT last_value FROM exec.sim_order_order_id_seq"
+                )
+            ).scalar_one()
+        )
 
     # without --yes → refuse
-    rc = reset_main(["--portfolio", code])
+    rc = reset_main(["--portfolio", SCRATCH_CODE, "--init", str(path)])
     assert rc == 3
     with eng.connect() as conn:
         assert repos.load_sim_order(conn, user_oid) is not None
@@ -116,7 +207,7 @@ def test_portfolio_reset_refuses_without_yes_and_applies_with_yes() -> None:
         ).scalar()
         assert Decimal(str(cash)) == Decimal("1")
 
-    rc = reset_main(["--portfolio", code, "--yes"])
+    rc = reset_main(["--portfolio", SCRATCH_CODE, "--init", str(path), "--yes"])
     assert rc == 0
     with eng.connect() as conn:
         assert repos.load_sim_order(conn, user_oid) is None
@@ -140,3 +231,9 @@ def test_portfolio_reset_refuses_without_yes_and_applies_with_yes() -> None:
             {"p": pid},
         ).scalar()
         assert int(n_pos or 0) >= 3
+        seq_after = int(
+            conn.execute(text("SELECT last_value FROM exec.sim_order_order_id_seq")).scalar_one()
+        )
+        # Sequence must never rewind.
+        assert seq_after >= seq_before
+        assert seq_after >= research_oid

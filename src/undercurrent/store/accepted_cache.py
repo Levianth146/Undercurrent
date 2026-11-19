@@ -297,10 +297,15 @@ def _coerce_construct_fields(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _load_model(cls: Any, raw: dict[str, Any] | None) -> Any:
-    """Rebuild snapshot via model_construct — cache rows were validated at write time."""
+    """Rebuild snapshot with the same validators as the bronze/decode path.
+
+    Cache rows were validated at write time, but model_construct skips Decimal /
+    default / tz coercion that model_validate applies — that can drift Module A/B
+    hashes. Always re-validate after reversing the JSON dump coercions.
+    """
     if not raw:
         return None
-    return cls.model_construct(**_coerce_construct_fields(dict(raw)))
+    return cls.model_validate(_coerce_construct_fields(dict(raw)))
 
 
 def iter_accepted_frame_dicts_from_bronze(
