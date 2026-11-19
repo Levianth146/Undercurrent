@@ -128,7 +128,12 @@ def build_tca(
         "open_loop_bias_note": OPEN_LOOP_BIAS_NOTE,
         "bronze_refs": list(refs),
     }
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    # Content hash: strip run-scoped keys if ever injected; payload has none today.
+    from undercurrent.common.content_hash import norm_content
+
+    raw = json.dumps(
+        norm_content(payload), sort_keys=True, separators=(",", ":")
+    ).encode()
     tca_hash = hashlib.sha256(raw).hexdigest()
     return TCAReport(
         P_dec=p_dec,

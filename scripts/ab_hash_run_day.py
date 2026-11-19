@@ -17,6 +17,11 @@ def main() -> int:
     p.add_argument("--date", required=True)
     p.add_argument("--git-sha", default="ced1fdd4ba1d")
     p.add_argument("--source", choices=["bronze", "cache"], default="bronze")
+    p.add_argument(
+        "--results",
+        default="reports/perf/_ab_hash_v2_results.json",
+        help="JSON results path",
+    )
     args = p.parse_args()
 
     cache = Path("cache/accepted") / args.date
@@ -83,9 +88,17 @@ raise SystemExit(em.main([
         row["metrics_alerts_hash"] = m.group(2)
         row["book_events_alerts_hash"] = m.group(3)
 
-    path = Path("reports/perf/_ab_hash_results.json")
+    path = Path(args.results)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
-    data = [r for r in data if not (r["date"] == args.date and r["source"] == args.source)]
+    data = [
+        r
+        for r in data
+        if not (
+            r["date"] == args.date
+            and r["source"] == args.source
+            and r.get("git") == row["git"]
+        )
+    ]
     data.append(row)
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     print(json.dumps(row, indent=2))

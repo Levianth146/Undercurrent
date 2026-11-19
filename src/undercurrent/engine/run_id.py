@@ -35,12 +35,20 @@ def make_run_id(*, mode: str, session_date: str, git: str, cfg_hash: str) -> str
 
 
 def bars_hash(rows: list[dict[str, object]]) -> str:
-    """Canonical SHA-256 over ordered bar dicts."""
+    """Canonical SHA-256 over ordered bar dicts.
+
+    Omits run-scoped keys (run_id, git, created_at, serial ids); keeps config_hash.
+    Serialization of remaining fields is unchanged (``!r``) so existing bar locks
+    stay stable when no run-scoped keys are present.
+    """
+    from undercurrent.common.content_hash import is_run_scoped_key
+
     h = hashlib.sha256()
     for row in rows:
-        # stable key order
         parts = []
         for k in sorted(row.keys()):
+            if is_run_scoped_key(k):
+                continue
             parts.append(f"{k}={row[k]!r}")
         h.update(("|".join(parts) + "\n").encode())
     return "sha256:" + h.hexdigest()
