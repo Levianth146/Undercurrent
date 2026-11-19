@@ -114,6 +114,27 @@ def _parse_hhmm(s: str) -> time:
     return time(int(hh), int(mm))
 
 
+# Parsed once per config object — session_phase_at is on the engine hot path.
+_PHASE_CACHE: dict[int, tuple[frozenset[date], dict[str, list[tuple[str, time, time]]]]] = {}
+
+
+def _phase_tables(
+    cfg: dict[str, Any],
+) -> tuple[frozenset[date], dict[str, list[tuple[str, time, time]]]]:
+    key = id(cfg)
+    hit = _PHASE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    holidays = frozenset(date.fromisoformat(str(h)) for h in (cfg.get("holidays") or []))
+    tables: dict[str, list[tuple[str, time, time]]] = {}
+    for mkt, rows in (cfg.get("sessions") or {}).items():
+        tables[str(mkt).upper()] = [
+            (str(row[0]), _parse_hhmm(row[1]), _parse_hhmm(row[2])) for row in rows
+        ]
+    _PHASE_CACHE[key] = (holidays, tables)
+    return _PHASE_CACHE[key]
+
+
 def session_phase_at(
     market: str,
     ts: datetime,
@@ -123,22 +144,19 @@ def session_phase_at(
     """Clock-based phase for a market (HOSE/HNX/FUTURE/…). None on holiday/non-match."""
     cfg = _cfg(config)
     local = ts.astimezone(HCM) if ts.tzinfo else ts.replace(tzinfo=HCM)
-    d = local.date()
-    holidays = {date.fromisoformat(str(h)) for h in (cfg.get("holidays") or [])}
-    if d in holidays:
+    holidays, tables = _phase_tables(cfg)
+    if local.date() in holidays:
         return None
     key = market.upper()
     if key == "FU":
         key = "FUTURE"
-    sessions = (cfg.get("sessions") or {}).get(key)
+    sessions = tables.get(key)
     if not sessions:
         return None
     t = local.time()
-    for row in sessions:
-        phase, start_s, end_s = row[0], row[1], row[2]
-        start, end = _parse_hhmm(start_s), _parse_hhmm(end_s)
+    for phase, start, end in sessions:
         if start <= t < end:
-            return str(phase)
+            return phase
     return "CLOSED"
 
 

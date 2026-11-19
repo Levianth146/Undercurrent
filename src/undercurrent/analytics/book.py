@@ -762,11 +762,20 @@ class WallRegistry:
     cancel_touch_ask: int = 0
     _armed_logged: set[tuple[BookSide, float]] = field(default_factory=set)
     _cancel_logged: set[tuple[BookSide, float]] = field(default_factory=set)
+    # Cached pctile of baseline (sorting 2k floats every snapshot dominated the hot path).
+    # Refresh every N reservoir updates; lag ≪ sample for pct90 stability.
+    _wall_qty_min_cache: float | None = None
+    _wall_qty_updates: int = 0
 
     def _wall_qty_min(self) -> float | None:
-        if len(self.level_size_baseline) < self.params.level_size_min_points:
+        n = len(self.level_size_baseline)
+        if n < self.params.level_size_min_points:
             return None
-        return _percentile_threshold(self.level_size_baseline, self.params.wall_size_pct)
+        if self._wall_qty_min_cache is not None:
+            return self._wall_qty_min_cache
+        val = _percentile_threshold(self.level_size_baseline, self.params.wall_size_pct)
+        self._wall_qty_min_cache = val
+        return val
 
     def ingest_level_sizes(self, values: Sequence[float], *, rng_seed: int = 0) -> None:
         """Append / reservoir-sample level qtys (same-session cold-start)."""
@@ -777,6 +786,11 @@ class WallRegistry:
             max_n=self.params.level_size_sample_cap,
             rng_seed=rng_seed,
         )
+        self._wall_qty_updates += 1
+        n = len(self.level_size_baseline)
+        # Refresh while warming under min_points; then every 32 reservoir updates.
+        if n < self.params.level_size_min_points or self._wall_qty_updates % 32 == 0:
+            self._wall_qty_min_cache = None
 
     def note_cancel_touch(self, side: BookSide, price: float) -> None:
         key = (side, price)

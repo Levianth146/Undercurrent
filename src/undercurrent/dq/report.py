@@ -35,12 +35,33 @@ def _percentile(xs: list[float], p: float) -> float | None:
     return ys[f] * (c - k) + ys[c] * (k - f)
 
 
-def _latest_run_id(conn: Any, d: date) -> str | None:
+def _latest_ingest_run_id(conn: Any, d: date) -> str | None:
+    """Prefer the run that owns PIPELINE_STATS (ingest), not a later engine run.
+
+    Engine inserts FOREIGN_SEED_LATE under REPLAY-* after ingest; taking the
+    absolute latest run_id made coverage counters look like frames_seen=0.
+    """
+    rid = conn.execute(
+        text(
+            """
+            SELECT run_id FROM ops.dq_issue
+            WHERE session_date = :d
+              AND issue_type = 'PIPELINE_STATS'
+              AND run_id IS NOT NULL
+            ORDER BY detected_at DESC NULLS LAST, issue_id DESC
+            LIMIT 1
+            """
+        ),
+        {"d": d},
+    ).scalar()
+    if rid is not None:
+        return str(rid)
     rid = conn.execute(
         text(
             """
             SELECT run_id FROM ops.dq_issue
             WHERE session_date = :d AND run_id IS NOT NULL
+              AND run_id LIKE 'INGEST-%'
             ORDER BY detected_at DESC NULLS LAST, issue_id DESC
             LIMIT 1
             """
@@ -48,6 +69,10 @@ def _latest_run_id(conn: Any, d: date) -> str | None:
         {"d": d},
     ).scalar()
     return str(rid) if rid is not None else None
+
+
+def _latest_run_id(conn: Any, d: date) -> str | None:
+    return _latest_ingest_run_id(conn, d)
 
 
 def _in_cont(ts: datetime) -> bool:

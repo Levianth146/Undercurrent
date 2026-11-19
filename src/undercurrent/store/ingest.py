@@ -52,30 +52,44 @@ def run_ingest(
 ) -> tuple[int, IngestState, list[Issue], StageTimer]:
     """F002 ingest = shared pipeline with bars disabled."""
     timer = StageTimer(enabled=profile)
-    code, state, issues = run_pipeline(
-        session_date=session_date,
-        bronze_root=bronze_root,
-        provider=provider,
-        dry_run=dry_run,
-        run_id=run_id,
-        bars_enabled=False,
-        profile=timer,
+    cache_writer = None
+    tee_cache = (
+        write_cache
+        and not dry_run
+        and provider.upper() in {"ALL", "NEO"}
     )
-    if write_cache and code == 0 and not dry_run and provider.upper() in {"ALL", "NEO"}:
-        try:
-            from undercurrent.store.accepted_cache import (
-                is_cache_valid,
-                write_accepted_cache_from_bronze,
-            )
+    if tee_cache:
+        from undercurrent.store.accepted_cache import (
+            AcceptedCacheWriter,
+            is_cache_valid,
+        )
 
-            if not is_cache_valid(bronze_root, session_date, provider="NEO"):
-                t = StageTimer(enabled=True)
-                t.begin("cache_write")
-                write_accepted_cache_from_bronze(bronze_root, session_date)
-                t.end()
-                timer.add("cache_write", t.stages.get("cache_write", 0.0))
-        except Exception as exc:  # noqa: BLE001
-            print(f"accepted_cache warning: {exc}", file=sys.stderr)
+        if is_cache_valid(bronze_root, session_date, provider="NEO"):
+            tee_cache = False
+        else:
+            cache_writer = AcceptedCacheWriter(
+                session_date, bronze_root=bronze_root, provider="NEO"
+            )
+    try:
+        code, state, issues = run_pipeline(
+            session_date=session_date,
+            bronze_root=bronze_root,
+            provider=provider,
+            dry_run=dry_run,
+            run_id=run_id,
+            bars_enabled=False,
+            cache_writer=cache_writer,
+            profile=timer,
+        )
+    finally:
+        if cache_writer is not None:
+            try:
+                # Row-group dump cost is attributed under accept; close flushes tail.
+                path = cache_writer.close()
+                if path is not None and timer.enabled:
+                    timer.add("cache_write", 0.0)  # marker: teed in accept
+            except Exception as exc:  # noqa: BLE001
+                print(f"accepted_cache warning: {exc}", file=sys.stderr)
     if code == 0 and not dry_run:
         try:
             from undercurrent.ops.audit import write_audit

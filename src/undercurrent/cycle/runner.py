@@ -19,6 +19,7 @@ from undercurrent.store.db import make_engine
 
 Stage = Literal["ssi", "ingest", "engine"]
 Decision = Literal["NEW", "FINGERPRINT_CHANGED", "CLEAN"]
+_STAGES: tuple[Stage, ...] = ("ssi", "ingest", "engine")
 
 
 def _daterange(start: date, end: date) -> list[date]:
@@ -40,6 +41,63 @@ def _decide(stored_fp: str | None, current_fp: str, *, force: bool) -> Decision:
     return "CLEAN"
 
 
+def _default_from_date(through: date, bronze_root: Path) -> date:
+    """Earliest tracked/bronze date ≤ through (so dry-run prints the full history)."""
+    candidates: list[date] = []
+    try:
+        eng = make_engine()
+        with eng.connect() as conn:
+            from sqlalchemy import text
+
+            row = conn.execute(
+                text("SELECT MIN(session_date) FROM ops.stage_run WHERE session_date <= :t"),
+                {"t": through},
+            ).scalar()
+            if row is not None:
+                candidates.append(row if isinstance(row, date) else date.fromisoformat(str(row)))
+    except Exception:  # noqa: BLE001
+        pass
+    if bronze_root.is_dir():
+        for p in bronze_root.iterdir():
+            if p.is_dir():
+                try:
+                    d = date.fromisoformat(p.name)
+                except ValueError:
+                    continue
+                if d <= through:
+                    candidates.append(d)
+    return min(candidates) if candidates else through
+
+
+def _engine_fp(conn: Any, *, d: date, bronze_root: Path) -> str:
+    from undercurrent.bars.grid import read_conn_universe
+
+    settings = get_settings()
+    analytics = Path(settings.analytics_config)
+    market_rules = Path(settings.market_rules_config)
+    detail = read_conn_universe(bronze_root, d.isoformat())
+    eqs = [str(x).upper() for x in (detail or {}).get("equities") or []]
+    return engine_fingerprint(
+        conn,
+        session_date=d,
+        bronze_root=bronze_root,
+        analytics_path=analytics,
+        market_rules_path=market_rules,
+        equity_symbols=eqs,
+    )
+
+
+def _fingerprint_for(
+    conn: Any, *, d: date, stage: Stage, bronze_root: Path
+) -> str:
+    ds = d.isoformat()
+    if stage == "ssi":
+        return ssi_fingerprint(bronze_root, ds)
+    if stage == "ingest":
+        return ingest_fingerprint(bronze_root, ds, provider="all")
+    return _engine_fp(conn, d=d, bronze_root=bronze_root)
+
+
 def plan_cycle(
     *,
     through: date,
@@ -47,92 +105,73 @@ def plan_cycle(
     bronze_root: Path,
     force: bool = False,
 ) -> list[tuple[date, Stage, Decision, str]]:
-    """Return (date, stage, decision, fingerprint) in run order."""
-    settings = get_settings()
-    start = from_date or through
+    """Return (date, stage, decision, fingerprint) in run order.
+
+    Engine fingerprints are computed only after earlier stages in the plan for
+    that date (caller must recompute post-run when executing).
+    """
+    start = from_date or _default_from_date(through, bronze_root)
     dates = _daterange(start, through)
     eng = make_engine()
-    analytics = Path(settings.analytics_config)
-    market_rules = Path(settings.market_rules_config)
     plan: list[tuple[date, Stage, Decision, str]] = []
-    # Dirtiness propagates forward through ledger_state_hash: once an engine
-    # stage is dirty, later dates' engine fingerprints typically change too
-    # because opening ledger depends on prior fills. We still compute each fp.
     with eng.connect() as conn:
         for d in dates:
-            ds = d.isoformat()
-            # ssi
-            ssi_fp = ssi_fingerprint(bronze_root, ds)
-            row = get_stage_run(conn, session_date=d, stage="ssi")
-            ssi_dec = _decide(
-                row["input_fingerprint"] if row else None, ssi_fp, force=force
-            )
-            plan.append((d, "ssi", ssi_dec, ssi_fp))
-            # ingest
-            ing_fp = ingest_fingerprint(bronze_root, ds, provider="all")
-            row = get_stage_run(conn, session_date=d, stage="ingest")
-            plan.append(
-                (
-                    d,
-                    "ingest",
-                    _decide(row["input_fingerprint"] if row else None, ing_fp, force=force),
-                    ing_fp,
+            for stage in _STAGES:
+                fp = _fingerprint_for(conn, d=d, stage=stage, bronze_root=bronze_root)
+                row = get_stage_run(conn, session_date=d, stage=stage)
+                plan.append(
+                    (
+                        d,
+                        stage,
+                        _decide(
+                            row["input_fingerprint"] if row else None, fp, force=force
+                        ),
+                        fp,
+                    )
                 )
-            )
-            # engine
-            from undercurrent.bars.grid import read_conn_universe
-
-            detail = read_conn_universe(bronze_root, ds)
-            eqs = [str(x).upper() for x in (detail or {}).get("equities") or []]
-            eng_fp = engine_fingerprint(
-                conn,
-                session_date=d,
-                bronze_root=bronze_root,
-                analytics_path=analytics,
-                market_rules_path=market_rules,
-                equity_symbols=eqs,
-            )
-            row = get_stage_run(conn, session_date=d, stage="engine")
-            plan.append(
-                (
-                    d,
-                    "engine",
-                    _decide(row["input_fingerprint"] if row else None, eng_fp, force=force),
-                    eng_fp,
-                )
-            )
     return plan
 
 
 def _run_ssi(session_date: str, bronze_root: Path) -> dict[str, Any]:
     # SSI stage is a no-op placeholder when bronze SSI files already present
     # (collector/backfill is out of band). Fingerprint still tracked.
-    n = len(list((bronze_root / session_date / "SSI").glob("*"))) if (
-        bronze_root / session_date / "SSI"
-    ).is_dir() else 0
+    n = (
+        len(list((bronze_root / session_date / "SSI").glob("*")))
+        if (bronze_root / session_date / "SSI").is_dir()
+        else 0
+    )
     return {"ssi_files": n}
 
 
-def _run_ingest(session_date: str, bronze_root: Path) -> dict[str, Any]:
+def _run_ingest(session_date: str, bronze_root: Path, *, profile: bool = False) -> dict[str, Any]:
     from undercurrent.store.ingest import run_ingest
 
-    code, state, _issues, _timer = run_ingest(
+    code, state, _issues, timer = run_ingest(
         session_date=session_date,
         bronze_root=bronze_root,
         provider="all",
         dry_run=False,
         write_cache=True,
+        profile=profile,
     )
     if code != 0:
         raise RuntimeError(f"ingest failed code={code}")
-    return {
+    out: dict[str, Any] = {
         "frames": state.frames_seen,
         "silver_written": state.silver_written,
         "peak_rss_mb": state.peak_rss_mb,
+        "malformed_decode": state.malformed_decode,
+        "stale_regress": state.stale_regress,
+        "suppressed_identical": state.suppressed_identical,
     }
+    if profile and timer.enabled:
+        out["profile"] = {k: round(v, 3) for k, v in timer.stages.items()}
+    return out
 
 
-def _run_engine(session_date: str, bronze_root: Path) -> dict[str, Any]:
+def _run_engine(
+    session_date: str, bronze_root: Path, *, profile: bool = False
+) -> dict[str, Any]:
     import io
     from contextlib import redirect_stderr, redirect_stdout
 
@@ -140,22 +179,28 @@ def _run_engine(session_date: str, bronze_root: Path) -> dict[str, Any]:
 
     buf = io.StringIO()
     err = io.StringIO()
+    argv = [
+        "--date",
+        session_date,
+        "--mode",
+        "REPLAY",
+        "--bronze-root",
+        str(bronze_root),
+    ]
+    if profile:
+        argv.append("--profile")
     with redirect_stdout(buf), redirect_stderr(err):
         try:
-            engine_main(
-                [
-                    "--date",
-                    session_date,
-                    "--mode",
-                    "REPLAY",
-                    "--bronze-root",
-                    str(bronze_root),
-                ]
-            )
+            engine_main(argv)
         except SystemExit as e:
             if int(e.code or 0) not in (0, None):
                 raise RuntimeError(f"engine exit {e.code}: {err.getvalue()[-500:]}") from e
     out = buf.getvalue()
+    # Always show engine stdout when profiling (cycle otherwise swallows it).
+    if profile:
+        print(out, end="")
+        if err.getvalue():
+            print(err.getvalue(), end="", file=sys.stderr)
     hashes: dict[str, str] = {}
     for key in (
         "bars_hash",
@@ -169,6 +214,9 @@ def _run_engine(session_date: str, bronze_root: Path) -> dict[str, Any]:
                 for part in line.split():
                     if part.startswith(f"{key}="):
                         hashes[key] = part.split("=", 1)[1]
+    for line in out.splitlines():
+        if line.startswith("profile_engine "):
+            hashes["profile_line"] = line
     return hashes
 
 
@@ -179,80 +227,106 @@ def run_cycle(
     bronze_root: Path,
     force: bool = False,
     dry_run: bool = False,
+    profile: bool = False,
 ) -> list[tuple[date, Stage, Decision]]:
+    """Execute (or dry-run) the cycle.
+
+    Fingerprints for each stage are computed at decision time. After a successful
+    run the fingerprint is **recomputed** and that post-run value is what we
+    store — so a following dry-run is CLEAN. Engine fps are only computed after
+    ssi/ingest for that date have finished (sequential per-date loop).
+    """
     from undercurrent.ops.audit import write_audit
     from undercurrent.ops.stage_run import fail_running_stage_runs
 
-    plan = plan_cycle(
-        through=through, from_date=from_date, bronze_root=bronze_root, force=force
-    )
+    start = from_date or _default_from_date(through, bronze_root)
+    dates = _daterange(start, through)
     results: list[tuple[date, Stage, Decision]] = []
     eng = make_engine()
     with eng.begin() as conn:
         fail_running_stage_runs(conn)
-    for d, stage, decision, fp in plan:
-        results.append((d, stage, decision))
-        line = f"{d.isoformat()} | {stage} | {decision}"
-        print(line)
-        if dry_run or decision == "CLEAN":
-            continue
-        started = datetime.now(UTC)
-        with eng.begin() as conn:
-            upsert_stage_run(
-                conn,
-                session_date=d,
-                stage=stage,
-                input_fingerprint=fp,
-                output_hashes={},
-                status="running",
-                started_at=started,
-                finished_at=None,
-            )
-        try:
-            if stage == "ssi":
-                out = _run_ssi(d.isoformat(), bronze_root)
-            elif stage == "ingest":
-                out = _run_ingest(d.isoformat(), bronze_root)
-            else:
-                out = _run_engine(d.isoformat(), bronze_root)
-            finished = datetime.now(UTC)
+
+    for d in dates:
+        for stage in _STAGES:
+            with eng.connect() as conn:
+                fp = _fingerprint_for(conn, d=d, stage=stage, bronze_root=bronze_root)
+                row = get_stage_run(conn, session_date=d, stage=stage)
+                decision = _decide(
+                    row["input_fingerprint"] if row else None, fp, force=force
+                )
+            results.append((d, stage, decision))
+            print(f"{d.isoformat()} | {stage} | {decision}")
+            if dry_run or decision == "CLEAN":
+                continue
+            started = datetime.now(UTC)
             with eng.begin() as conn:
                 upsert_stage_run(
                     conn,
                     session_date=d,
                     stage=stage,
                     input_fingerprint=fp,
-                    output_hashes=out,
-                    status="ok",
+                    output_hashes={},
+                    status="running",
                     started_at=started,
-                    finished_at=finished,
+                    finished_at=None,
                 )
-        except Exception as exc:  # noqa: BLE001
-            finished = datetime.now(UTC)
-            with eng.begin() as conn:
-                upsert_stage_run(
-                    conn,
-                    session_date=d,
-                    stage=stage,
-                    input_fingerprint=fp,
-                    output_hashes={"error": str(exc)},
-                    status="error",
-                    started_at=started,
-                    finished_at=finished,
-                )
-            print(f"ERROR {d} {stage}: {exc}", file=sys.stderr)
-            raise
-    # One CYCLE_RUN audit per invocation (ran vs skipped)
+            try:
+                if stage == "ssi":
+                    out = _run_ssi(d.isoformat(), bronze_root)
+                elif stage == "ingest":
+                    out = _run_ingest(d.isoformat(), bronze_root, profile=profile)
+                    # Same DQ report path as standalone ingest → dq-report
+                    try:
+                        from undercurrent.dq.report import write_report
+
+                        write_report(d.isoformat())
+                    except Exception as dq_exc:  # noqa: BLE001
+                        print(f"dq_report warning: {dq_exc}", file=sys.stderr)
+                else:
+                    out = _run_engine(d.isoformat(), bronze_root, profile=profile)
+                finished = datetime.now(UTC)
+                # Recompute AFTER upstream+this stage so dry-run matches stored fp.
+                with eng.begin() as conn:
+                    fp_after = _fingerprint_for(
+                        conn, d=d, stage=stage, bronze_root=bronze_root
+                    )
+                    upsert_stage_run(
+                        conn,
+                        session_date=d,
+                        stage=stage,
+                        input_fingerprint=fp_after,
+                        output_hashes=out,
+                        status="ok",
+                        started_at=started,
+                        finished_at=finished,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                finished = datetime.now(UTC)
+                with eng.begin() as conn:
+                    upsert_stage_run(
+                        conn,
+                        session_date=d,
+                        stage=stage,
+                        input_fingerprint=fp,
+                        output_hashes={"error": str(exc)},
+                        status="error",
+                        started_at=started,
+                        finished_at=finished,
+                    )
+                print(f"ERROR {d} {stage}: {exc}", file=sys.stderr)
+                raise
+
     try:
         with eng.begin() as conn:
             write_audit(
                 conn,
                 action="CYCLE_RUN",
                 entity="cycle",
-                entity_id=f"{(from_date or through).isoformat()}..{through.isoformat()}",
+                entity_id=f"{start.isoformat()}..{through.isoformat()}",
                 after_state={
                     "dry_run": dry_run,
                     "force": force,
+                    "profile": profile,
                     "stages": [
                         {
                             "date": d.isoformat(),
@@ -279,9 +353,15 @@ def dirty_hint_message(*, from_date: date, latest: date | None = None) -> str:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="undercurrent-cycle")
     p.add_argument("--through", required=True, help="YYYY-MM-DD inclusive end")
-    p.add_argument("--from", dest="from_date", default=None, help="YYYY-MM-DD start")
+    p.add_argument(
+        "--from",
+        dest="from_date",
+        default=None,
+        help="YYYY-MM-DD start (default: earliest stage_run/bronze ≤ through)",
+    )
     p.add_argument("--force", action="store_true")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--profile", action="store_true", help="Pass --profile to ingest/engine")
     p.add_argument("--bronze-root", default=None)
     args = p.parse_args(argv)
     settings = get_settings()
@@ -294,5 +374,10 @@ def main(argv: list[str] | None = None) -> int:
         bronze_root=root,
         force=bool(args.force),
         dry_run=bool(args.dry_run),
+        profile=bool(args.profile),
     )
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

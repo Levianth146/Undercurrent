@@ -247,9 +247,14 @@ def run_pipeline(
     bars_enabled: bool = False,
     records: Iterator[BronzeRecord] | None = None,
     on_accepted: BarHandler | None = None,
+    cache_writer: Any | None = None,
     profile: StageTimer | None = None,
 ) -> tuple[int, IngestState, list[Issue]]:
-    """Shared silver pipeline. ``bars_enabled`` reserves the bar path (US2+)."""
+    """Shared silver pipeline. ``bars_enabled`` reserves the bar path (US2+).
+
+    When ``cache_writer`` is set (AcceptedCacheWriter), accepted NEO frames are
+    teed into the parquet cache in the same decode pass — no second bronze walk.
+    """
     _ = bars_enabled  # wired in US2 bar builder tasks
     timer = profile or StageTimer(enabled=False)
     run_id = run_id or f"INGEST-{session_date}-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
@@ -293,25 +298,41 @@ def run_pipeline(
                 accepted = len(quotes) > before_q or len(futures) > before_fu
                 if accepted:
                     timer.add("accept", 0.0)  # accept work is inside decode/map
-                if on_accepted is not None and accepted:
-                    # Pass only snapshots produced by THIS frame (not batch lists)
+                if accepted and (on_accepted is not None or cache_writer is not None):
+                    quote = quotes[-1] if len(quotes) > before_q else None
+                    foreign = foreigns[-1] if len(foreigns) > before_fo else None
+                    future = futures[-1] if len(futures) > before_fu else None
                     phase = None
-                    if len(quotes) > before_q:
-                        phase = getattr(quotes[-1], "phase", None)
-                    elif len(futures) > before_fu:
+                    if quote is not None:
+                        phase = getattr(quote, "phase", None)
+                    elif future is not None:
                         # Futures phase from FU marketSession as-of (same as mapper path)
                         phase = effective_phase(
                             market="FU", ts=rec.recv_ts, state=state
                         )
                     t1 = time.perf_counter()
-                    on_accepted(
-                        rec=rec,
-                        state=state,
-                        quote=quotes[-1] if len(quotes) > before_q else None,
-                        foreign=foreigns[-1] if len(foreigns) > before_fo else None,
-                        future=futures[-1] if len(futures) > before_fu else None,
-                        phase=phase,
-                    )
+                    if on_accepted is not None:
+                        on_accepted(
+                            rec=rec,
+                            state=state,
+                            quote=quote,
+                            foreign=foreign,
+                            future=future,
+                            phase=phase,
+                        )
+                    if cache_writer is not None:
+                        from undercurrent.store.accepted_cache import (
+                            accepted_frame_dict_from_snapshots,
+                        )
+
+                        cache_writer.write_frame(
+                            accepted_frame_dict_from_snapshots(
+                                rec=rec,
+                                quote=quote,
+                                foreign=foreign,
+                                future=future,
+                            )
+                        )
                     timer.add("accept", time.perf_counter() - t1)
             elif isinstance(rec.payload, dict) and (
                 "rest" in rec.topic.lower() or rec.topic == "rest_snapshot"

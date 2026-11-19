@@ -542,7 +542,13 @@ def replace_book_events_for_config(
     run_id: str,
     rows: Sequence[dict[str, Any]],
 ) -> int:
-    """Delete book_event for (session_date, config_hash, run_id) then insert."""
+    """Delete book_event for (session_date, config_hash) then insert.
+
+    Replace scope is (session_date, config_hash) — same as bar/metric/alert.
+    ``run_id`` is stamped on the new rows only (not part of the DELETE key).
+    Bug introduced in 19e240b scoped DELETE by run_id too, so every engine run
+    appended a full copy.
+    """
     import json
 
     from undercurrent.store.copy_insert import copy_book_events
@@ -551,9 +557,9 @@ def replace_book_events_for_config(
     conn.execute(
         text(
             "DELETE FROM analytics.book_event WHERE session_date = :d "
-            "AND config_hash = :h AND run_id = :r"
+            "AND config_hash = :h"
         ),
-        {"d": session_date, "h": config_hash, "r": run_id},
+        {"d": session_date, "h": config_hash},
     )
     if not rows:
         return 0

@@ -778,7 +778,7 @@ def run_engine(args: argparse.Namespace) -> int:
         from undercurrent.dq.state import IngestState
 
         state = IngestState()
-        timer.begin("bronze_read")  # cache read
+        timer.begin("cache_read")
         for recv_ts, quote, foreign, future in iter_accepted_snapshots(args.date):
             state.note_frame()
             try:
@@ -786,7 +786,7 @@ def run_engine(args: argparse.Namespace) -> int:
             except ValueError:
                 pass
             on_accepted(quote=quote, foreign=foreign, future=future)
-        timer.end("bronze_read")
+        timer.end("cache_read")
         timer.add("decode", 0.0)
         timer.add("accept", 0.0)
         print(f"engine_source=accepted_cache frames={state.frames_seen}")

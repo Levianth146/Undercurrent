@@ -38,33 +38,10 @@ RUN = "REPLAY-2026-11-16-test-f006"
 def test_vic_integrity_from_latest_engine_run(db_engine: Engine) -> None:
     pull_ts = datetime(2026, 11, 16, 13, 4, 37, 900000, tzinfo=HCM)
     as_of = datetime(2026, 11, 16, 13, 4, 38, tzinfo=HCM)
-    # Persist like engine: book_event for this run + ENGINE_RUN audit
+    # Persist like engine: replace scope is (session_date, config_hash) — a later
+    # write fully replaces the prior run's rows. ENGINE_RUN audit names the run_id
+    # stamped on the surviving rows.
     with db_engine.begin() as conn:
-        replace_book_events_for_config(
-            conn,
-            session_date=SESSION,
-            config_hash=CFG,
-            run_id=RUN,
-            rows=[
-                {
-                    "ts": pull_ts,
-                    "symbol": "VIC",
-                    "kind": "PULL",
-                    "side": "ASK",
-                    "price": Decimal("248300"),
-                    "qty": 6900,
-                    "details": {
-                        "event_note": 2464,
-                        "net_cancel": 6700,
-                        "qty_vnd": 1713270000.0,
-                    },
-                    "session_date": SESSION,
-                    "config_hash": CFG,
-                    "run_id": RUN,
-                }
-            ],
-        )
-        # Older run must be ignored
         replace_book_events_for_config(
             conn,
             session_date=SESSION,
@@ -96,7 +73,31 @@ def test_vic_integrity_from_latest_engine_run(db_engine: Engine) -> None:
             },
         )
     with db_engine.begin() as conn:
-        # Separate commit so log_id / ts ordering prefers the latest run
+        # Latest engine write replaces all rows for this config_hash
+        replace_book_events_for_config(
+            conn,
+            session_date=SESSION,
+            config_hash=CFG,
+            run_id=RUN,
+            rows=[
+                {
+                    "ts": pull_ts,
+                    "symbol": "VIC",
+                    "kind": "PULL",
+                    "side": "ASK",
+                    "price": Decimal("248300"),
+                    "qty": 6900,
+                    "details": {
+                        "event_note": 2464,
+                        "net_cancel": 6700,
+                        "qty_vnd": 1713270000.0,
+                    },
+                    "session_date": SESSION,
+                    "config_hash": CFG,
+                    "run_id": RUN,
+                }
+            ],
+        )
         append_engine_run_audit(
             conn,
             session_date="2026-11-16",

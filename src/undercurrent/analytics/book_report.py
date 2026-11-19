@@ -176,8 +176,14 @@ def render_markdown(
         lines.append("| Mã | Thin | τ median | AMBIGUOUS_EXEC | Pulls |")
         lines.append("|---|---|---|---|---|")
         for r in day_rows:
+            tau = r.get("tau_med")
+            if tau is None:
+                tau_s = "None"
+            else:
+                # F006: τ median 2 dp (avoid 7.859785000000001 float noise)
+                tau_s = f"{round(float(tau), 2):.2f}"
             lines.append(
-                f"| {r.get('symbol')} | {r.get('thin')} | {r.get('tau_med')} | "
+                f"| {r.get('symbol')} | {r.get('thin')} | {tau_s} | "
                 f"{r.get('ambiguous')} | {r.get('pulls')} |"
             )
     else:
@@ -311,7 +317,8 @@ def build_payload(
         if m.get("name") == "B.thin_book" and m.get("value"):
             row["thin"] = max(row["thin"], int(float(m["value"])))
         if m.get("name") in ("B.tau_rec_bid", "B.tau_rec_ask") and m.get("value") is not None:
-            row["tau_med"] = m["value"]
+            # F006: store τ at 2 dp for report payload (md + json)
+            row["tau_med"] = round(float(m["value"]), 2)
     for e in pulls:
         sym = str(e.get("symbol"))
         row = by_sym.setdefault(

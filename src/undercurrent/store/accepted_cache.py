@@ -10,6 +10,7 @@ import hashlib
 import json
 import resource
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -123,6 +124,141 @@ def _flush_row_group(
     payload_json.clear()
 
 
+class AcceptedCacheWriter:
+    """Incremental ParquetWriter for tee-from-ingest (single decode pass).
+
+    Lazily opens the writer on the first ``write_frame`` so a no-op pipeline
+    (missing bronze) does not leave an empty parquet behind.
+    """
+
+    def __init__(
+        self,
+        session_date: str,
+        *,
+        bronze_root: Path,
+        provider: str = "NEO",
+        row_group_size: int = ROW_GROUP_SIZE,
+    ) -> None:
+        self.session_date = session_date
+        self.bronze_root = bronze_root
+        self.provider = provider.upper()
+        self.row_group_size = row_group_size
+        self.key = cache_key(bronze_root, session_date, provider=self.provider)
+        self.path = cache_parquet_path(session_date)
+        self._recv_ts: list[Any] = []
+        self._seq: list[int] = []
+        self._topic: list[str] = []
+        self._prov: list[str] = []
+        self._symbol: list[str | None] = []
+        self._kind: list[str] = []
+        self._payload_json: list[bytes] = []
+        self.n_frames = 0
+        self._writer: Any | None = None
+        self._closed = False
+
+    def _ensure_writer(self) -> Any:
+        if self._writer is None:
+            import pyarrow.parquet as pq
+
+            out_dir = cache_dir(self.session_date)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            self._writer = pq.ParquetWriter(self.path, _schema(), compression="zstd")
+        return self._writer
+
+    def write_frame(self, frame: dict[str, Any]) -> None:
+        if self._closed:
+            raise RuntimeError("AcceptedCacheWriter already closed")
+        self._ensure_writer()
+        self._recv_ts.append(frame["recv_ts"])
+        self._seq.append(int(frame["seq"]))
+        self._topic.append(str(frame["topic"]))
+        self._prov.append(str(frame["provider"]))
+        self._symbol.append(frame.get("symbol"))
+        self._kind.append(str(frame["kind"]))
+        self._payload_json.append(frame["payload_json"])
+        self.n_frames += 1
+        if len(self._recv_ts) >= self.row_group_size:
+            _flush_row_group(
+                self._writer,
+                recv_ts=self._recv_ts,
+                seq=self._seq,
+                topic=self._topic,
+                provider=self._prov,
+                symbol=self._symbol,
+                kind=self._kind,
+                payload_json=self._payload_json,
+            )
+
+    def close(self) -> Path | None:
+        if self._closed:
+            return self.path if self.n_frames else None
+        self._closed = True
+        if self._writer is None:
+            return None
+        try:
+            _flush_row_group(
+                self._writer,
+                recv_ts=self._recv_ts,
+                seq=self._seq,
+                topic=self._topic,
+                provider=self._prov,
+                symbol=self._symbol,
+                kind=self._kind,
+                payload_json=self._payload_json,
+            )
+        finally:
+            self._writer.close()
+        cache_meta_path(self.session_date).write_text(
+            json.dumps(
+                {
+                    "cache_key": self.key,
+                    "session_date": self.session_date,
+                    "provider": self.provider,
+                    "decoder_schema_version": DECODER_SCHEMA_VERSION,
+                    "n_frames": self.n_frames,
+                    "row_group_size": self.row_group_size,
+                    "peak_rss_mb": round(peak_rss_mb(), 1),
+                    "tee": True,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return self.path
+
+
+def accepted_frame_dict_from_snapshots(
+    *,
+    rec: Any,
+    quote: Any,
+    foreign: Any,
+    future: Any,
+) -> dict[str, Any]:
+    """Build one cache row from already-validated pipeline snapshots."""
+    from undercurrent.normalize.models import ForeignSnapshot, FutureSnapshot, QuoteSnapshot
+
+    kind = "future" if future is not None else "quote"
+    payload = {
+        "quote": _dump_model(quote) if isinstance(quote, QuoteSnapshot) else None,
+        "foreign": _dump_model(foreign) if isinstance(foreign, ForeignSnapshot) else None,
+        "future": _dump_model(future) if isinstance(future, FutureSnapshot) else None,
+    }
+    sym = None
+    if quote is not None:
+        sym = quote.symbol
+    elif future is not None:
+        sym = future.symbol
+    return {
+        "recv_ts": rec.recv_ts,
+        "seq": rec.seq,
+        "topic": rec.topic,
+        "provider": rec.provider,
+        "symbol": sym,
+        "kind": kind,
+        "payload_json": orjson.dumps(payload),
+    }
+
+
 def write_accepted_frames_iter(
     session_date: str,
     *,
@@ -132,71 +268,17 @@ def write_accepted_frames_iter(
     row_group_size: int = ROW_GROUP_SIZE,
 ) -> Path:
     """Stream ``frames`` into zstd parquet via ParquetWriter row groups."""
-    import pyarrow.parquet as pq
-
-    key = cache_key(bronze_root, session_date, provider=provider)
-    out_dir = cache_dir(session_date)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = cache_parquet_path(session_date)
-    recv_ts: list[Any] = []
-    seq: list[int] = []
-    topic: list[str] = []
-    prov: list[str] = []
-    symbol: list[str | None] = []
-    kind: list[str] = []
-    payload_json: list[bytes] = []
-    n_frames = 0
-
-    writer = pq.ParquetWriter(path, _schema(), compression="zstd")
-    try:
-        for f in frames:
-            recv_ts.append(f["recv_ts"])
-            seq.append(int(f["seq"]))
-            topic.append(str(f["topic"]))
-            prov.append(str(f["provider"]))
-            symbol.append(f.get("symbol"))
-            kind.append(str(f["kind"]))
-            payload_json.append(f["payload_json"])
-            n_frames += 1
-            if len(recv_ts) >= row_group_size:
-                _flush_row_group(
-                    writer,
-                    recv_ts=recv_ts,
-                    seq=seq,
-                    topic=topic,
-                    provider=prov,
-                    symbol=symbol,
-                    kind=kind,
-                    payload_json=payload_json,
-                )
-        _flush_row_group(
-            writer,
-            recv_ts=recv_ts,
-            seq=seq,
-            topic=topic,
-            provider=prov,
-            symbol=symbol,
-            kind=kind,
-            payload_json=payload_json,
-        )
-    finally:
-        writer.close()
-
-    cache_meta_path(session_date).write_text(
-        json.dumps(
-            {
-                "cache_key": key,
-                "session_date": session_date,
-                "provider": provider.upper(),
-                "decoder_schema_version": DECODER_SCHEMA_VERSION,
-                "n_frames": n_frames,
-                "row_group_size": row_group_size,
-                "peak_rss_mb": round(peak_rss_mb(), 1),
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
+    w = AcceptedCacheWriter(
+        session_date,
+        bronze_root=bronze_root,
+        provider=provider,
+        row_group_size=row_group_size,
     )
+    for f in frames:
+        w.write_frame(f)
+    path = w.close()
+    if path is None:
+        raise RuntimeError(f"accepted cache write produced no frames for {session_date}")
     return path
 
 
@@ -267,8 +349,17 @@ _INT_KEYS = frozenset(
 )
 
 
+def _as_decimal(val: Any) -> Decimal | None:
+    """Restore dump → Decimal (keep exact VND / fractional strings)."""
+    if val is None:
+        return None
+    if isinstance(val, Decimal):
+        return val
+    return Decimal(str(val))
+
+
 def _coerce_construct_fields(data: dict[str, Any]) -> dict[str, Any]:
-    """Reverse _dump_model coercions for model_construct (no validation)."""
+    """Reverse _dump_model coercions for slots construct (no pydantic)."""
     out = dict(data)
     ph = out.get("payload_hash")
     if isinstance(ph, str):
@@ -281,10 +372,8 @@ def _coerce_construct_fields(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(sd, str):
         out["session_date"] = date.fromisoformat(sd)
     for key in _DECIMAL_KEYS:
-        val = out.get(key)
-        if val is None or isinstance(val, Decimal):
-            continue
-        out[key] = Decimal(str(val))
+        if key in out and out[key] is not None:
+            out[key] = _as_decimal(out[key])
     for key in _INT_KEYS:
         val = out.get(key)
         if val is None or isinstance(val, int):
@@ -296,16 +385,109 @@ def _coerce_construct_fields(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _load_model(cls: Any, raw: dict[str, Any] | None) -> Any:
-    """Rebuild snapshot with the same validators as the bronze/decode path.
+@dataclass(slots=True)
+class QuoteSnap:
+    """Cache→engine quote; fields validated once at cache write (pydantic dump)."""
 
-    Cache rows were validated at write time, but model_construct skips Decimal /
-    default / tz coercion that model_validate applies — that can drift Module A/B
-    hashes. Always re-validate after reversing the JSON dump coercions.
+    exchange_ts: datetime
+    recv_ts: datetime
+    symbol: str
+    provider: str
+    session_date: date
+    phase: str
+    ts_source: str
+    payload_hash: bytes
+    bronze_ref: str | None = None
+    last_px: Decimal | None = None
+    last_vol: int | None = None
+    cum_vol: int | None = None
+    cum_val: Decimal | None = None
+    pct_change: Decimal | None = None
+    open_px: Decimal | None = None
+    high_px: Decimal | None = None
+    low_px: Decimal | None = None
+    ref_px: Decimal | None = None
+    ceil_px: Decimal | None = None
+    floor_px: Decimal | None = None
+    bid_px_1: Decimal | None = None
+    bid_qty_1: int | None = None
+    bid_px_2: Decimal | None = None
+    bid_qty_2: int | None = None
+    bid_px_3: Decimal | None = None
+    bid_qty_3: int | None = None
+    ask_px_1: Decimal | None = None
+    ask_qty_1: int | None = None
+    ask_px_2: Decimal | None = None
+    ask_qty_2: int | None = None
+    ask_px_3: Decimal | None = None
+    ask_qty_3: int | None = None
+    quality_flags: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class ForeignSnap:
+    exchange_ts: datetime
+    recv_ts: datetime
+    symbol: str
+    provider: str
+    session_date: date
+    ts_source: str
+    payload_hash: bytes
+    bronze_ref: str | None = None
+    cum_buy_vol: int | None = None
+    cum_sell_vol: int | None = None
+    cum_buy_val: Decimal | None = None
+    cum_sell_val: Decimal | None = None
+    room_remaining: int | None = None
+    room_total: int | None = None
+    quality_flags: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class FutureSnap:
+    exchange_ts: datetime
+    recv_ts: datetime
+    symbol: str
+    provider: str
+    session_date: date
+    ts_source: str
+    payload_hash: bytes
+    bronze_ref: str | None = None
+    underlying: str | None = None
+    last_px: Decimal | None = None
+    cum_vol: int | None = None
+    cum_val: Decimal | None = None
+    open_interest: int | None = None
+    bid_px_1: Decimal | None = None
+    bid_qty_1: int | None = None
+    ask_px_1: Decimal | None = None
+    ask_qty_1: int | None = None
+    quality_flags: list[str] = field(default_factory=list)
+
+
+_SNAP_BY_KIND: dict[str, type] = {
+    "quote": QuoteSnap,
+    "foreign": ForeignSnap,
+    "future": FutureSnap,
+}
+_SNAP_FIELDS: dict[str, frozenset[str]] = {
+    k: frozenset(cls.__dataclass_fields__)  # type: ignore[attr-defined]
+    for k, cls in _SNAP_BY_KIND.items()
+}
+
+
+def _load_model(kind: str, raw: dict[str, Any] | None) -> Any:
+    """Rebuild a slots snapshot from cache JSON (validated at write time).
+
+    Hot path: no pydantic. Coerce dump types → float/datetime/bytes, then
+    construct a ``__slots__`` dataclass. Engine code duck-types attribute access.
     """
     if not raw:
         return None
-    return cls.model_validate(_coerce_construct_fields(dict(raw)))
+    cls = _SNAP_BY_KIND[kind]
+    data = _coerce_construct_fields(raw)  # mutates a shallow copy inside
+    allowed = _SNAP_FIELDS[kind]
+    return cls(**{k: v for k, v in data.items() if k in allowed})
 
 
 def iter_accepted_frame_dicts_from_bronze(
@@ -407,15 +589,15 @@ def iter_accepted_snapshots(
     """Yield (recv_ts, quote|None, foreign|None, future|None) via iter_batches()."""
     import pyarrow.parquet as pq
 
-    from undercurrent.normalize.models import ForeignSnapshot, FutureSnapshot, QuoteSnapshot
-
     pf = pq.ParquetFile(cache_parquet_path(session_date))
     for batch in pf.iter_batches(batch_size=batch_size):
         cols = batch.to_pydict()
         n = len(cols["recv_ts"])
+        recv_list = cols["recv_ts"]
+        payload_list = cols["payload_json"]
         for i in range(n):
-            payload = orjson.loads(cols["payload_json"][i])
-            quote = _load_model(QuoteSnapshot, payload.get("quote"))
-            foreign = _load_model(ForeignSnapshot, payload.get("foreign"))
-            future = _load_model(FutureSnapshot, payload.get("future"))
-            yield cols["recv_ts"][i], quote, foreign, future
+            payload = orjson.loads(payload_list[i])
+            quote = _load_model("quote", payload.get("quote"))
+            foreign = _load_model("foreign", payload.get("foreign"))
+            future = _load_model("future", payload.get("future"))
+            yield recv_list[i], quote, foreign, future
