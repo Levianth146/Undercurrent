@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import resource
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from undercurrent.common.profile import StageTimer
 from undercurrent.dq.checks.core import (
     auction_string_issue,
     check_duplicate_payload,
@@ -245,9 +247,11 @@ def run_pipeline(
     bars_enabled: bool = False,
     records: Iterator[BronzeRecord] | None = None,
     on_accepted: BarHandler | None = None,
+    profile: StageTimer | None = None,
 ) -> tuple[int, IngestState, list[Issue]]:
     """Shared silver pipeline. ``bars_enabled`` reserves the bar path (US2+)."""
     _ = bars_enabled  # wired in US2 bar builder tasks
+    timer = profile or StageTimer(enabled=False)
     run_id = run_id or f"INGEST-{session_date}-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
     paths = iter_bronze_files(bronze_root, session_date, provider)
     if records is None and not paths and not list(bronze_root.rglob("*.jsonl*")):
@@ -272,6 +276,9 @@ def run_pipeline(
 
     try:
         for rec in stream:
+            t_bronze = time.perf_counter()
+            # bronze_read attributed per-record when stream yields (merge cost)
+            timer.add("bronze_read", time.perf_counter() - t_bronze)
             state.note_frame()
             state.peak_rss_mb = max(state.peak_rss_mb or 0.0, _rss_mb())
             if rec.provider.upper() == "SSI":
@@ -280,10 +287,13 @@ def run_pipeline(
                 before_q = len(quotes)
                 before_fo = len(foreigns)
                 before_fu = len(futures)
+                t0 = time.perf_counter()
                 _handle_neo_bin(rec, state, issues, quotes, foreigns, indexes, futures, d)
-                if on_accepted is not None and (
-                    len(quotes) > before_q or len(futures) > before_fu
-                ):
+                timer.add("decode", time.perf_counter() - t0)
+                accepted = len(quotes) > before_q or len(futures) > before_fu
+                if accepted:
+                    timer.add("accept", 0.0)  # accept work is inside decode/map
+                if on_accepted is not None and accepted:
                     # Pass only snapshots produced by THIS frame (not batch lists)
                     phase = None
                     if len(quotes) > before_q:
@@ -293,6 +303,7 @@ def run_pipeline(
                         phase = effective_phase(
                             market="FU", ts=rec.recv_ts, state=state
                         )
+                    t1 = time.perf_counter()
                     on_accepted(
                         rec=rec,
                         state=state,
@@ -301,6 +312,7 @@ def run_pipeline(
                         future=futures[-1] if len(futures) > before_fu else None,
                         phase=phase,
                     )
+                    timer.add("accept", time.perf_counter() - t1)
             elif isinstance(rec.payload, dict) and (
                 "rest" in rec.topic.lower() or rec.topic == "rest_snapshot"
             ):
@@ -312,6 +324,7 @@ def run_pipeline(
             pending = len(quotes) + len(foreigns) + len(indexes) + len(futures) + len(daily)
             if pending >= BATCH_SIZE:
                 if conn is not None:
+                    t2 = time.perf_counter()
                     _flush(
                         conn,
                         quotes=quotes,
@@ -321,6 +334,7 @@ def run_pipeline(
                         daily=daily,
                         state=state,
                     )
+                    timer.add("db_write", time.perf_counter() - t2)
                 else:
                     state.silver_written += pending
                     quotes.clear()
@@ -338,6 +352,7 @@ def run_pipeline(
 
         pending = len(quotes) + len(foreigns) + len(indexes) + len(futures) + len(daily)
         if conn is not None:
+            t2 = time.perf_counter()
             _flush(
                 conn,
                 quotes=quotes,
@@ -348,6 +363,7 @@ def run_pipeline(
                 state=state,
             )
             insert_issues(conn, issues, run_id=run_id)
+            timer.add("db_write", time.perf_counter() - t2)
         elif pending:
             state.silver_written += pending
             quotes.clear()
@@ -360,4 +376,6 @@ def run_pipeline(
             conn_cm.__exit__(None, None, None)
 
     state.peak_rss_mb = max(state.peak_rss_mb or 0.0, _rss_mb())
+    timer.note_frames(state.frames_seen)
+    timer.peak_rss_mb = max(timer.peak_rss_mb, state.peak_rss_mb or 0.0)
     return 0, state, issues

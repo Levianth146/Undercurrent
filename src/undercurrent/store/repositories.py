@@ -26,29 +26,34 @@ from undercurrent.normalize.models import (
 def insert_quotes(conn: Connection, rows: Sequence[QuoteSnapshot]) -> int:
     if not rows:
         return 0
-    sql = text(
-        """
-        INSERT INTO mkt.quote_snapshot (
-          exchange_ts, symbol, provider, recv_ts, session_date, phase, ts_source,
-          payload_hash, bronze_ref, last_px, last_vol, cum_vol, cum_val,
-          open_px, high_px, low_px, ref_px, ceil_px, floor_px,
-          bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
-          ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3,
-          quality_flags
-        ) VALUES (
-          :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :phase, :ts_source,
-          :payload_hash, :bronze_ref, :last_px, :last_vol, :cum_vol, :cum_val,
-          :open_px, :high_px, :low_px, :ref_px, :ceil_px, :floor_px,
-          :bid_px_1, :bid_qty_1, :bid_px_2, :bid_qty_2, :bid_px_3, :bid_qty_3,
-          :ask_px_1, :ask_qty_1, :ask_px_2, :ask_qty_2, :ask_px_3, :ask_qty_3,
-          :quality_flags
+    from undercurrent.store.copy_insert import insert_quotes_copy
+
+    try:
+        return insert_quotes_copy(conn, rows)
+    except Exception:  # noqa: BLE001 — fall back to executemany
+        sql = text(
+            """
+            INSERT INTO mkt.quote_snapshot (
+              exchange_ts, symbol, provider, recv_ts, session_date, phase, ts_source,
+              payload_hash, bronze_ref, last_px, last_vol, cum_vol, cum_val,
+              open_px, high_px, low_px, ref_px, ceil_px, floor_px,
+              bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+              ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3,
+              quality_flags
+            ) VALUES (
+              :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :phase, :ts_source,
+              :payload_hash, :bronze_ref, :last_px, :last_vol, :cum_vol, :cum_val,
+              :open_px, :high_px, :low_px, :ref_px, :ceil_px, :floor_px,
+              :bid_px_1, :bid_qty_1, :bid_px_2, :bid_qty_2, :bid_px_3, :bid_qty_3,
+              :ask_px_1, :ask_qty_1, :ask_px_2, :ask_qty_2, :ask_px_3, :ask_qty_3,
+              :quality_flags
+            )
+            ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
+            """
         )
-        ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
-        """
-    )
-    payloads = [_quote_params(r) for r in rows]
-    result = conn.execute(sql, payloads)
-    return result.rowcount or 0
+        payloads = [_quote_params(r) for r in rows]
+        result = conn.execute(sql, payloads)
+        return result.rowcount or 0
 
 
 def _quote_params(r: QuoteSnapshot) -> dict[str, Any]:
@@ -91,105 +96,120 @@ def _quote_params(r: QuoteSnapshot) -> dict[str, Any]:
 def insert_foreign(conn: Connection, rows: Sequence[ForeignSnapshot]) -> int:
     if not rows:
         return 0
-    sql = text(
-        """
-        INSERT INTO flow.foreign_snapshot (
-          exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
-          payload_hash, bronze_ref, cum_buy_vol, cum_sell_vol, cum_buy_val, cum_sell_val,
-          room_remaining, room_total, quality_flags
-        ) VALUES (
-          :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
-          :payload_hash, :bronze_ref, :cum_buy_vol, :cum_sell_vol, :cum_buy_val, :cum_sell_val,
-          :room_remaining, :room_total, :quality_flags
+    from undercurrent.store.copy_insert import insert_foreign_copy
+
+    try:
+        return insert_foreign_copy(conn, rows)
+    except Exception:  # noqa: BLE001
+        sql = text(
+            """
+            INSERT INTO flow.foreign_snapshot (
+              exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
+              payload_hash, bronze_ref, cum_buy_vol, cum_sell_vol, cum_buy_val, cum_sell_val,
+              room_remaining, room_total, quality_flags
+            ) VALUES (
+              :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
+              :payload_hash, :bronze_ref, :cum_buy_vol, :cum_sell_vol, :cum_buy_val, :cum_sell_val,
+              :room_remaining, :room_total, :quality_flags
+            )
+            ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
+            """
         )
-        ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
-        """
-    )
-    payloads = [
-        {
-            "exchange_ts": r.exchange_ts,
-            "symbol": r.symbol,
-            "provider": r.provider,
-            "recv_ts": r.recv_ts,
-            "session_date": r.session_date,
-            "ts_source": r.ts_source,
-            "payload_hash": r.payload_hash,
-            "bronze_ref": r.bronze_ref,
-            "cum_buy_vol": r.cum_buy_vol,
-            "cum_sell_vol": r.cum_sell_vol,
-            "cum_buy_val": r.cum_buy_val,
-            "cum_sell_val": r.cum_sell_val,
-            "room_remaining": r.room_remaining,
-            "room_total": r.room_total,
-            "quality_flags": r.quality_flags,
-        }
-        for r in rows
-    ]
-    return conn.execute(sql, payloads).rowcount or 0
+        payloads = [
+            {
+                "exchange_ts": r.exchange_ts,
+                "symbol": r.symbol,
+                "provider": r.provider,
+                "recv_ts": r.recv_ts,
+                "session_date": r.session_date,
+                "ts_source": r.ts_source,
+                "payload_hash": r.payload_hash,
+                "bronze_ref": r.bronze_ref,
+                "cum_buy_vol": r.cum_buy_vol,
+                "cum_sell_vol": r.cum_sell_vol,
+                "cum_buy_val": r.cum_buy_val,
+                "cum_sell_val": r.cum_sell_val,
+                "room_remaining": r.room_remaining,
+                "room_total": r.room_total,
+                "quality_flags": r.quality_flags,
+            }
+            for r in rows
+        ]
+        return conn.execute(sql, payloads).rowcount or 0
 
 
 def insert_index(conn: Connection, rows: Sequence[IndexSnapshot]) -> int:
     if not rows:
         return 0
-    sql = text(
-        """
-        INSERT INTO mkt.index_snapshot (
-          exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
-          payload_hash, bronze_ref, index_value, change_pct, cum_vol, cum_val,
-          advances, declines, unchanged, ceilings, floors, session_state, quality_flags
-        ) VALUES (
-          :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
-          :payload_hash, :bronze_ref, :index_value, :change_pct, :cum_vol, :cum_val,
-          :advances, :declines, :unchanged, :ceilings, :floors, :session_state, :quality_flags
+    from undercurrent.store.copy_insert import insert_index_copy
+
+    try:
+        return insert_index_copy(conn, rows)
+    except Exception:  # noqa: BLE001
+        sql = text(
+            """
+            INSERT INTO mkt.index_snapshot (
+              exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
+              payload_hash, bronze_ref, index_value, change_pct, cum_vol, cum_val,
+              advances, declines, unchanged, ceilings, floors, session_state, quality_flags
+            ) VALUES (
+              :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
+              :payload_hash, :bronze_ref, :index_value, :change_pct, :cum_vol, :cum_val,
+              :advances, :declines, :unchanged, :ceilings, :floors, :session_state, :quality_flags
+            )
+            ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
+            """
         )
-        ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
-        """
-    )
-    payloads = [
-        {
-            "exchange_ts": r.exchange_ts,
-            "symbol": r.symbol,
-            "provider": r.provider,
-            "recv_ts": r.recv_ts,
-            "session_date": r.session_date,
-            "ts_source": r.ts_source,
-            "payload_hash": r.payload_hash,
-            "bronze_ref": r.bronze_ref,
-            "index_value": r.index_value,
-            "change_pct": r.change_pct,
-            "cum_vol": r.cum_vol,
-            "cum_val": r.cum_val,
-            "advances": r.advances,
-            "declines": r.declines,
-            "unchanged": r.unchanged,
-            "ceilings": r.ceilings,
-            "floors": r.floors,
-            "session_state": r.session_state,
-            "quality_flags": r.quality_flags,
-        }
-        for r in rows
-    ]
-    return conn.execute(sql, payloads).rowcount or 0
+        payloads = [
+            {
+                "exchange_ts": r.exchange_ts,
+                "symbol": r.symbol,
+                "provider": r.provider,
+                "recv_ts": r.recv_ts,
+                "session_date": r.session_date,
+                "ts_source": r.ts_source,
+                "payload_hash": r.payload_hash,
+                "bronze_ref": r.bronze_ref,
+                "index_value": r.index_value,
+                "change_pct": r.change_pct,
+                "cum_vol": r.cum_vol,
+                "cum_val": r.cum_val,
+                "advances": r.advances,
+                "declines": r.declines,
+                "unchanged": r.unchanged,
+                "ceilings": r.ceilings,
+                "floors": r.floors,
+                "session_state": r.session_state,
+                "quality_flags": r.quality_flags,
+            }
+            for r in rows
+        ]
+        return conn.execute(sql, payloads).rowcount or 0
 
 
 def insert_futures(conn: Connection, rows: Sequence[FutureSnapshot]) -> int:
     if not rows:
         return 0
-    sql = text(
-        """
-        INSERT INTO deriv.future_snapshot (
-          exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
-          payload_hash, bronze_ref, underlying, last_px, cum_vol, cum_val, open_interest,
-          bid_px_1, bid_qty_1, ask_px_1, ask_qty_1, quality_flags
-        ) VALUES (
-          :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
-          :payload_hash, :bronze_ref, :underlying, :last_px, :cum_vol, :cum_val, :open_interest,
-          :bid_px_1, :bid_qty_1, :ask_px_1, :ask_qty_1, :quality_flags
+    from undercurrent.store.copy_insert import insert_futures_copy
+
+    try:
+        return insert_futures_copy(conn, rows)
+    except Exception:  # noqa: BLE001
+        sql = text(
+            """
+            INSERT INTO deriv.future_snapshot (
+              exchange_ts, symbol, provider, recv_ts, session_date, ts_source,
+              payload_hash, bronze_ref, underlying, last_px, cum_vol, cum_val, open_interest,
+              bid_px_1, bid_qty_1, ask_px_1, ask_qty_1, quality_flags
+            ) VALUES (
+              :exchange_ts, :symbol, :provider, :recv_ts, :session_date, :ts_source,
+              :payload_hash, :bronze_ref, :underlying, :last_px, :cum_vol, :cum_val, :open_interest,
+              :bid_px_1, :bid_qty_1, :ask_px_1, :ask_qty_1, :quality_flags
+            )
+            ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
+            """
         )
-        ON CONFLICT (provider, symbol, exchange_ts, payload_hash) DO NOTHING
-        """
-    )
-    return conn.execute(sql, [r.model_dump() for r in rows]).rowcount or 0
+        return conn.execute(sql, [r.model_dump() for r in rows]).rowcount or 0
 
 
 def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
@@ -374,6 +394,43 @@ def replace_bars_for_config(
         """
     )
     return conn.execute(sql, list(rows)).rowcount or 0
+
+
+def count_bars_for_config(
+    conn: Connection, *, session_date: Any, config_hash: str
+) -> int:
+    return int(
+        conn.execute(
+            text(
+                "SELECT COUNT(*) FROM analytics.bar "
+                "WHERE session_date = :d AND config_hash = :h"
+            ),
+            {"d": session_date, "h": config_hash},
+        ).scalar()
+        or 0
+    )
+
+
+def load_bars_for_config(
+    conn: Connection, *, session_date: Any, config_hash: str
+) -> list[dict[str, Any]]:
+    """Load persisted bars for reuse (same shape as replace_bars_for_config rows)."""
+    rows = conn.execute(
+        text(
+            """
+            SELECT bar_end, symbol, bar_sec, session_date, slot, config_hash,
+                   last_px, mid_px, vol, val, f_buy_val, f_sell_val,
+                   spread_ticks_twa, depth_bid_vnd_twa, depth_ask_vnd_twa,
+                   obi_twa, wobi_twa, ofi, cancel_bid, cancel_ask, exec_bid, exec_ask,
+                   open_interest, n_snapshots, quality_flags
+            FROM analytics.bar
+            WHERE session_date = :d AND config_hash = :h
+            ORDER BY symbol, bar_sec, bar_end
+            """
+        ),
+        {"d": session_date, "h": config_hash},
+    ).mappings().all()
+    return [dict(r) for r in rows]
 
 
 def append_engine_run_audit(

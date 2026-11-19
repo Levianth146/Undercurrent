@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import base64
 import heapq
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import orjson
 import zstandard as zstd
 
 
@@ -74,8 +74,8 @@ def iter_bronze_files(
 
 def _parse_line(path: Path, line: bytes, provider: str) -> BronzeRecord | None:
     try:
-        obj = json.loads(line)
-    except json.JSONDecodeError:
+        obj = orjson.loads(line)
+    except orjson.JSONDecodeError:
         return None
     if not isinstance(obj, dict):
         return None
@@ -171,8 +171,8 @@ def load_bronze_sorted(
 def _parse_conn_line(path: Path, line: bytes, provider: str) -> BronzeRecord | None:
     """Parse `_conn` control-plane lines (skipped by `_parse_line` / market merge)."""
     try:
-        obj = json.loads(line)
-    except json.JSONDecodeError:
+        obj = orjson.loads(line)
+    except orjson.JSONDecodeError:
         return None
     if not isinstance(obj, dict):
         return None
