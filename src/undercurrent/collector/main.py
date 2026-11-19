@@ -207,7 +207,10 @@ async def ensure_fresh_session(
     )
     if not need:
         return session
-    reason = "handshake_rejected" if handshake_rejected else "reconnect"
+    if handshake_rejected:
+        reason = "handshake_rejected"
+    else:
+        reason = session.refresh_schedule_reason() or "reconnect"
     new = await login_with_retry(
         login_fn, auth_kwargs, dq=dq, backoff_sec=backoff_sec
     )
@@ -495,18 +498,21 @@ class CollectorApp:
         """Collector-owned watcher: runs until shutdown, ignores streaming state.
 
         Never cancelled on disconnect/reconnect; uses current REST/stream handles.
+        Refresh deadline is session-aware (never inside VN ATO/CONT/ATC windows).
         """
         while not self._stop:
             try:
                 sess = self.session
                 rest = self._rest
                 stream = self._stream
+                clock = now_hcm()
                 if (
                     sess is not None
                     and rest is not None
                     and stream is not None
-                    and sess.should_refresh
+                    and sess.should_refresh_at(clock)
                 ):
+                    reason = sess.refresh_schedule_reason() or "proactive"
                     self.session = await apply_token_refresh(
                         session=sess,
                         rest=rest,
@@ -516,7 +522,7 @@ class CollectorApp:
                         login_fn=login,
                         auth_kwargs=self._auth_kwargs(),
                         dq=self.dq,
-                        reason="proactive",
+                        reason=reason,
                     )
             except asyncio.CancelledError:
                 raise

@@ -30,14 +30,23 @@ class ProviderSession:
     exp: datetime | None = None
     expires_in: int | None = None
 
+    def refresh_deadline_at(self) -> datetime:
+        """Session-aware re-login time (may be earlier than ``expires_at − lead``)."""
+        from undercurrent.providers.neo.token_schedule import plan_token_refresh
+
+        return plan_token_refresh(self.expires_at, self.refresh_lead).at
+
+    def refresh_schedule_reason(self) -> str | None:
+        """``pre_session`` / ``margin`` when pulled early; else ``None`` (natural)."""
+        from undercurrent.providers.neo.token_schedule import plan_token_refresh
+
+        return plan_token_refresh(self.expires_at, self.refresh_lead).reason
+
     def should_refresh_at(self, now: datetime) -> bool:
-        """True when ``now`` is at/after ``expires_at − refresh_lead``."""
+        """True when ``now`` is at/after the session-aware refresh deadline."""
         if now.tzinfo is None:
             now = now.replace(tzinfo=HCM)
-        exp = self.expires_at
-        if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=HCM)
-        return now >= (exp - self.refresh_lead)
+        return now >= self.refresh_deadline_at()
 
     @property
     def should_refresh(self) -> bool:
@@ -149,7 +158,7 @@ async def login(
                     "from_api": (clock + timedelta(seconds=expires_in)).isoformat(),
                 }
             )
-        return ProviderSession(
+        session = ProviderSession(
             access_token=token,
             expires_at=expires_at,
             refresh_lead=timedelta(seconds=refresh_lead_sec),
@@ -158,6 +167,17 @@ async def login(
             exp=exp,
             expires_in=expires_in,
         )
+        from undercurrent.providers.neo.token_schedule import plan_token_refresh
+
+        sched = plan_token_refresh(session.expires_at, session.refresh_lead)
+        if sched.reason is not None:
+            log.info(
+                "neo_refresh_scheduled at=%s reason=%s natural_at=%s",
+                sched.at.isoformat(),
+                sched.reason,
+                sched.natural_at.isoformat(),
+            )
+        return session
     finally:
         if own:
             await client.aclose()
