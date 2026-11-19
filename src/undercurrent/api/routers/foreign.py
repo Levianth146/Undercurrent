@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
 from undercurrent.api.envelope import wrap
+from undercurrent.api.json_fmt import normalize_tree
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["foreign"])
@@ -38,16 +39,18 @@ def foreign_ranking(
             engine_config_hash=resolved.engine_config_hash,
             stage_hint=resolved.stage_hint,
         )
-    rows = q.foreign_ranking(
+    rows, as_of = q.foreign_ranking(
         conn,
         session_date=session_date,
         config_hash=resolved.engine_config_hash,
         at_minute=at,
         limit=limit,
     )
+    # open_alerts.ts → +07 strings
+    data = normalize_tree(rows)
     return wrap(
-        rows,
-        data_as_of=None,
+        data,
+        data_as_of=as_of,
         mode=resolved.mode,
         source="NEO",
         quality=resolved.quality if rows else "NO_DATA",
@@ -90,9 +93,11 @@ def foreign_series(
         limit=limit,
         cursor=cursor,
     )
+    data = normalize_tree(rows)
+    last_ts = rows[-1]["ts"] if rows else None
     return wrap(
-        rows,
-        data_as_of=None,
+        data,
+        data_as_of=last_ts if last_ts is not None else None,
         mode=resolved.mode,
         source="NEO",
         quality=resolved.quality if rows else "NO_DATA",

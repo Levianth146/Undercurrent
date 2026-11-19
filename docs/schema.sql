@@ -151,6 +151,9 @@ CREATE TABLE analytics.metric (
     PRIMARY KEY (symbol, name, ts, config_hash)
 );
 CREATE INDEX ix_metric_session_config ON analytics.metric (session_date, config_hash);
+CREATE INDEX ix_metric_ranking_slot
+    ON analytics.metric (session_date, config_hash, name, symbol, ts DESC)
+    WHERE name IN ('A.cusum_pos', 'A.cusum_neg', 'A.z');
 SELECT create_hypertable('analytics.metric', 'ts', chunk_time_interval => INTERVAL '7 days');
 
 CREATE TABLE analytics.book_event (               -- pull/sweep events (FORMULAS §B8, §B9)

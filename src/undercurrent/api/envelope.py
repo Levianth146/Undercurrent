@@ -14,11 +14,10 @@ DISCLAIMER = "Công cụ phân tích học thuật, không phải khuyến ngh�
 _HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
-def format_hcm(ts: datetime | None) -> str:
-    """ISO-8601 with explicit +07:00."""
+def format_hcm(ts: datetime | None) -> str | None:
+    """ISO-8601 with explicit +07:00. ``None`` stays ``None`` (never wall-clock now)."""
     if ts is None:
-        now = datetime.now(_HCM)
-        return now.isoformat(timespec="seconds")
+        return None
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=_HCM)
     return ts.astimezone(_HCM).isoformat(timespec="seconds")
@@ -55,7 +54,7 @@ def wrap(
     else:
         as_of = data_as_of
     body: dict[str, Any] = {
-        "data_as_of": as_of,
+        "data_as_of": as_of,  # null when no data time is known — never now()
         "mode": mode,
         "source": source,
         "quality": quality,

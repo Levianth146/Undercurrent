@@ -123,30 +123,51 @@ def foreign_ranking(
     config_hash: str,
     at_minute: str | None,
     limit: int = 100,
-) -> list[dict[str, Any]]:
-    """Module A metrics near clock slot (latest ts <= at on session_date)."""
-    # Prefer stealth / flow z metrics if present; otherwise latest metric names.
-    params: dict[str, Any] = {"d": session_date, "h": config_hash, "lim": limit}
-    time_filter = ""
+) -> tuple[list[dict[str, Any]], datetime]:
+    """§A11 ranking at clock slot — same order/content as reports/foreign/<date>.md.
+
+    Returns ``(rows, data_as_of)``. ``at_minute`` defaults to last metric ts of the day
+    when omitted.
+    """
+    from zoneinfo import ZoneInfo
+
+    from undercurrent.analytics.foreign_ranking import ranking_at
+
+    hcm = ZoneInfo("Asia/Ho_Chi_Minh")
     if at_minute:
-        # at_minute HH:MM → construct timestamptz on session_date in +07
-        params["at"] = f"{session_date.isoformat()} {at_minute}:00+07"
-        time_filter = "AND ts <= CAST(:at AS timestamptz)"
-    rows = conn.execute(
-        text(
-            f"""
-            SELECT DISTINCT ON (symbol) symbol, name, value, ts, details
-            FROM analytics.metric
-            WHERE session_date = :d AND config_hash = :h
-              AND name LIKE 'A.%'
-              {time_filter}
-            ORDER BY symbol, ts DESC
-            LIMIT :lim
-            """
-        ),
-        params,
-    ).mappings().all()
-    return [dict(r) for r in rows]
+        hh, mm = at_minute.split(":")
+        as_of = datetime(
+            session_date.year,
+            session_date.month,
+            session_date.day,
+            int(hh),
+            int(mm),
+            tzinfo=hcm,
+        )
+    else:
+        last = conn.execute(
+            text(
+                """
+                SELECT MAX(ts) FROM analytics.metric
+                WHERE session_date = :d AND config_hash = :h AND name LIKE 'A.%'
+                """
+            ),
+            {"d": session_date, "h": config_hash},
+        ).scalar()
+        if last is None:
+            return [], datetime(
+                session_date.year, session_date.month, session_date.day, tzinfo=hcm
+            )
+        as_of = last if getattr(last, "tzinfo", None) else last.replace(tzinfo=hcm)
+
+    rows = ranking_at(
+        conn,
+        session_date=session_date,
+        as_of=as_of,
+        config_hash=config_hash,
+        limit=limit,
+    )
+    return rows, as_of
 
 
 def foreign_series(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, cast
 
@@ -210,10 +209,17 @@ def list_orders(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     cursor: str | None = None,
 ) -> dict[str, Any]:
+    from undercurrent.api.json_fmt import normalize_tree
+
     rows, next_c = q.list_sim_orders(conn, limit=limit, cursor=cursor)
+    last_ts = None
+    for r in rows:
+        ts = r.get("decision_ts")
+        if ts is not None and (last_ts is None or ts > last_ts):
+            last_ts = ts
     return wrap(
-        rows,
-        data_as_of=datetime.now(HCM),
+        normalize_tree(rows),
+        data_as_of=last_ts,
         mode="REPLAY",
         source="NEO",
         quality="OK" if rows else "NO_DATA",

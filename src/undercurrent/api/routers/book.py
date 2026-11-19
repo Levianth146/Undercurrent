@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
-from undercurrent.api.envelope import decimal_str, wrap
+from undercurrent.api.envelope import wrap
+from undercurrent.api.json_fmt import normalize_tree
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["book"])
@@ -42,9 +43,11 @@ def book_day(
         config_hash=resolved.engine_config_hash,
         run_id=resolved.run_id,
     )
+    events = payload.get("events") or []
+    last_ts = events[-1]["ts"] if events else None
     return wrap(
-        payload,
-        data_as_of=None,
+        normalize_tree(payload),
+        data_as_of=last_ts,
         mode=resolved.mode,
         source="NEO",
         quality=resolved.quality,
@@ -64,17 +67,19 @@ def book_event(
     row = q.book_event_detail(conn, event_id=event_id, config_hash=config_hash)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown event_id")
-    details = row.get("details") or {}
-    if isinstance(details, dict):
-        before = details.get("book_before") or details.get("before")
-        after = details.get("book_after") or details.get("after")
-    else:
-        before = after = None
-    data = {
-        **{k: (decimal_str(v) if k == "price" else v) for k, v in row.items()},
-        "book_before": before,
-        "book_after": after,
-    }
+    details = row.get("details")
+    if isinstance(details, str):
+        import json
+
+        try:
+            details = json.loads(details)
+        except json.JSONDecodeError:
+            details = {}
+    if not isinstance(details, dict):
+        details = {}
+    before = details.get("book_before") or details.get("before")
+    after = details.get("book_after") or details.get("after")
+    data = normalize_tree({**row, "details": details, "book_before": before, "book_after": after})
     return wrap(
         data,
         data_as_of=row.get("ts"),

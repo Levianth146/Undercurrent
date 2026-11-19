@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +221,12 @@ def insert_futures(conn: Connection, rows: Sequence[FutureSnapshot]) -> int:
 
 
 def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
+    """Upsert daily bars; mark engine dirty only when SSI content actually changes.
+
+    ``ON CONFLICT DO UPDATE … WHERE (cols) IS DISTINCT FROM EXCLUDED`` so identical
+    re-ingest returns nothing and does not call ``mark_engine_dirty_from``.
+    Dirty range starts at ``min(changed session_date) + 1`` (σ/ADV uses bars < S).
+    """
     if not rows:
         return 0
     sql = text(
@@ -244,6 +250,30 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
           foreign_sell_val = EXCLUDED.foreign_sell_val,
           foreign_net_val = EXCLUDED.foreign_net_val,
           meta = EXCLUDED.meta
+        WHERE (
+          ref.daily_bar.open_px,
+          ref.daily_bar.high_px,
+          ref.daily_bar.low_px,
+          ref.daily_bar.close_px,
+          ref.daily_bar.volume,
+          ref.daily_bar.value_vnd,
+          ref.daily_bar.foreign_buy_val,
+          ref.daily_bar.foreign_sell_val,
+          ref.daily_bar.foreign_net_val,
+          ref.daily_bar.meta
+        ) IS DISTINCT FROM (
+          EXCLUDED.open_px,
+          EXCLUDED.high_px,
+          EXCLUDED.low_px,
+          EXCLUDED.close_px,
+          EXCLUDED.volume,
+          EXCLUDED.value_vnd,
+          EXCLUDED.foreign_buy_val,
+          EXCLUDED.foreign_sell_val,
+          EXCLUDED.foreign_net_val,
+          EXCLUDED.meta
+        )
+        RETURNING session_date, provider
         """
     )
     import json
@@ -254,23 +284,26 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
         d = r.model_dump()
         d["meta"] = json.dumps(d["meta"]) if d.get("meta") is not None else None
         payloads.append(d)
-    n = conn.execute(sql, payloads).rowcount or 0
-    # σ/ADV for session S uses SSI bars with date < S (last ~61 sessions). A bar on D
-    # invalidates engines in (D, D+~100d]; mark dirty so the next dry-run cannot stay CLEAN.
-    ssi_dates = sorted(
-        {r.session_date for r in rows if str(r.provider).upper() == "SSI"}
-    )
-    if ssi_dates:
+    # Per-row execute so RETURNING aggregates correctly (executemany drops rows).
+    changed_ssi: set[date] = set()
+    n = 0
+    for payload in payloads:
+        result = conn.execute(sql, payload)
+        returned = result.fetchall()
+        n += len(returned)
+        for session_date, provider in returned:
+            if str(provider).upper() == "SSI":
+                if isinstance(session_date, date):
+                    changed_ssi.add(session_date)
+                else:
+                    changed_ssi.add(date.fromisoformat(str(session_date)))
+    if changed_ssi:
         from undercurrent.ops.stage_run import mark_engine_dirty_from
 
-        # ~61 trading days ≈ 90 calendar; pad to 100 so we never miss a window edge.
-        _window_pad = timedelta(days=100)
-        for d0 in ssi_dates:
-            mark_engine_dirty_from(
-                conn,
-                from_date=d0 + timedelta(days=1),
-                to_date=d0 + _window_pad,
-            )
+        mark_engine_dirty_from(
+            conn,
+            from_date=min(changed_ssi) + timedelta(days=1),
+        )
     return n
 
 

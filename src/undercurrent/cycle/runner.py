@@ -31,6 +31,28 @@ def _daterange(start: date, end: date) -> list[date]:
     return out
 
 
+def _trading_dates(
+    start: date, end: date, *, bronze_root: Path
+) -> tuple[list[date], list[date]]:
+    """Split [start, end] into trading days vs non-trading with bronze present.
+
+    Non-trading dates (weekends/holidays) are never staged; bronze-only noise
+    (e.g. collector test drop on Saturday) is reported once as SKIPPED_NON_TRADING.
+    """
+    from undercurrent.market_rules import is_trading_day
+
+    trading: list[date] = []
+    skipped: list[date] = []
+    for d in _daterange(start, end):
+        if is_trading_day(d):
+            trading.append(d)
+            continue
+        bronze_day = bronze_root / d.isoformat()
+        if bronze_day.is_dir():
+            skipped.append(d)
+    return trading, skipped
+
+
 def _decide(stored_fp: str | None, current_fp: str, *, force: bool) -> Decision:
     if force:
         return "FINGERPRINT_CHANGED" if stored_fp else "NEW"
@@ -111,7 +133,9 @@ def plan_cycle(
     that date (caller must recompute post-run when executing).
     """
     start = from_date or _default_from_date(through, bronze_root)
-    dates = _daterange(start, through)
+    dates, skipped = _trading_dates(start, through, bronze_root=bronze_root)
+    for d in skipped:
+        print(f"{d.isoformat()} | SKIPPED_NON_TRADING")
     eng = make_engine()
     plan: list[tuple[date, Stage, Decision, str]] = []
     with eng.connect() as conn:
@@ -241,7 +265,9 @@ def run_cycle(
     from undercurrent.ops.stage_run import fail_running_stage_runs
 
     start = from_date or _default_from_date(through, bronze_root)
-    dates = _daterange(start, through)
+    dates, skipped = _trading_dates(start, through, bronze_root=bronze_root)
+    for d in skipped:
+        print(f"{d.isoformat()} | SKIPPED_NON_TRADING")
     results: list[tuple[date, Stage, Decision]] = []
     eng = make_engine()
     with eng.begin() as conn:

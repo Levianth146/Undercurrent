@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
-from undercurrent.api.envelope import decimal_str, wrap
+from undercurrent.api.envelope import wrap
+from undercurrent.api.json_fmt import normalize_tree
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["bars"])
@@ -47,21 +48,11 @@ def get_bars(
         limit=limit,
         cursor=cursor,
     )
-    data = []
-    for r in rows:
-        data.append(
-            {
-                **r,
-                "last_px": decimal_str(r.get("last_px")),
-                "mid_px": decimal_str(r.get("mid_px")),
-                "val": decimal_str(r.get("val")),
-                "f_buy_val": decimal_str(r.get("f_buy_val")),
-                "f_sell_val": decimal_str(r.get("f_sell_val")),
-            }
-        )
+    data = normalize_tree(rows)
+    last = rows[-1]["bar_end"] if rows else None
     return wrap(
         data,
-        data_as_of=None,
+        data_as_of=last,
         mode=resolved.mode,
         source="NEO",
         quality=resolved.quality if data else "NO_DATA",

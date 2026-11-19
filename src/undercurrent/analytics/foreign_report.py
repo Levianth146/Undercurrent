@@ -158,64 +158,12 @@ def _render_md(payload: dict[str, Any], rankings: dict[str, list[dict[str, Any]]
 
 
 def _ranking_from_db(session_date: str, as_of: datetime) -> list[dict[str, Any]]:
-    """Simple ranking from latest A.cusum / A.z / details.class at as_of."""
+    """Ranking from latest A.cusum / A.z / details.class at as_of (shared with F008)."""
+    from undercurrent.analytics.foreign_ranking import ranking_at
+
     eng = make_engine()
     with eng.connect() as conn:
-        rows = conn.execute(
-            text(
-                """
-                SELECT DISTINCT ON (symbol, name) symbol, name, value, details, ts
-                FROM analytics.metric
-                WHERE session_date = :d AND ts <= :t
-                  AND name IN ('A.cusum_pos','A.cusum_neg','A.z')
-                ORDER BY symbol, name, ts DESC
-                """
-            ),
-            {"d": session_date, "t": as_of},
-        ).mappings().all()
-    by_sym: dict[str, dict[str, Any]] = {}
-    for r in rows:
-        s = by_sym.setdefault(r["symbol"], {"symbol": r["symbol"]})
-        s[r["name"]] = r["value"]
-        det = r["details"] or {}
-        if isinstance(det, str):
-            det = json.loads(det)
-        s["class"] = det.get("class")
-        wu = det.get("warmup") or []
-        if isinstance(wu, list):
-            s["warmup"] = "WARMUP_SAME_SESSION" in wu
-        else:
-            s["warmup"] = bool(wu)
-    from undercurrent.analytics.foreign_flow import RankRow, rank_equities
-
-    ranked = rank_equities(
-        [
-            RankRow(
-                symbol=s["symbol"],
-                class_name=s.get("class") if s.get("class") != "FLOW_SPIKE" else None,
-                s_pos=float(s.get("A.cusum_pos") or 0.0),
-                s_neg=float(s.get("A.cusum_neg") or 0.0),
-                z_a=s.get("A.z"),
-                warmup_or_degraded=bool(s.get("warmup")),
-            )
-            for s in by_sym.values()
-        ]
-    )
-    out: list[dict[str, Any]] = []
-    for rr in ranked:
-        row: dict[str, Any] = {
-            "symbol": rr.symbol,
-            "class": rr.class_name,
-            "s_pos": _round2(rr.s_pos),
-            "s_neg": _round2(rr.s_neg),
-            "abs_z": _round2(abs(rr.z_a) if rr.z_a is not None else None),
-            "warmup": rr.warmup_or_degraded,
-        }
-        label, sval = _s_display(row)
-        row["s_label"] = label
-        row["s_display"] = sval
-        out.append(row)
-    return out
+        return ranking_at(conn, session_date=session_date, as_of=as_of)
 
 
 def _sanity_from_db(session_date: str) -> dict[str, Any]:

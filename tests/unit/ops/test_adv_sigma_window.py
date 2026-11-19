@@ -7,11 +7,11 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
+from tests.helpers.db_scratch import assert_not_dev_database, scratch_engine
 
 from undercurrent.normalize.models import DailyBar
 from undercurrent.ops.fingerprints import adv_sigma_window_hash
 from undercurrent.ops.stage_run import upsert_stage_run
-from undercurrent.store.db import make_engine
 from undercurrent.store.repositories import (
     ensure_instrument,
     load_sigma_d_by_symbol,
@@ -41,6 +41,7 @@ def _bar(session_date: date, *, close: str = "10000", volume: int = 1_000_000) -
 
 
 def _cleanup(conn) -> None:  # noqa: ANN001
+    assert_not_dev_database(conn)
     conn.execute(
         text("DELETE FROM ref.daily_bar WHERE symbol = :s AND provider = 'SSI'"),
         {"s": _SYM},
@@ -56,15 +57,15 @@ def _cleanup(conn) -> None:  # noqa: ANN001
 
 @pytest.fixture
 def db_conn():
+    eng = scratch_engine()
     try:
-        eng = make_engine()
         with eng.begin() as conn:
             _cleanup(conn)
             ensure_instrument(conn, _SYM, "HOSE", "EQUITY")
             yield conn
             _cleanup(conn)
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"db unavailable: {exc}")
+    finally:
+        eng.dispose()
 
 
 def test_sigma_window_ignores_bars_on_and_after_session(db_conn) -> None:
@@ -128,3 +129,63 @@ def test_upsert_ssi_daily_bar_marks_engine_dirty_from_next_session(db_conn) -> N
     ).mappings().one()
     assert str(row["input_fingerprint"]).startswith("DIRTY:")
     assert row["status"] == "skipped"
+
+
+def test_identical_ssi_upsert_marks_nothing(db_conn) -> None:
+    """Re-upserting identical SSI bars must not dirty engine stage_run."""
+    ts = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    bar = _bar(_D - timedelta(days=1), close="15000")
+    upsert_daily_bars(db_conn, [bar])
+    upsert_stage_run(
+        db_conn,
+        session_date=_D,
+        stage="engine",
+        input_fingerprint="sha256:clean",
+        output_hashes={},
+        status="ok",
+        started_at=ts,
+        finished_at=ts,
+    )
+    upsert_daily_bars(db_conn, [bar])  # identical
+    row = db_conn.execute(
+        text(
+            """
+            SELECT input_fingerprint, status FROM ops.stage_run
+            WHERE session_date = :d AND stage = 'engine'
+            """
+        ),
+        {"d": _D},
+    ).mappings().one()
+    assert row["input_fingerprint"] == "sha256:clean"
+    assert row["status"] == "ok"
+
+
+def test_changed_close_marks_from_min_plus_one(db_conn) -> None:
+    """Changing one close_px dirties from that bar's date + 1."""
+    ts = datetime(2026, 11, 18, 9, 0, tzinfo=UTC)
+    d_bar = _D - timedelta(days=1)
+    upsert_daily_bars(db_conn, [_bar(d_bar, close="15000")])
+    for d in (_D, _D + timedelta(days=1)):
+        upsert_stage_run(
+            db_conn,
+            session_date=d,
+            stage="engine",
+            input_fingerprint=f"sha256:{d.isoformat()}",
+            output_hashes={},
+            status="ok",
+            started_at=ts,
+            finished_at=ts,
+        )
+    upsert_daily_bars(db_conn, [_bar(d_bar, close="15001")])
+    for d in (_D, _D + timedelta(days=1)):
+        row = db_conn.execute(
+            text(
+                """
+                SELECT input_fingerprint, status FROM ops.stage_run
+                WHERE session_date = :d AND stage = 'engine'
+                """
+            ),
+            {"d": d},
+        ).mappings().one()
+        assert str(row["input_fingerprint"]).startswith("DIRTY:"), d
+        assert row["status"] == "skipped"
