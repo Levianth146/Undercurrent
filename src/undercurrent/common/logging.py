@@ -10,7 +10,8 @@ from typing import Any
 import structlog
 
 _SENSITIVE = re.compile(
-    r"(authorization|access_token|refresh_token|password|passwd|secret)",
+    r"(authorization|access_token|refresh_token|password|passwd|secret|"
+    r"api[_-]?key|x-api-key|uc_api_key)",
     re.IGNORECASE,
 )
 

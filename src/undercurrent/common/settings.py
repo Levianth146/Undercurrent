@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     )
     ssi_report_dir: str = Field(default="reports/ssi", alias="SSI_REPORT_DIR")
 
+    uc_api_host: str = Field(default="127.0.0.1", alias="UC_API_HOST")
+    uc_api_port: int = Field(default=8000, alias="UC_API_PORT")
+    uc_api_key: str = Field(default="", alias="UC_API_KEY")
+    uc_cors_origin: str = Field(default="", alias="UC_CORS_ORIGIN")
+
 
 def get_settings() -> Settings:
     return Settings()

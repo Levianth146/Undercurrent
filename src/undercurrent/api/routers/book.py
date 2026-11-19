@@ -1,0 +1,85 @@
+"""Book integrity GETs."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.engine import Connection
+
+from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
+from undercurrent.api.envelope import decimal_str, wrap
+from undercurrent.store import queries as q
+
+router = APIRouter(tags=["book"])
+
+
+@router.get("/book/{session_date}")
+def book_day(
+    session_date: date,
+    conn: Annotated[Connection, Depends(db_conn)],
+    config_hash: str | None = None,
+) -> dict[str, Any]:
+    try:
+        resolved = resolve_run(conn, session_date=session_date, engine_config_hash=config_hash)
+    except DuplicateRunsError as exc:
+        raise_duplicate_http(exc)
+        raise
+    if resolved.quality == "NO_DATA":
+        return wrap(
+            {},
+            data_as_of=None,
+            mode=resolved.mode,
+            source="NEO",
+            quality="NO_DATA",
+            engine_config_hash=resolved.engine_config_hash,
+            stage_hint=resolved.stage_hint,
+        )
+    payload = q.book_day(
+        conn,
+        session_date=session_date,
+        config_hash=resolved.engine_config_hash,
+        run_id=resolved.run_id,
+    )
+    return wrap(
+        payload,
+        data_as_of=None,
+        mode=resolved.mode,
+        source="NEO",
+        quality=resolved.quality,
+        run_id=resolved.run_id,
+        engine_config_hash=resolved.engine_config_hash,
+        stage_hint=resolved.stage_hint,
+    )
+
+
+@router.get("/book/events/{event_id}")
+def book_event(
+    event_id: int,
+    conn: Annotated[Connection, Depends(db_conn)],
+    config_hash: str | None = None,
+) -> dict[str, Any]:
+    row = q.book_event_detail(conn, event_id=event_id, config_hash=config_hash)
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown event_id")
+    details = row.get("details") or {}
+    if isinstance(details, dict):
+        before = details.get("book_before") or details.get("before")
+        after = details.get("book_after") or details.get("after")
+    else:
+        before = after = None
+    data = {
+        **{k: (decimal_str(v) if k == "price" else v) for k, v in row.items()},
+        "book_before": before,
+        "book_after": after,
+    }
+    return wrap(
+        data,
+        data_as_of=row.get("ts"),
+        mode="REPLAY",
+        source="NEO",
+        quality="OK",
+        run_id=str(row.get("run_id")) if row.get("run_id") else None,
+        engine_config_hash=str(row.get("config_hash")) if row.get("config_hash") else None,
+    )

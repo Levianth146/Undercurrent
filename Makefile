@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval
+.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow
 
 DATE ?=
 SPEED ?= 0
@@ -16,7 +16,17 @@ lint:
 	uv run mypy src/undercurrent
 
 test:
-	uv run pytest -q
+	uv run pytest -q -m "not slow"
+
+test-slow:
+	uv run pytest -q -m slow
+
+api:
+	uv run uvicorn undercurrent.api.main:app --host $${UC_API_HOST:-127.0.0.1} --port $${UC_API_PORT:-8000}
+
+demo:
+	docker compose up -d db
+	@echo "DB up. Run engine REPLAY separately, then: make api"
 
 collector:
 	uv run python -m undercurrent.collector.main

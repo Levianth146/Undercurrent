@@ -779,6 +779,8 @@ def record(
         "run_context": dict(run_context or {}),
         "Q": result.Q,
         "Q_vis": result.Q_vis,
+        "impact_bps": list(result.impact_bps),
+        "checks": [c.__dict__ if hasattr(c, "__dict__") else c for c in result.checks],
     }
     repos.insert_pretrade_audit(
         conn,

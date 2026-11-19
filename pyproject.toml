@@ -18,6 +18,8 @@ dependencies = [
   "alembic>=1.14",
   "orjson>=3.13.0",
   "pyarrow>=26.0.1",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
 ]
 
 [project.optional-dependencies]
@@ -47,6 +49,7 @@ undercurrent-book-inspect = "undercurrent.analytics.book_inspect:main"
 undercurrent-pretrade = "undercurrent.execution.cli:main"
 undercurrent-batch-eval = "undercurrent.execution.batch_eval:main"
 undercurrent-cycle = "undercurrent.cycle.runner:main"
+undercurrent-api = "undercurrent.api.main:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -60,6 +63,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+markers = [
+  "slow: full-day API latency / heavy fixture checks (run before F008 commits)",
+]
 
 [tool.ruff]
 line-length = 100

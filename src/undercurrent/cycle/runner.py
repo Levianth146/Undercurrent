@@ -208,6 +208,7 @@ def _run_engine(
         "book_events_alerts_hash",
         "bronze_neo_fp",
         "config_hash",
+        "run_id",
     ):
         for line in out.splitlines():
             if f"{key}=" in line:

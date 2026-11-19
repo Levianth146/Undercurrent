@@ -1,0 +1,442 @@
+"""Read-only SQL helpers for the F008 API (bound parameters only)."""
+
+from __future__ import annotations
+
+import base64
+import json
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+
+from undercurrent.ops.stage_run import get_stage_run
+
+
+def db_ping(conn: Connection) -> bool:
+    try:
+        conn.execute(text("SELECT 1"))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _dq_rollup(conn: Connection, session_date: date) -> dict[str, Any]:
+    rows = conn.execute(
+        text(
+            """
+            SELECT severity, COUNT(*)::int AS n
+            FROM ops.dq_issue
+            WHERE session_date = :d
+            GROUP BY severity
+            """
+        ),
+        {"d": session_date},
+    ).mappings().all()
+    by_sev = {str(r["severity"]): int(r["n"]) for r in rows}
+    return {"by_severity": by_sev, "total": sum(by_sev.values())}
+
+
+def list_session_summaries(
+    conn: Connection, *, limit: int = 100, cursor: str | None = None
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Sessions that appear in ops.stage_run, newest first."""
+    after = date.fromisoformat(cursor) if cursor else date.max
+    rows = conn.execute(
+        text(
+            """
+            SELECT session_date FROM ops.stage_run
+            WHERE session_date < :after
+            GROUP BY session_date
+            ORDER BY session_date DESC
+            LIMIT :lim
+            """
+        ),
+        {"after": after, "lim": limit + 1},
+    ).fetchall()
+    dates = [r[0] for r in rows]
+    next_c = None
+    if len(dates) > limit:
+        dates = dates[:limit]
+        next_c = dates[-1].isoformat()
+    out: list[dict[str, Any]] = []
+    for d in dates:
+        statuses: dict[str, str] = {}
+        for stage in ("ssi", "ingest", "engine"):
+            row = get_stage_run(conn, session_date=d, stage=stage)
+            statuses[stage] = str(row["status"]) if row else "missing"
+        complete = all(statuses[s] == "ok" for s in ("ssi", "ingest", "engine"))
+        out.append(
+            {
+                "session_date": d.isoformat(),
+                "ssi": statuses["ssi"],
+                "ingest": statuses["ingest"],
+                "engine": statuses["engine"],
+                "complete": complete,
+                "dq": _dq_rollup(conn, d),
+            }
+        )
+    return out, next_c
+
+
+def latest_complete_session_date(conn: Connection) -> date | None:
+    rows = conn.execute(
+        text(
+            """
+            SELECT session_date FROM ops.stage_run
+            GROUP BY session_date
+            ORDER BY session_date DESC
+            """
+        )
+    ).fetchall()
+    for (d,) in rows:
+        ok = True
+        for stage in ("ssi", "ingest", "engine"):
+            row = get_stage_run(conn, session_date=d, stage=stage)
+            if not row or row["status"] != "ok":
+                ok = False
+                break
+        if ok:
+            assert isinstance(d, date)
+            return d
+    return None
+
+
+def encode_cursor(payload: dict[str, Any]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
+
+
+def decode_cursor(cursor: str | None) -> dict[str, Any] | None:
+    if not cursor:
+        return None
+    try:
+        raw: Any = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+    except (ValueError, json.JSONDecodeError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def foreign_ranking(
+    conn: Connection,
+    *,
+    session_date: date,
+    config_hash: str,
+    at_minute: str | None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Module A metrics near clock slot (latest ts <= at on session_date)."""
+    # Prefer stealth / flow z metrics if present; otherwise latest metric names.
+    params: dict[str, Any] = {"d": session_date, "h": config_hash, "lim": limit}
+    time_filter = ""
+    if at_minute:
+        # at_minute HH:MM → construct timestamptz on session_date in +07
+        params["at"] = f"{session_date.isoformat()} {at_minute}:00+07"
+        time_filter = "AND ts <= CAST(:at AS timestamptz)"
+    rows = conn.execute(
+        text(
+            f"""
+            SELECT DISTINCT ON (symbol) symbol, name, value, ts, details
+            FROM analytics.metric
+            WHERE session_date = :d AND config_hash = :h
+              AND name LIKE 'A.%'
+              {time_filter}
+            ORDER BY symbol, ts DESC
+            LIMIT :lim
+            """
+        ),
+        params,
+    ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def foreign_series(
+    conn: Connection,
+    *,
+    session_date: date,
+    config_hash: str,
+    symbol: str,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    cur = decode_cursor(cursor) or {}
+    after_ts = cur.get("ts")
+    params: dict[str, Any] = {
+        "d": session_date,
+        "h": config_hash,
+        "s": symbol.upper(),
+        "lim": limit + 1,
+    }
+    extra = ""
+    if after_ts:
+        params["after"] = after_ts
+        extra = "AND ts > CAST(:after AS timestamptz)"
+    rows = conn.execute(
+        text(
+            f"""
+            SELECT ts, name, value, details
+            FROM analytics.metric
+            WHERE session_date = :d AND config_hash = :h AND symbol = :s
+              AND name LIKE 'A.%'
+              {extra}
+            ORDER BY ts ASC, name ASC
+            LIMIT :lim
+            """
+        ),
+        params,
+    ).mappings().all()
+    items = [dict(r) for r in rows]
+    next_c = None
+    if len(items) > limit:
+        items = items[:limit]
+        last_ts = items[-1]["ts"]
+        if isinstance(last_ts, datetime):
+            next_c = encode_cursor({"ts": last_ts.isoformat()})
+    return items, next_c
+
+
+def book_day(
+    conn: Connection,
+    *,
+    session_date: date,
+    config_hash: str,
+    run_id: str | None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"d": session_date, "h": config_hash}
+    run_filter = ""
+    if run_id:
+        params["r"] = run_id
+        run_filter = "AND run_id = :r"
+    events = conn.execute(
+        text(
+            f"""
+            SELECT event_id, ts, symbol, kind, side, price, qty, details
+            FROM analytics.book_event
+            WHERE session_date = :d AND config_hash = :h {run_filter}
+            ORDER BY ts ASC
+            LIMIT 500
+            """
+        ),
+        params,
+    ).mappings().all()
+    kind_counts: dict[str, int] = {}
+    for e in events:
+        k = str(e["kind"])
+        kind_counts[k] = kind_counts.get(k, 0) + 1
+    stale = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM analytics.alert
+            WHERE session_date = :d AND config_hash = :h
+              AND alert_type = 'STALE_BOOK'
+            """
+        ),
+        params,
+    ).scalar()
+    return {
+        "events": [dict(e) for e in events],
+        "kind_counts": kind_counts,
+        "STALE_BOOK_totals": int(stale or 0),
+    }
+
+
+def book_event_detail(
+    conn: Connection, *, event_id: int, config_hash: str | None = None
+) -> dict[str, Any] | None:
+    params: dict[str, Any] = {"id": event_id}
+    extra = ""
+    if config_hash:
+        params["h"] = config_hash
+        extra = "AND config_hash = :h"
+    row = conn.execute(
+        text(
+            f"""
+            SELECT event_id, ts, symbol, kind, side, price, qty, details,
+                   session_date, config_hash, run_id
+            FROM analytics.book_event
+            WHERE event_id = :id {extra}
+            LIMIT 1
+            """
+        ),
+        params,
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def bars_1m(
+    conn: Connection,
+    *,
+    session_date: date,
+    config_hash: str,
+    symbol: str,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    cur = decode_cursor(cursor) or {}
+    after = cur.get("bar_end")
+    params: dict[str, Any] = {
+        "d": session_date,
+        "h": config_hash,
+        "s": symbol.upper(),
+        "lim": limit + 1,
+    }
+    extra = ""
+    if after:
+        params["after"] = after
+        extra = "AND bar_end > CAST(:after AS timestamptz)"
+    rows = conn.execute(
+        text(
+            f"""
+            SELECT bar_end, symbol, last_px, mid_px, vol, val,
+                   f_buy_val, f_sell_val, spread_ticks_twa, obi_twa
+            FROM analytics.bar
+            WHERE session_date = :d AND config_hash = :h
+              AND symbol = :s AND bar_sec = 60
+              {extra}
+            ORDER BY bar_end ASC
+            LIMIT :lim
+            """
+        ),
+        params,
+    ).mappings().all()
+    items = [dict(r) for r in rows]
+    next_c = None
+    if len(items) > limit:
+        items = items[:limit]
+        be = items[-1]["bar_end"]
+        if isinstance(be, datetime):
+            next_c = encode_cursor({"bar_end": be.isoformat()})
+    return items, next_c
+
+
+def dq_day_report(conn: Connection, *, session_date: date) -> dict[str, Any] | None:
+    n = conn.execute(
+        text("SELECT COUNT(*)::int FROM ops.dq_issue WHERE session_date = :d"),
+        {"d": session_date},
+    ).scalar()
+    conn_n = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM ops.conn_event
+            WHERE ts::date = :d
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    if not n and not conn_n:
+        return None
+    issues = conn.execute(
+        text(
+            """
+            SELECT issue_type, severity, COUNT(*)::int AS n
+            FROM ops.dq_issue WHERE session_date = :d
+            GROUP BY issue_type, severity
+            ORDER BY n DESC
+            """
+        ),
+        {"d": session_date},
+    ).mappings().all()
+    return {
+        "coverage": {"dq_issue_rows": int(n or 0)},
+        "latency": {"p50": None, "p95": None, "p99": None},
+        "issues": [dict(r) for r in issues],
+        "feed_reliability": {"conn_events": int(conn_n or 0)},
+        "token_renewals": None,
+    }
+
+
+def list_sim_orders(
+    conn: Connection, *, limit: int = 100, cursor: str | None = None
+) -> tuple[list[dict[str, Any]], str | None]:
+    after_id = int((decode_cursor(cursor) or {}).get("order_id", 0))
+    rows = conn.execute(
+        text(
+            """
+            SELECT order_id, portfolio_id, symbol, side, qty, limit_px,
+                   decision_ts, arrival_ts, status, pretrade, tca, run_id,
+                   research_mode, gate_overall, is_simulated
+            FROM exec.sim_order
+            WHERE order_id > :after AND research_mode = FALSE
+            ORDER BY order_id ASC
+            LIMIT :lim
+            """
+        ),
+        {"after": after_id, "lim": limit + 1},
+    ).mappings().all()
+    items = [dict(r) for r in rows]
+    next_c = None
+    if len(items) > limit:
+        items = items[:limit]
+        next_c = encode_cursor({"order_id": items[-1]["order_id"]})
+    return items, next_c
+
+
+def get_sim_order(conn: Connection, *, order_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        text("SELECT * FROM exec.sim_order WHERE order_id = :id"),
+        {"id": order_id},
+    ).mappings().first()
+    if not row:
+        return None
+    fills = conn.execute(
+        text(
+            """
+            SELECT fill_id, ts, px, qty, fee_vnd, config_hash
+            FROM exec.sim_fill WHERE order_id = :id ORDER BY ts
+            """
+        ),
+        {"id": order_id},
+    ).mappings().all()
+    out = dict(row)
+    out["fills"] = [dict(f) for f in fills]
+    tca = out.get("tca")
+    if isinstance(tca, dict):
+        out["refused_phantom"] = tca.get("PHANTOM_REFUSED") or tca.get("phantom_refused")
+    return out
+
+
+def portfolio_snapshot(
+    conn: Connection, *, code: str, on_date: date
+) -> dict[str, Any] | None:
+    port = conn.execute(
+        text("SELECT portfolio_id, code, name, cash_vnd FROM risk.portfolio WHERE code = :c"),
+        {"c": code},
+    ).mappings().first()
+    if not port:
+        return None
+    pid = port["portfolio_id"]
+    positions = conn.execute(
+        text(
+            """
+            SELECT symbol, qty, qty_settled, avg_px,
+                   (qty - qty_settled) AS unsettled_qty
+            FROM risk.position WHERE portfolio_id = :p
+            """
+        ),
+        {"p": pid},
+    ).mappings().all()
+    snap = conn.execute(
+        text(
+            """
+            SELECT ts, nav, details
+            FROM risk.portfolio_snapshot
+            WHERE portfolio_id = :p AND ts::date <= :d
+            ORDER BY ts DESC LIMIT 1
+            """
+        ),
+        {"p": pid, "d": on_date},
+    ).mappings().first()
+    return {
+        "code": port["code"],
+        "name": port["name"],
+        "cash_vnd": str(port["cash_vnd"]),
+        "positions": [
+            {
+                **dict(p),
+                "avg_px": str(p["avg_px"]) if p.get("avg_px") is not None else None,
+            }
+            for p in positions
+        ],
+        "snapshot": dict(snap) if snap else None,
+        "date": on_date.isoformat(),
+        "reserves": None,
+    }
