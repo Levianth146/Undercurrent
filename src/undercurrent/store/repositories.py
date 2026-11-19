@@ -718,23 +718,21 @@ def metrics_alerts_hash(
     metrics: Sequence[dict[str, Any]],
     alerts: Sequence[dict[str, Any]],
 ) -> str:
-    """Canonical SHA256 of metrics+alerts for audit (F004)."""
+    """Canonical SHA256 of metrics+alerts for audit (F004).
+
+    Content hash: omits run_id / git / created_at / serial ids; keeps config_hash.
+    """
     import hashlib
     import json
-    from datetime import datetime
 
-    def _norm(obj: Any) -> Any:
-        if isinstance(obj, datetime):
-            return obj.isoformat()
-        if isinstance(obj, dict):
-            return {k: _norm(obj[k]) for k in sorted(obj)}
-        if isinstance(obj, list):
-            return [_norm(x) for x in obj]
-        return obj
+    from undercurrent.common.content_hash import norm_content
 
-    m = sorted((_norm(dict(r)) for r in metrics), key=lambda r: (r["symbol"], r["name"], r["ts"]))
+    m = sorted(
+        (norm_content(dict(r)) for r in metrics),
+        key=lambda r: (r["symbol"], r["name"], r["ts"]),
+    )
     a = sorted(
-        (_norm(dict(r)) for r in alerts),
+        (norm_content(dict(r)) for r in alerts),
         key=lambda r: (r["symbol"], r["alert_type"], r["ts"]),
     )
     blob = json.dumps({"metrics": m, "alerts": a}, separators=(",", ":"), default=str)
@@ -746,30 +744,25 @@ def book_events_alerts_hash(
     metrics: Sequence[dict[str, Any]],
     alerts: Sequence[dict[str, Any]],
 ) -> str:
-    """Canonical SHA256 of book events + B.* metrics + Module B alerts (F005)."""
+    """Canonical SHA256 of book events + B.* metrics + Module B alerts (F005).
+
+    Content hash: omits run_id / git / created_at / serial ids; keeps config_hash.
+    """
     import hashlib
     import json
-    from datetime import datetime
 
-    def _norm(obj: Any) -> Any:
-        if isinstance(obj, datetime):
-            return obj.isoformat()
-        if isinstance(obj, dict):
-            return {k: _norm(obj[k]) for k in sorted(obj) if not str(k).startswith("_")}
-        if isinstance(obj, list):
-            return [_norm(x) for x in obj]
-        return obj
+    from undercurrent.common.content_hash import norm_content
 
     e = sorted(
-        (_norm(dict(r)) for r in events),
+        (norm_content(dict(r)) for r in events),
         key=lambda r: (r.get("symbol", ""), r.get("kind", ""), r.get("side", ""), r.get("ts", "")),
     )
     m = sorted(
-        (_norm(dict(r)) for r in metrics),
+        (norm_content(dict(r)) for r in metrics),
         key=lambda r: (r["symbol"], r["name"], r["ts"]),
     )
     a = sorted(
-        (_norm(dict(r)) for r in alerts),
+        (norm_content(dict(r)) for r in alerts),
         key=lambda r: (r["symbol"], r["alert_type"], r.get("side") or "", r["ts"]),
     )
     blob = json.dumps(
@@ -1501,12 +1494,12 @@ def reset_sim_portfolio(
     portfolio_name: str,
     init_path: Path | str,
     yes: bool,
-    i_am_nam: bool = False,
+    i_am_levianth: bool = False,
 ) -> dict[str, Any]:
     """Delete NON-research sim orders/fills/snapshots; re-seed cash/holdings from YAML.
 
     Never touches research_mode rows. Refuses when yes=False (dry counts only).
-    ``code=sim_default`` requires ``i_am_nam=True`` (owner only).
+    ``code=sim_default`` requires ``i_am_levianth=True`` (owner only).
     Never rewinds ``exec.sim_order_order_id_seq`` (may bump up to MAX after apply).
     """
     import yaml
@@ -1518,10 +1511,10 @@ def reset_sim_portfolio(
 
     db_name = make_url(get_settings().database_url).database or ""
     # Unit/agent safety: never mutate the named dev DB unless owner override.
-    if db_name == "undercurrent" and not i_am_nam:
+    if db_name == "undercurrent" and not i_am_levianth:
         msg = (
             "refusing portfolio_reset against database 'undercurrent' "
-            "(dev DB). Use undercurrent_test / a scratch DB, or pass --i-am-nam"
+            "(dev DB). Use undercurrent_test / a scratch DB, or pass --i-am-levianth"
         )
         raise ValueError(msg)
 
@@ -1530,9 +1523,9 @@ def reset_sim_portfolio(
         msg = f"portfolio not found: {portfolio_name!r}"
         raise ValueError(msg)
     pid, code = resolved
-    if code == "sim_default" and not i_am_nam:
+    if code == "sim_default" and not i_am_levianth:
         msg = (
-            "refusing to reset portfolio code=sim_default without --i-am-nam "
+            "refusing to reset portfolio code=sim_default without --i-am-levianth "
             "(owner only). Create a scratch portfolio for experiments."
         )
         raise ValueError(msg)

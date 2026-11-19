@@ -4,8 +4,11 @@ Deletes NON-research sim orders/fills and portfolio snapshots; re-seeds
 cash/holdings. Never touches research_mode rows.
 
 Guards:
-- ``sim_default`` requires ``--i-am-nam`` (owner only). Agents/tests must use a
-  scratch portfolio they created for the task.
+- ``sim_default`` / destinational-dev DB ``undercurrent`` require
+  ``--i-am-levianth`` (owner only). Agents/tests must use a scratch portfolio.
+- For ``sim_default`` with ``--yes``, also require an interactive confirmation
+  read from ``/dev/tty``: the user must type the portfolio code ``sim_default``.
+  No TTY (agents, CI, piped stdin) → exit 3.
 - Never rewinds ``exec.sim_order_order_id_seq`` (may bump it up to MAX(order_id)
   to repair an accidental setval rewind).
 """
@@ -15,10 +18,48 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from undercurrent.store import repositories as repos
 from undercurrent.store.db import make_engine
+
+OWNER_FLAG = "--i-am-levianth"
+SIM_DEFAULT_CODE = "sim_default"
+
+
+def confirm_sim_default_via_tty(
+    *,
+    tty_in: TextIO | None = None,
+    tty_out: TextIO | None = None,
+) -> bool:
+    """Prompt on /dev/tty for the literal portfolio code ``sim_default``.
+
+    Returns False when no TTY is available or the typed line does not match.
+    """
+    close_in = False
+    close_out = False
+    try:
+        if tty_in is None:
+            tty_in = open("/dev/tty", encoding="utf-8")  # noqa: SIM115
+            close_in = True
+        if tty_out is None:
+            tty_out = open("/dev/tty", "w", encoding="utf-8")  # noqa: SIM115
+            close_out = True
+        tty_out.write(
+            f'Type portfolio code "{SIM_DEFAULT_CODE}" to confirm destructive reset: '
+        )
+        tty_out.flush()
+        line = tty_in.readline()
+        if not line:
+            return False
+        return line.strip() == SIM_DEFAULT_CODE
+    except OSError:
+        return False
+    finally:
+        if close_in and tty_in is not None:
+            tty_in.close()
+        if close_out and tty_out is not None:
+            tty_out.close()
 
 
 def reset(
@@ -26,7 +67,7 @@ def reset(
     portfolio: str,
     init_path: Path,
     yes: bool,
-    i_am_nam: bool = False,
+    i_am_levianth: bool = False,
 ) -> dict[str, Any]:
     eng = make_engine()
     with eng.begin() as conn:
@@ -35,7 +76,7 @@ def reset(
             portfolio_name=portfolio,
             init_path=init_path,
             yes=yes,
-            i_am_nam=i_am_nam,
+            i_am_levianth=i_am_levianth,
         )
 
 
@@ -63,22 +104,43 @@ def main(argv: list[str] | None = None) -> int:
         help="Apply the reset (without this flag: print counts and refuse)",
     )
     p.add_argument(
-        "--i-am-nam",
+        OWNER_FLAG,
         action="store_true",
-        dest="i_am_nam",
-        help="Required to reset code=sim_default (owner only; agents must not use)",
+        dest="i_am_levianth",
+        help=(
+            "Owner flag required to reset code=sim_default or destinational-dev DB. "
+            "For sim_default --yes, also type the code on /dev/tty."
+        ),
     )
     args = p.parse_args(argv)
     init_path = Path(args.init)
     if not init_path.is_file():
         print(f"init file not found: {init_path}", file=sys.stderr)
         return 2
+
+    # Resolve code early for TTY gate (before apply).
+    portfolio_arg = str(args.portfolio).strip()
+    if args.yes and portfolio_arg == SIM_DEFAULT_CODE:
+        if not args.i_am_levianth:
+            print(
+                f"refusing to reset {SIM_DEFAULT_CODE} without {OWNER_FLAG}",
+                file=sys.stderr,
+            )
+            return 1
+        if not confirm_sim_default_via_tty():
+            print(
+                f"refusing: no TTY or confirmation != {SIM_DEFAULT_CODE!r} "
+                "(agents/CI cannot reset sim_default)",
+                file=sys.stderr,
+            )
+            return 3
+
     try:
         counts = reset(
             portfolio=args.portfolio,
             init_path=init_path,
             yes=args.yes,
-            i_am_nam=bool(args.i_am_nam),
+            i_am_levianth=bool(args.i_am_levianth),
         )
     except ValueError as exc:
         print(str(exc), file=sys.stderr)

@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         "See `after.md` §restore: `ops.audit_log` log_id 43/44/46 = unapproved",
         "`PORTFOLIO_RESET` on portfolio_id=1 (`sim_default`). Then",
         "`setval(sim_order_order_id_seq, 32)` + CLI submit reused id 33 for a",
-        "200-share order. Guards added: `--i-am-nam` required for `sim_default`,",
+        "200-share order. Guards added: `--i-am-levianth` required for `sim_default`,",
         "refuse reset against DB `undercurrent` without it, never rewind sequence,",
         "`insert_sim_order` rejects explicit `order_id`.",
         "",
