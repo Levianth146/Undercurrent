@@ -74,6 +74,53 @@ def main(argv: list[str] | None = None) -> int:
     if not args.yes:
         print("refused: pass --yes to apply", file=sys.stderr)
         return 3
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text as _text
+
+    from undercurrent.cycle.runner import dirty_hint_message
+    from undercurrent.ops.audit import write_audit
+    from undercurrent.ops.stage_run import mark_engine_dirty_from
+    from undercurrent.store.db import make_engine as _make_engine
+
+    # Ledger reset dirties all engine stages from the earliest tracked date.
+    try:
+        eng2 = _make_engine()
+        with eng2.begin() as conn:
+            before = {
+                "orders": counts["orders"],
+                "fills": counts["fills"],
+                "snapshots": counts["snapshots"],
+                "research_orders_kept": counts["research_orders_kept"],
+            }
+            after = {
+                "orders": 0,
+                "fills": 0,
+                "snapshots": 0,
+                "research_orders_kept": counts["research_orders_kept"],
+                "cash_vnd": "reseeded",
+                "applied": True,
+            }
+            write_audit(
+                conn,
+                action="PORTFOLIO_RESET",
+                entity="portfolio",
+                entity_id=str(counts["portfolio_id"]),
+                before_state=before,
+                after_state=after,
+            )
+            row_min = conn.execute(
+                _text("SELECT MIN(session_date) FROM ops.stage_run WHERE stage='engine'")
+            ).scalar()
+            row_max = conn.execute(
+                _text("SELECT MAX(session_date) FROM ops.stage_run WHERE stage='engine'")
+            ).scalar()
+            d0 = row_min if row_min is not None else datetime.now(UTC).date()
+            latest = row_max if row_max is not None else d0
+            mark_engine_dirty_from(conn, from_date=d0)
+        print(dirty_hint_message(from_date=d0, latest=latest))
+    except Exception as exc:  # noqa: BLE001
+        print(f"dirty_hint warning: {exc}", file=sys.stderr)
     return 0
 
 

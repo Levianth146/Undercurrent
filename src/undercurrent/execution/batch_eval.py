@@ -344,29 +344,27 @@ def render_report(
         "## Primary (participation Q·P_ref/ADV20_vnd)",
         "",
     ]
-    for r in primary:
-        if r.gate_overall != "ALL":
-            continue
-        lines.append(
-            f"- {r.bucket}: n={r.n} mae={r.mae} bias={r.bias} "
+    from undercurrent.execution.format_out import fmt_bps
+
+    def _fmt_row(r: AccuracyRow) -> str:
+        return (
+            f"- {r.bucket}: n={r.n} mae={fmt_bps(r.mae)} bias={fmt_bps(r.bias)} "
             f"coverage={r.coverage} insufficient={r.insufficient} "
             f"mean_refused_at_pull_share_pct={r.mean_refused_at_pull_share_pct} "
             f"p90_refused_at_pull_share_pct={r.p90_refused_at_pull_share_pct} "
             f"mean_refused_cancel_share_pct={r.mean_refused_cancel_share_pct} "
             f"p90_refused_cancel_share_pct={r.p90_refused_cancel_share_pct}"
         )
+
+    for r in primary:
+        if r.gate_overall != "ALL":
+            continue
+        lines.append(_fmt_row(r))
     lines += ["", "## Secondary (notional bn)", ""]
     for r in secondary:
         if r.gate_overall != "ALL":
             continue
-        lines.append(
-            f"- {r.bucket}: n={r.n} mae={r.mae} bias={r.bias} "
-            f"coverage={r.coverage} insufficient={r.insufficient} "
-            f"mean_refused_at_pull_share_pct={r.mean_refused_at_pull_share_pct} "
-            f"p90_refused_at_pull_share_pct={r.p90_refused_at_pull_share_pct} "
-            f"mean_refused_cancel_share_pct={r.mean_refused_cancel_share_pct} "
-            f"p90_refused_cancel_share_pct={r.p90_refused_cancel_share_pct}"
-        )
+        lines.append(_fmt_row(r))
     return "\n".join(lines) + "\n"
 
 
@@ -920,6 +918,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--bronze-root", default="./bronze")
     p.add_argument("--out", default="reports/tca")
+    p.add_argument("--profile", action="store_true")
     args = p.parse_args(argv)
     dates = [d.strip() for d in args.dates.split(",") if d.strip()]
     bronze = Path(args.bronze_root)

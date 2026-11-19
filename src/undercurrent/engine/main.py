@@ -18,6 +18,7 @@ from undercurrent.bars.builder import BarBuilder, BarRow
 from undercurrent.bars.grid import read_conn_universe, resolve_universe
 from undercurrent.bars.instruments import spec_for_symbol
 from undercurrent.common.clock import EventClock
+from undercurrent.common.profile import StageTimer
 from undercurrent.common.settings import get_settings
 from undercurrent.engine.book_integrity_module import BookIntegrityModule
 from undercurrent.engine.foreign_flow_module import ForeignFlowModule
@@ -29,13 +30,16 @@ from undercurrent.execution.pretrade import load_fees, load_limits
 from undercurrent.market_rules.loader import load_market_rules
 from undercurrent.market_rules.rules import is_continuous_phase, session_phase_at
 from undercurrent.risk.portfolio import SimPortfolioProvider
+from undercurrent.store.accepted_cache import is_cache_valid, iter_accepted_snapshots
 from undercurrent.store.bronze_reader import BronzeRecord, iter_bronze_merged
 from undercurrent.store.db import make_engine
 from undercurrent.store.pipeline import run_pipeline
 from undercurrent.store.repositories import (
     append_engine_run_audit,
     book_events_alerts_hash,
+    count_bars_for_config,
     insert_issues,
+    load_bars_for_config,
     load_sigma_d_by_symbol,
     metrics_alerts_hash,
     replace_alerts_for_config,
@@ -321,6 +325,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--bars", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--config", default=None)
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--profile", action="store_true")
+    p.add_argument(
+        "--modules",
+        default="bars,A,B,sim",
+        help="Comma list: bars,A,B,sim (skip others; bar reuse when bars omitted)",
+    )
     p.add_argument(
         "--cascade",
         action="store_true",
@@ -340,6 +350,68 @@ def _dec(v: Any) -> float | None:
     if isinstance(v, Decimal):
         return float(v)
     return float(v)
+
+
+def _bronze_neo_fp(bronze_root: Path, session_date: str) -> str:
+    from undercurrent.ops.fingerprints import bronze_file_hashes
+
+    files = bronze_file_hashes(bronze_root, session_date, provider="NEO")
+    raw = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def _dicts_to_bar_rows(rows: list[dict[str, Any]]) -> list[BarRow]:
+    out: list[BarRow] = []
+    for r in rows:
+        flags = r.get("quality_flags") or []
+        if isinstance(flags, str):
+            try:
+                flags = json.loads(flags)
+            except json.JSONDecodeError:
+                flags = []
+        out.append(
+            BarRow(
+                symbol=str(r["symbol"]),
+                bar_sec=int(r["bar_sec"]),
+                bar_end=r["bar_end"],
+                session_date=r["session_date"],
+                slot=int(r["slot"]),
+                last_px=float(r["last_px"]) if r.get("last_px") is not None else None,
+                mid_px=float(r["mid_px"]) if r.get("mid_px") is not None else None,
+                vol=int(r["vol"]) if r.get("vol") is not None else None,
+                val=float(r["val"]) if r.get("val") is not None else None,
+                f_buy_val=float(r["f_buy_val"]) if r.get("f_buy_val") is not None else None,
+                f_sell_val=float(r["f_sell_val"]) if r.get("f_sell_val") is not None else None,
+                spread_ticks_twa=(
+                    float(r["spread_ticks_twa"]) if r.get("spread_ticks_twa") is not None else None
+                ),
+                depth_bid_vnd_twa=(
+                    float(r["depth_bid_vnd_twa"])
+                    if r.get("depth_bid_vnd_twa") is not None
+                    else None
+                ),
+                depth_ask_vnd_twa=(
+                    float(r["depth_ask_vnd_twa"])
+                    if r.get("depth_ask_vnd_twa") is not None
+                    else None
+                ),
+                obi_twa=float(r["obi_twa"]) if r.get("obi_twa") is not None else None,
+                wobi_twa=float(r["wobi_twa"]) if r.get("wobi_twa") is not None else None,
+                ofi=int(r["ofi"]) if r.get("ofi") is not None else None,
+                cancel_bid=int(r["cancel_bid"]) if r.get("cancel_bid") is not None else None,
+                cancel_ask=int(r["cancel_ask"]) if r.get("cancel_ask") is not None else None,
+                exec_bid=int(r["exec_bid"]) if r.get("exec_bid") is not None else None,
+                exec_ask=int(r["exec_ask"]) if r.get("exec_ask") is not None else None,
+                open_interest=(
+                    int(r["open_interest"]) if r.get("open_interest") is not None else None
+                ),
+                n_snapshots=int(r.get("n_snapshots") or 0),
+                quality_flags=list(flags),
+            )
+        )
+    return out
 
 
 def _bar_row_dict(row: BarRow, *, config_hash_s: str) -> dict[str, Any]:
@@ -401,6 +473,8 @@ def _paced_records(
 
 
 def _bar_summary_line(row: BarRow) -> str:
+    import orjson
+
     payload = {
         "symbol": row.symbol,
         "bar_sec": row.bar_sec,
@@ -417,7 +491,17 @@ def _bar_summary_line(row: BarRow) -> str:
         "open_interest": row.open_interest,
         "market": row.market,
     }
-    return json.dumps(payload, default=str)
+    return orjson.dumps(payload, default=str).decode()
+
+
+def _parse_modules(raw: str) -> set[str]:
+    parts = {p.strip() for p in raw.split(",") if p.strip()}
+    allowed = {"bars", "A", "B", "sim"}
+    unknown = parts - allowed
+    if unknown:
+        msg = f"unknown --modules entries: {sorted(unknown)}"
+        raise SystemExit(msg)
+    return parts or allowed
 
 
 def run_engine(args: argparse.Namespace) -> int:
@@ -426,6 +510,13 @@ def run_engine(args: argparse.Namespace) -> int:
     if not root.exists():
         print(f"bronze missing: {root}", file=sys.stderr)
         return 3
+
+    timer = StageTimer(enabled=bool(getattr(args, "profile", False)))
+    modules = _parse_modules(str(getattr(args, "modules", "bars,A,B,sim")))
+    want_bars = "bars" in modules and bool(args.bars)
+    want_a = "A" in modules
+    want_b = "B" in modules
+    want_sim = "sim" in modules
 
     cfg_path = Path(args.config) if args.config else Path(settings.analytics_config)
     mr_path = Path(settings.market_rules_config)
@@ -440,6 +531,48 @@ def run_engine(args: argparse.Namespace) -> int:
     chash = config_hash(cfg_path, mr_path)
     run_id = make_run_id(mode=args.mode, session_date=args.date, git=gsha, cfg_hash=chash)
     d = date.fromisoformat(args.date)
+    # Content bronze fp is expensive (~0.5GB/day); skip on dry-run hash gates.
+    bronze_fp = "dry-run"
+    reuse_bars = False
+    reused_dicts: list[dict[str, Any]] = []
+    if not bool(args.dry_run):
+        bronze_fp = _bronze_neo_fp(root, args.date)
+        try:
+            from undercurrent.ops.stage_run import get_stage_run
+
+            eng0 = make_engine()
+            with eng0.connect() as conn0:
+                n_existing = count_bars_for_config(conn0, session_date=d, config_hash=chash)
+                if n_existing > 0:
+                    omit_bars = "bars" not in modules
+                    prior = get_stage_run(conn0, session_date=d, stage="engine")
+                    prior_ok = prior is not None and prior.get("status") == "ok"
+                    oh = (prior or {}).get("output_hashes") or {}
+                    if isinstance(oh, str):
+                        try:
+                            oh = json.loads(oh)
+                        except json.JSONDecodeError:
+                            oh = {}
+                    same_inputs = (
+                        prior_ok
+                        and oh.get("bronze_neo_fp") == bronze_fp
+                        and oh.get("config_hash") == chash
+                    )
+                    if omit_bars or same_inputs:
+                        reused_dicts = load_bars_for_config(
+                            conn0, session_date=d, config_hash=chash
+                        )
+                        reuse_bars = bool(reused_dicts)
+        except Exception as exc:  # noqa: BLE001
+            print(f"bar_reuse check warning: {exc}", file=sys.stderr)
+            reuse_bars = False
+    build_bars = want_bars and not reuse_bars
+    need_stream = build_bars or want_b or want_sim
+    if reuse_bars:
+        print(
+            f"bar_reuse=1 n={len(reused_dicts)} config_hash={chash} "
+            f"bronze_neo_fp={bronze_fp[:18]}…"
+        )
 
     conn_detail = read_conn_universe(root, args.date)
     conn_syms: list[str] | None = None
@@ -547,28 +680,32 @@ def run_engine(args: argparse.Namespace) -> int:
                 )
         if quote is not None:
             inferred.add(quote.symbol)
-            builder.ensure_symbol(quote.symbol, last_px=_dec(quote.last_px))
+            if build_bars:
+                builder.ensure_symbol(quote.symbol, last_px=_dec(quote.last_px))
             fb = getattr(foreign, "cum_buy_vol", None) if foreign is not None else None
             fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
             clock_ph = session_phase_at("HOSE", quote.recv_ts, config=rules) or ""
             cont = is_continuous_phase(clock_ph, config=rules)
             # Leaving CONT (lunch / ATC): censor open sweeps — never carry τ across break
             if book_in_cont and not cont:
-                book_mod.end_session_phase(ts=last_ts or quote.recv_ts)
+                if want_b:
+                    book_mod.end_session_phase(ts=last_ts or quote.recv_ts)
                 # §S1: BREAK pauses; ATC finalizes (phase from clock)
-                sim_mod.end_session_phase(ts=last_ts or quote.recv_ts, phase=clock_ph)
-            builder.on_quote(
-                symbol=quote.symbol,
-                ts=quote.recv_ts,
-                cum_vol=quote.cum_vol,
-                cum_val=_dec(quote.cum_val),
-                f_buy_vol=fb,
-                f_sell_vol=fs,
-                last_px=_dec(quote.last_px),
-                quote=quote,
-                phase_cont=cont,
-            )
-            if cont:
+                if want_sim:
+                    sim_mod.end_session_phase(ts=last_ts or quote.recv_ts, phase=clock_ph)
+            if build_bars:
+                builder.on_quote(
+                    symbol=quote.symbol,
+                    ts=quote.recv_ts,
+                    cum_vol=quote.cum_vol,
+                    cum_val=_dec(quote.cum_val),
+                    f_buy_vol=fb,
+                    f_sell_vol=fs,
+                    last_px=_dec(quote.last_px),
+                    quote=quote,
+                    phase_cont=cont,
+                )
+            if cont and want_b:
                 book_mod.on_quote_frame(
                     symbol=quote.symbol,
                     quote=quote,
@@ -576,35 +713,38 @@ def run_engine(args: argparse.Namespace) -> int:
                     phase=clock_ph,
                     exchange="HOSE",
                 )
-            sim_mod.on_quote_frame(
-                symbol=quote.symbol,
-                quote=quote,
-                ts=quote.recv_ts,
-                phase=clock_ph,
-            )
+            if want_sim:
+                sim_mod.on_quote_frame(
+                    symbol=quote.symbol,
+                    quote=quote,
+                    ts=quote.recv_ts,
+                    phase=clock_ph,
+                )
             book_in_cont = cont
             last_ts = quote.recv_ts
         if future is not None:
             inferred.add(future.symbol)
-            builder.ensure_symbol(future.symbol, last_px=_dec(future.last_px))
+            if build_bars:
+                builder.ensure_symbol(future.symbol, last_px=_dec(future.last_px))
             # FU CONT window from market rules (09:00); grid is FU, not HOSE
             clock_ph = session_phase_at("FU", future.recv_ts, config=rules) or ""
             cont = is_continuous_phase(clock_ph, config=rules)
             fb = getattr(foreign, "cum_buy_vol", None) if foreign is not None else None
             fs = getattr(foreign, "cum_sell_vol", None) if foreign is not None else None
-            builder.on_quote(
-                symbol=future.symbol,
-                ts=future.recv_ts,
-                cum_vol=future.cum_vol,
-                cum_val=_dec(future.cum_val),
-                f_buy_vol=fb,
-                f_sell_vol=fs,
-                last_px=_dec(future.last_px),
-                quote=future,
-                open_interest=future.open_interest,
-                phase_cont=cont,
-            )
-            if cont:
+            if build_bars:
+                builder.on_quote(
+                    symbol=future.symbol,
+                    ts=future.recv_ts,
+                    cum_vol=future.cum_vol,
+                    cum_val=_dec(future.cum_val),
+                    f_buy_vol=fb,
+                    f_sell_vol=fs,
+                    last_px=_dec(future.last_px),
+                    quote=future,
+                    open_interest=future.open_interest,
+                    phase_cont=cont,
+                )
+            if cont and want_b:
                 book_mod.on_quote_frame(
                     symbol=future.symbol,
                     quote=future,
@@ -615,45 +755,91 @@ def run_engine(args: argparse.Namespace) -> int:
             last_ts = future.recv_ts
 
     speed = int(args.speed) if args.mode == "REPLAY" else 0
-    code, state, issues = run_pipeline(
-        session_date=args.date,
-        bronze_root=root,
-        provider="NEO",
-        dry_run=args.dry_run,
-        run_id=run_id,
-        bars_enabled=bool(args.bars),
-        records=_paced_records(root, args.date, speed=speed, clock=clock),
-        on_accepted=on_accepted if args.bars else None,
+    use_cache = (
+        need_stream
+        and speed == 0
+        and is_cache_valid(root, args.date, provider="NEO")
     )
+    code = 0
+    state: Any
+    issues: list[Any] = []
+    if not need_stream:
+        from undercurrent.dq.state import IngestState
+
+        state = IngestState()
+        print("engine_source=none (bars reused; A-only, no stream)")
+    elif use_cache:
+        from undercurrent.dq.state import IngestState
+
+        state = IngestState()
+        timer.begin("bronze_read")  # cache read
+        for recv_ts, quote, foreign, future in iter_accepted_snapshots(args.date):
+            state.note_frame()
+            try:
+                clock.advance(recv_ts)
+            except ValueError:
+                pass
+            on_accepted(quote=quote, foreign=foreign, future=future)
+        timer.end("bronze_read")
+        timer.add("decode", 0.0)
+        timer.add("accept", 0.0)
+        print(f"engine_source=accepted_cache frames={state.frames_seen}")
+    else:
+        code, state, issues = run_pipeline(
+            session_date=args.date,
+            bronze_root=root,
+            provider="NEO",
+            dry_run=args.dry_run,
+            run_id=run_id,
+            bars_enabled=build_bars,
+            records=_paced_records(root, args.date, speed=speed, clock=clock),
+            on_accepted=on_accepted if need_stream else None,
+            profile=timer,
+        )
     if code != 0:
         return code
     _ = issues  # pipeline issues already flushed; bar DQ inserted below if not dry-run
 
-    if not args.bars:
+    if not want_bars and not reuse_bars and not want_a and not want_b and not want_sim:
         print(f"engine mode={args.mode} run_id={run_id} bars=off frames={state.frames_seen}")
+        if timer.enabled:
+            print(timer.summary_line(prefix="profile_engine"))
         return 0
 
-    if not conn_syms:
+    if not reuse_bars and not build_bars and (want_a or want_b):
+        print("bars unavailable for reuse; rebuild required", file=sys.stderr)
+        return 2
+
+    if build_bars and not conn_syms:
         for s in sorted(inferred):
             builder.ensure_symbol(s)
         universe_src = "UNIVERSE_INFERRED"
 
+    timer.begin("bars")
     final_ts = last_ts or clock.now
-    if final_ts is not None:
+    if build_bars and final_ts is not None:
         builder.finish(final_ts)
     # End of feed: close any still-open sweeps (CONT_PM → ATC / session end)
     if book_in_cont and final_ts is not None:
         book_mod.end_session_phase(ts=final_ts)
-        sim_mod.end_session_phase(ts=final_ts, finalize=True)
+        if want_sim:
+            sim_mod.end_session_phase(ts=final_ts, finalize=True)
         book_in_cont = False
-    elif final_ts is not None:
+    elif final_ts is not None and want_sim:
         sim_mod.end_session_phase(ts=final_ts, finalize=True)
     # Apply F005 PULL windows and rewrite TCA with at_pull / cancel split
-    sim_mod.set_pull_events(book_mod.events)
-    sim_mod.rewrite_all_tca()
+    if want_sim:
+        sim_mod.set_pull_events(book_mod.events)
+        sim_mod.rewrite_all_tca()
 
-    ordered = sorted(builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat()))
-    dicts = [_bar_row_dict(r, config_hash_s=chash) for r in ordered]
+    if reuse_bars:
+        dicts = reused_dicts
+        ordered = _dicts_to_bar_rows(dicts)
+    else:
+        ordered = sorted(
+            builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
+        )
+        dicts = [_bar_row_dict(r, config_hash_s=chash) for r in ordered]
     hash_rows: list[dict[str, object]] = [
         {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()}
         for row in dicts
@@ -664,6 +850,8 @@ def run_engine(args: argparse.Namespace) -> int:
 
     hash_rows.sort(key=_sort_key)
     bhash = bars_hash(hash_rows)
+    timer.end("bars")
+    print(f"bronze_neo_fp={bronze_fp} config_hash={chash}")
 
     n_hpg = sum(1 for r in ordered if r.symbol == "HPG")
     n_fu = sum(1 for r in ordered if r.symbol == "41I1GB000")
@@ -679,103 +867,122 @@ def run_engine(args: argparse.Namespace) -> int:
 
     # Module A on 60 s equity bars (FORMULAS §A1–§A11)
     sigma_d: dict[str, float] = {}
-    try:
-        eng_sigma = make_engine()
-        with eng_sigma.connect() as conn:
-            eq_syms = sorted({r.symbol for r in ordered if r.symbol[0].isalpha()})
-            sigma_d = load_sigma_d_by_symbol(conn, session_date=d, symbols=eq_syms)
-    except Exception as exc:  # noqa: BLE001
-        print(f"sigma_d load warning: {exc}", file=sys.stderr)
+    ff: ForeignFlowModule | None = None
+    mahash = "skipped"
+    if want_a:
+        timer.begin("A")
+        try:
+            eng_sigma = make_engine()
+            with eng_sigma.connect() as conn:
+                eq_syms = sorted({r.symbol for r in ordered if r.symbol[0].isalpha()})
+                sigma_d = load_sigma_d_by_symbol(conn, session_date=d, symbols=eq_syms)
+        except Exception as exc:  # noqa: BLE001
+            print(f"sigma_d load warning: {exc}", file=sys.stderr)
 
-    fut_ctx = build_futures_context(
-        session_date=d,
-        bronze_root=root,
-        universe_futures=fus_norm,
-        bars=ordered,
-    )
-    ff = ForeignFlowModule(
-        session_date=d,
-        config_hash=chash,
-        run_id=run_id,
-        analytics=analytics,
-        sigma_d_by_symbol=sigma_d,
-        room_asof=room_asof,
-        futures_context=fut_ctx,
-    )
-    ff.process_bars(ordered)
-    mahash = metrics_alerts_hash(ff.metrics, ff.alerts)
-    sanity = ff.summary.line() if ff.summary else "module_a_sanity n/a"
-    print(
-        f"module_a metrics={len(ff.metrics)} alerts={len(ff.alerts)} metrics_alerts_hash={mahash}"
-    )
-    print(sanity)
+        fut_ctx = build_futures_context(
+            session_date=d,
+            bronze_root=root,
+            universe_futures=fus_norm,
+            bars=ordered,
+        )
+        ff = ForeignFlowModule(
+            session_date=d,
+            config_hash=chash,
+            run_id=run_id,
+            analytics=analytics,
+            sigma_d_by_symbol=sigma_d,
+            room_asof=room_asof,
+            futures_context=fut_ctx,
+        )
+        ff.process_bars(ordered)
+        mahash = metrics_alerts_hash(ff.metrics, ff.alerts)
+        sanity = ff.summary.line() if ff.summary else "module_a_sanity n/a"
+        print(
+            f"module_a metrics={len(ff.metrics)} alerts={len(ff.alerts)} "
+            f"metrics_alerts_hash={mahash}"
+        )
+        print(sanity)
+        timer.end("A")
+    else:
+        print("module_a skipped")
 
     # Module B — bar-close CR/zCR/thin/τ/traps (snapshots already streamed)
-    book_mod.process_bars(ordered)
-    bhash_book = book_events_alerts_hash(book_mod.events, book_mod.metrics, book_mod.alerts)
-    print(
-        f"module_b metrics={len(book_mod.metrics)} events={len(book_mod.events)} "
-        f"alerts={len(book_mod.alerts)} book_events_alerts_hash={bhash_book}"
-    )
-    print(book_mod.summary_line())
+    bhash_book = "skipped"
+    if want_b:
+        timer.begin("B")
+        book_mod.process_bars(ordered)
+        bhash_book = book_events_alerts_hash(book_mod.events, book_mod.metrics, book_mod.alerts)
+        print(
+            f"module_b metrics={len(book_mod.metrics)} events={len(book_mod.events)} "
+            f"alerts={len(book_mod.alerts)} book_events_alerts_hash={bhash_book}"
+        )
+        print(book_mod.summary_line())
+        timer.end("B")
+    else:
+        print("module_b skipped")
 
-    # Always write Module B session report (dry-run included)
-    try:
-        from undercurrent.analytics.book_report import build_payload, render_markdown
+    # Always write Module B session report (dry-run included) when B ran
+    if want_b:
+        try:
+            from undercurrent.analytics.book_report import build_payload, render_markdown
 
-        diag = book_mod.pull_diagnostics()
-        payload = build_payload(
-            session_date=args.date,
-            alerts=book_mod.alerts,
-            events=book_mod.events,
-            metrics=book_mod.metrics,
-            pull_diagnostics=diag,
-        )
-        md = render_markdown(
-            session_date=args.date,
-            rankings=payload["rankings"],
-            warm=payload["warmup_traps"],
-            validated=payload["validated_traps"],
-            pulls=payload["pulls"],
-            day_rows=payload["day_table"],
-            pull_diagnostics=payload.get("pull_diagnostics"),
-        )
-        out = Path("reports/book")
-        out.mkdir(parents=True, exist_ok=True)
-        (out / f"{args.date}.md").write_text(md, encoding="utf-8")
-        (out / f"{args.date}.json").write_text(
-            json.dumps(payload, indent=2, default=str), encoding="utf-8"
-        )
-        print(f"book_report wrote {out / f'{args.date}.md'}")
-        # Equity τ_lb median over closed sweeps (sanity)
-        taus: list[float] = []
-        for e in book_mod.events:
-            if e.get("kind") != "SWEEP":
-                continue
-            raw_tau = (e.get("details") or {}).get("tau_lb")
-            if raw_tau is not None:
-                taus.append(float(raw_tau))
-        if taus:
-            st = sorted(taus)
-            mid = st[len(st) // 2]
-            tmax = st[-1]
-            print(
-                f"module_b_tau n={len(st)} median_tau_lb={mid:.3f}s min={st[0]:.3f} max={tmax:.3f}"
+            diag = book_mod.pull_diagnostics()
+            payload = build_payload(
+                session_date=args.date,
+                alerts=book_mod.alerts,
+                events=book_mod.events,
+                metrics=book_mod.metrics,
+                pull_diagnostics=diag,
             )
-            if tmax > 120.0 + 1e-9:
+            md = render_markdown(
+                session_date=args.date,
+                rankings=payload["rankings"],
+                warm=payload["warmup_traps"],
+                validated=payload["validated_traps"],
+                pulls=payload["pulls"],
+                day_rows=payload["day_table"],
+                pull_diagnostics=payload.get("pull_diagnostics"),
+            )
+            out = Path("reports/book")
+            out.mkdir(parents=True, exist_ok=True)
+            (out / f"{args.date}.md").write_text(md, encoding="utf-8")
+            (out / f"{args.date}.json").write_text(
+                json.dumps(payload, indent=2, default=str), encoding="utf-8"
+            )
+            print(f"book_report wrote {out / f'{args.date}.md'}")
+            # Equity τ_lb median over closed sweeps (sanity)
+            taus: list[float] = []
+            for e in book_mod.events:
+                if e.get("kind") != "SWEEP":
+                    continue
+                raw_tau = (e.get("details") or {}).get("tau_lb")
+                if raw_tau is not None:
+                    taus.append(float(raw_tau))
+            if taus:
+                st = sorted(taus)
+                mid = st[len(st) // 2]
+                tmax = st[-1]
                 print(
-                    f"module_b_tau_ERROR max_tau_lb={tmax:.3f} exceeds §B9 120s cap",
-                    file=sys.stderr,
+                    f"module_b_tau n={len(st)} median_tau_lb={mid:.3f}s "
+                    f"min={st[0]:.3f} max={tmax:.3f}"
                 )
-        pulls_n = sum(1 for e in book_mod.events if e.get("kind") == "PULL")
-        print(f"module_b_pulls={pulls_n}")
-        stale = book_mod.stale_book_counts()
-        stale_n = sum(stale.values())
-        print(f"module_b_stale_book={stale_n} symbols={len(stale)}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"book_report warning: {exc}", file=sys.stderr)
+                if tmax > 120.0 + 1e-9:
+                    print(
+                        f"module_b_tau_ERROR max_tau_lb={tmax:.3f} exceeds §B9 120s cap",
+                        file=sys.stderr,
+                    )
+            pulls_n = sum(1 for e in book_mod.events if e.get("kind") == "PULL")
+            print(f"module_b_pulls={pulls_n}")
+            stale = book_mod.stale_book_counts()
+            stale_n = sum(stale.values())
+            print(f"module_b_stale_book={stale_n} symbols={len(stale)}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"book_report warning: {exc}", file=sys.stderr)
 
     if args.dry_run:
+        if timer.enabled:
+            timer.note_frames(state.frames_seen)
+            print(timer.summary_line(prefix="profile_engine"))
         print(
             f"dry-run bars_hash={bhash} metrics_alerts_hash={mahash} "
             f"book_events_alerts_hash={bhash_book}"
@@ -821,13 +1028,20 @@ def run_engine(args: argparse.Namespace) -> int:
         return 4
 
     # Persist modules in separate transactions — one failure must not abort others
-    ok_bars = _persist_isolated(
-        eng,
-        name="bars",
-        fn=lambda c: replace_bars_for_config(c, session_date=d, config_hash=chash, rows=dicts),
-    )
+    if reuse_bars:
+        ok_bars = True
+        print("persist_bars skipped (reuse)")
+    else:
+        ok_bars = _persist_isolated(
+            eng,
+            name="bars",
+            fn=lambda c: replace_bars_for_config(
+                c, session_date=d, config_hash=chash, rows=dicts
+            ),
+        )
 
     def _persist_a(c: Any) -> None:
+        assert ff is not None
         replace_metrics_for_config(c, session_date=d, config_hash=chash, rows=ff.metrics)
         replace_alerts_for_config(c, session_date=d, config_hash=chash, rows=ff.alerts, module="A")
 
@@ -874,8 +1088,10 @@ def run_engine(args: argparse.Namespace) -> int:
                 "git_sha": gsha,
                 "bars_count": len(ordered),
                 "bars_hash": bhash,
-                "metrics_count": len(ff.metrics),
-                "alerts_count": len(ff.alerts),
+                "bronze_neo_fp": bronze_fp,
+                "bar_reuse": reuse_bars,
+                "metrics_count": len(ff.metrics) if ff is not None else 0,
+                "alerts_count": len(ff.alerts) if ff is not None else 0,
                 "metrics_alerts_hash": mahash,
                 "book_metrics_count": len(book_mod.metrics),
                 "book_events_count": len(book_mod.events),
@@ -886,8 +1102,11 @@ def run_engine(args: argparse.Namespace) -> int:
             },
         )
 
-    ok_a = _persist_isolated(eng, name="module_a", fn=_persist_a)
-    ok_b = _persist_isolated(eng, name="module_b", fn=_persist_b)
+    timer.begin("db_write")
+    ok_a = True
+    if want_a and ff is not None:
+        ok_a = _persist_isolated(eng, name="module_a", fn=_persist_a)
+    ok_b = _persist_isolated(eng, name="module_b", fn=_persist_b) if want_b else True
     ok_dq = True
     if builder.dq_issues:
         ok_dq = _persist_isolated(
@@ -895,12 +1114,20 @@ def run_engine(args: argparse.Namespace) -> int:
             name="dq_issues",
             fn=lambda c: insert_issues(c, builder.dq_issues, run_id=run_id),
         )
-    ok_sim = _persist_isolated(
-        eng,
-        name="sim_execution",
-        fn=lambda c: persist_sim_results(c, sim_mod, config_hash_s=chash),
-    )
+    ok_sim = True
+    if want_sim:
+        timer.begin("sim")
+        ok_sim = _persist_isolated(
+            eng,
+            name="sim_execution",
+            fn=lambda c: persist_sim_results(c, sim_mod, config_hash_s=chash),
+        )
+        timer.end("sim")
     ok_state = _persist_isolated(eng, name="engine_state_audit", fn=_persist_state)
+    timer.end("db_write")
+    if timer.enabled:
+        timer.note_frames(state.frames_seen)
+        print(timer.summary_line(prefix="profile_engine"))
     persist_flags = {
         "bars": ok_bars,
         "module_a": ok_a,
@@ -918,27 +1145,28 @@ def run_engine(args: argparse.Namespace) -> int:
         return 4
 
     # Session report (FR-018)
-    try:
-        from undercurrent.analytics.foreign_report import run_report
+    if want_a and ff is not None:
+        try:
+            from undercurrent.analytics.foreign_report import run_report
 
-        class _Args:
-            date = args.date
-            at = None
-            out_dir = "reports/foreign"
-            format = "both"
+            class _Args:
+                date = args.date
+                at = None
+                out_dir = "reports/foreign"
+                format = "both"
 
-        sanity_payload = None
-        if ff.summary is not None:
-            sanity_payload = {
-                "alerts_total": ff.summary.alerts_total,
-                "alerts_per_symbol": ff.summary.alerts_per_symbol,
-                "max_abs_z": ff.summary.max_abs_z,
-                "max_s_pos": ff.summary.max_s_pos,
-                "max_s_neg": ff.summary.max_s_neg,
-            }
-        run_report(_Args(), sanity=sanity_payload)  # type: ignore[arg-type]
-    except Exception as exc:  # noqa: BLE001
-        print(f"foreign_report warning: {exc}", file=sys.stderr)
+            sanity_payload = None
+            if ff.summary is not None:
+                sanity_payload = {
+                    "alerts_total": ff.summary.alerts_total,
+                    "alerts_per_symbol": ff.summary.alerts_per_symbol,
+                    "max_abs_z": ff.summary.max_abs_z,
+                    "max_s_pos": ff.summary.max_s_pos,
+                    "max_s_neg": ff.summary.max_s_neg,
+                }
+            run_report(_Args(), sanity=sanity_payload)  # type: ignore[arg-type]
+        except Exception as exc:  # noqa: BLE001
+            print(f"foreign_report warning: {exc}", file=sys.stderr)
 
     # REPLAY cascade: re-run stale later dates so ledger stays consistent
     if str(args.mode) == "REPLAY" and bool(getattr(args, "cascade", False)):

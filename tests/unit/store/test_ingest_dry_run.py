@@ -8,7 +8,7 @@ SLICE = Path("tests/fixtures/neo/bronze_slice_2026-11-16")
 
 
 def test_dry_run_slice_does_not_need_db() -> None:
-    code, state, issues = run_ingest(
+    code, state, issues, _t = run_ingest(
         session_date="2026-11-16",
         bronze_root=SLICE,
         dry_run=True,

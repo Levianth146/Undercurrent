@@ -1,0 +1,184 @@
+"""Input fingerprints for ingest / engine cycle stages."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.engine import Connection
+
+from undercurrent.common.versions import DECODER_SCHEMA_VERSION, MODULE_LOGIC_VERSION
+from undercurrent.engine.run_id import config_hash
+from undercurrent.store.bronze_reader import iter_bronze_files
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def bronze_file_hashes(
+    bronze_root: Path, session_date: str, *, provider: str = "all"
+) -> dict[str, str]:
+    """Map relative path → sha256 of file bytes (sorted keys in fingerprint)."""
+    out: dict[str, str] = {}
+    for p in iter_bronze_files(bronze_root, session_date, provider):
+        rel = str(p.relative_to(bronze_root)) if p.is_relative_to(bronze_root) else p.name
+        out[rel] = _sha256_hex(p.read_bytes())
+    return out
+
+
+def ingest_fingerprint(bronze_root: Path, session_date: str, *, provider: str = "all") -> str:
+    files = bronze_file_hashes(bronze_root, session_date, provider=provider)
+    payload = {
+        "bronze": files,
+        "decoder_schema_version": DECODER_SCHEMA_VERSION,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return "sha256:" + _sha256_hex(raw)
+
+
+def silver_fingerprint(conn: Connection, session_date: date) -> str:
+    """Cheap silver identity: counts + max exchange_ts per table for the date."""
+    from sqlalchemy import text
+
+    parts: list[str] = []
+    for table in (
+        "mkt.quote_snapshot",
+        "flow.foreign_snapshot",
+        "mkt.index_snapshot",
+        "deriv.future_snapshot",
+    ):
+        row = conn.execute(
+            text(
+                f"""
+                SELECT COUNT(*)::bigint AS n,
+                       COALESCE(MAX(exchange_ts)::text, '') AS mx
+                FROM {table}
+                WHERE session_date = :d
+                """
+            ),
+            {"d": session_date},
+        ).mappings().one()
+        parts.append(f"{table}:{row['n']}:{row['mx']}")
+    return "sha256:" + _sha256_hex("|".join(parts).encode())
+
+
+def ledger_state_hash(
+    conn: Connection,
+    *,
+    session_date: date,
+    portfolio_id: int | None = None,
+) -> str:
+    """Opening portfolio for D + user (non-research) sim orders dated D."""
+    from sqlalchemy import text
+
+    pid = portfolio_id
+    if pid is None:
+        row = conn.execute(
+            text(
+                """
+                SELECT portfolio_id FROM risk.portfolio
+                WHERE code = 'sim_default' LIMIT 1
+                """
+            )
+        ).first()
+        pid = int(row[0]) if row else 0
+
+    cash = conn.execute(
+        text("SELECT cash_vnd::text FROM risk.portfolio WHERE portfolio_id = :p"),
+        {"p": pid},
+    ).scalar()
+    holds = conn.execute(
+        text(
+            """
+            SELECT symbol, qty, qty_settled
+            FROM risk.position
+            WHERE portfolio_id = :p
+            ORDER BY symbol
+            """
+        ),
+        {"p": pid},
+    ).mappings().all()
+    orders = conn.execute(
+        text(
+            """
+            SELECT order_id, symbol, side, qty, status, decision_ts::text
+            FROM exec.sim_order
+            WHERE portfolio_id = :p
+              AND COALESCE(research_mode, FALSE) = FALSE
+              AND (decision_ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = :d
+            ORDER BY order_id
+            """
+        ),
+        {"p": pid, "d": session_date},
+    ).mappings().all()
+    payload = {
+        "portfolio_id": pid,
+        "cash": cash,
+        "holdings": [dict(h) for h in holds],
+        "orders": [dict(o) for o in orders],
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return "sha256:" + _sha256_hex(raw)
+
+
+def adv_sigma_window_hash(conn: Connection, *, session_date: date, symbols: list[str]) -> str:
+    """Hash of ADV20/σ input window (daily bars strictly before session_date)."""
+    from sqlalchemy import text
+
+    if not symbols:
+        return "sha256:" + _sha256_hex(b"empty")
+    rows = conn.execute(
+        text(
+            """
+            SELECT symbol, session_date::text, close_px::text, volume, value_vnd::text
+            FROM ref.daily_bar
+            WHERE session_date < :d AND symbol = ANY(:syms)
+            ORDER BY symbol, session_date
+            """
+        ),
+        {"d": session_date, "syms": symbols},
+    ).mappings().all()
+    raw = json.dumps([dict(r) for r in rows], sort_keys=True, separators=(",", ":")).encode()
+    return "sha256:" + _sha256_hex(raw)
+
+
+def engine_fingerprint(
+    conn: Connection,
+    *,
+    session_date: date,
+    bronze_root: Path,
+    analytics_path: Path,
+    market_rules_path: Path,
+    portfolio_id: int | None = None,
+    equity_symbols: list[str] | None = None,
+) -> str:
+    chash = config_hash(analytics_path, market_rules_path)
+    silver_fp = silver_fingerprint(conn, session_date)
+    ledger_fp = ledger_state_hash(conn, session_date=session_date, portfolio_id=portfolio_id)
+    # Prefer conn universe equities; fall back to empty → hash empty window
+    syms = equity_symbols or []
+    adv_fp = adv_sigma_window_hash(conn, session_date=session_date, symbols=syms)
+    # bronze hash still matters for accepted-cache key / silver rebuild path
+    bronze = bronze_file_hashes(bronze_root, session_date.isoformat(), provider="NEO")
+    payload: dict[str, Any] = {
+        "silver": silver_fp,
+        "config_hash": chash,
+        "module_logic": MODULE_LOGIC_VERSION,
+        "ledger_state_hash": ledger_fp,
+        "adv_sigma_window_hash": adv_fp,
+        "bronze_neo": bronze,
+        "decoder_schema_version": DECODER_SCHEMA_VERSION,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return "sha256:" + _sha256_hex(raw)
+
+
+def ssi_fingerprint(bronze_root: Path, session_date: str) -> str:
+    files = bronze_file_hashes(bronze_root, session_date, provider="SSI")
+    payload = {"bronze_ssi": files}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return "sha256:" + _sha256_hex(raw)

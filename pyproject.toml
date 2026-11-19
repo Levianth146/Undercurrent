@@ -16,6 +16,8 @@ dependencies = [
   "sqlalchemy>=2.0",
   "psycopg[binary]>=3.2",
   "alembic>=1.14",
+  "orjson>=3.13.0",
+  "pyarrow>=26.0.1",
 ]
 
 [project.optional-dependencies]
@@ -44,6 +46,7 @@ undercurrent-book-report = "undercurrent.analytics.book_report:main"
 undercurrent-book-inspect = "undercurrent.analytics.book_inspect:main"
 undercurrent-pretrade = "undercurrent.execution.cli:main"
 undercurrent-batch-eval = "undercurrent.execution.batch_eval:main"
+undercurrent-cycle = "undercurrent.cycle.runner:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -73,5 +76,5 @@ mypy_path = "src"
 packages = ["undercurrent"]
 
 [[tool.mypy.overrides]]
-module = ["zstandard", "jsonschema", "ssi_sdk", "ssi_sdk.*"]
+module = ["zstandard", "jsonschema", "ssi_sdk", "ssi_sdk.*", "orjson", "pyarrow", "pyarrow.*"]
 ignore_missing_imports = true

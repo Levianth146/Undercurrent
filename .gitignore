@@ -7,8 +7,10 @@ dist/
 build/
 bronze/
 bronze_ssi_test/
+cache/
 data/
 var/
+reports/perf/
 reports/dq/
 reports/ssi/
 reports/ssi/*.md

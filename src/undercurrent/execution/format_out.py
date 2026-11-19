@@ -17,8 +17,9 @@ def fmt_price(x: Decimal | None) -> str | None:
 def fmt_vnd(x: Decimal | float | int | None) -> str | None:
     if x is None:
         return None
-    d = x if isinstance(x, Decimal) else Decimal(str(x))
-    return str(int(d.quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
+    from undercurrent.common.money import vnd_int
+
+    return str(vnd_int(x))
 
 
 def fmt_bps(x: float | None) -> float | None:

@@ -552,6 +552,44 @@ def main(argv: list[str] | None = None) -> int:
                             f"sim_order_id={oid} status={st} gate={result.overall} "
                             f"portfolio_id={portfolio_db_id}"
                         )
+                        from datetime import date as _date
+
+                        from undercurrent.cycle.runner import dirty_hint_message
+                        from undercurrent.ops.audit import write_audit
+                        from undercurrent.ops.stage_run import mark_engine_dirty_from
+
+                        d0 = _date.fromisoformat(str(args.date))
+                        pretrade_hash = None
+                        try:
+                            import hashlib
+
+                            pretrade_hash = hashlib.sha256(
+                                json.dumps(
+                                    result_to_json(result), sort_keys=True, default=str
+                                ).encode()
+                            ).hexdigest()
+                        except Exception:  # noqa: BLE001
+                            pretrade_hash = None
+                        try:
+                            with engine.begin() as dconn:
+                                write_audit(
+                                    dconn,
+                                    action="SIM_ORDER_SUBMIT",
+                                    entity="sim_order",
+                                    entity_id=str(oid),
+                                    after_state={
+                                        "order_id": oid,
+                                        "gate": result.overall,
+                                        "pretrade_hash": pretrade_hash,
+                                        "symbol": sym,
+                                        "side": side_u,
+                                        "session_date": str(args.date),
+                                    },
+                                )
+                                mark_engine_dirty_from(dconn, from_date=d0)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        print(dirty_hint_message(from_date=d0))
             ok += 1
         except PretradeError as e:
             err += 1

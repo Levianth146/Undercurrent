@@ -224,6 +224,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             key = str(ts)[:16]
         by_min[key].append(f)
+    from decimal import Decimal
+
+    from undercurrent.execution.format_out import fmt_bps, fmt_price, fmt_vnd
+
     print("## fills per minute")
     if not by_min:
         print("(none)")
@@ -232,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         qty = sum(int(r["qty"]) for r in rows)
         notional = sum(float(r["px"]) * int(r["qty"]) for r in rows)
         vwap = notional / qty if qty else 0.0
-        print(f"  {minute}: qty={qty} vwap={vwap:.2f} n_slices={len(rows)}")
+        print(f"  {minute}: qty={qty} vwap={fmt_price(Decimal(str(vwap)))} n_slices={len(rows)}")
 
     phant_q = tca.get("phantom_refused_qty") if isinstance(tca, dict) else None
     phant_v = tca.get("phantom_refused_vnd") if isinstance(tca, dict) else None
@@ -240,10 +244,14 @@ def main(argv: list[str] | None = None) -> int:
     pull_v = tca.get("refused_at_pull_vnd") if isinstance(tca, dict) else None
     cancel_q = tca.get("refused_cancel_qty") if isinstance(tca, dict) else None
     cancel_v = tca.get("refused_cancel_vnd") if isinstance(tca, dict) else None
-    print(f"## PHANTOM_REFUSED total qty={phant_q} vnd={phant_v}")
-    print(f"  refused_at_pull qty={pull_q} vnd={pull_v}")
-    print(f"  refused_cancel qty={cancel_q} vnd={cancel_v}")
+    print(
+        f"## PHANTOM_REFUSED total qty={phant_q} vnd={fmt_vnd(phant_v)}"
+    )
+    print(f"  refused_at_pull qty={pull_q} vnd={fmt_vnd(pull_v)}")
+    print(f"  refused_cancel qty={cancel_q} vnd={fmt_vnd(cancel_v)}")
     print("## §S3 TCA")
+    _bps_keys = {"IS_bps", "Delay_bps", "Arrival_bps", "Fee_bps", "Opp_bps"}
+    _px_keys = {"P_dec", "P_arr", "P_exec", "P_end"}
     if isinstance(tca, dict) and tca:
         for k in (
             "IS_bps",
@@ -260,11 +268,24 @@ def main(argv: list[str] | None = None) -> int:
             "tca_hash",
             "open_loop_bias_note",
         ):
-            if k in tca:
-                print(f"  {k}={tca[k]}")
+            if k not in tca:
+                continue
+            v = tca[k]
+            if k in _bps_keys:
+                print(f"  {k}={fmt_bps(float(v) if v is not None else None)}")
+            elif k in _px_keys:
+                print(f"  {k}={fmt_price(Decimal(str(v)) if v is not None else None)}")
+            else:
+                print(f"  {k}={v}")
     else:
         print("  (no tca payload on order — run engine after submit)")
-    print(f"## F006 forecast impact_bps={forecast}")
+    if isinstance(forecast, (list, tuple)) and len(forecast) >= 2:
+        print(
+            f"## F006 forecast impact_bps="
+            f"[{fmt_bps(float(forecast[0]))}, {fmt_bps(float(forecast[1]))}]"
+        )
+    else:
+        print(f"## F006 forecast impact_bps={forecast}")
     if isinstance(tca, dict) and tca.get("IS_bps") is not None and forecast:
         lo, hi = float(forecast[0]), float(forecast[1])
         is_bps = float(tca["IS_bps"])

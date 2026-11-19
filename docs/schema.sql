@@ -258,3 +258,13 @@ CREATE TABLE ops.audit_log (
     log_id BIGSERIAL PRIMARY KEY, ts TIMESTAMPTZ NOT NULL DEFAULT now(), actor TEXT NOT NULL DEFAULT 'SYSTEM',
     action TEXT NOT NULL, entity TEXT, entity_id TEXT, before_state JSONB, after_state JSONB
 );
+CREATE TABLE ops.stage_run (
+    session_date DATE NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN ('ssi', 'ingest', 'engine')),
+    input_fingerprint TEXT NOT NULL,
+    output_hashes JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status TEXT NOT NULL CHECK (status IN ('ok', 'error', 'skipped', 'running')),
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ,
+    PRIMARY KEY (session_date, stage)
+);

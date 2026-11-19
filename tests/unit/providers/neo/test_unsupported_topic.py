@@ -38,7 +38,7 @@ def test_index_minute_decode_unsupported() -> None:
 
 
 def test_ingest_slice_unsupported_not_malformed() -> None:
-    _code, state, issues = run_ingest(
+    _code, state, issues, _t = run_ingest(
         session_date="2026-11-16", bronze_root=SLICE, dry_run=True
     )
     types = {i.issue_type for i in issues}

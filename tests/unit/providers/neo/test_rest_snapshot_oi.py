@@ -28,7 +28,7 @@ def test_unwrap_rest_snapshot_content_rows() -> None:
 
 
 def test_oi_attached_to_stream_rows_after_0920() -> None:
-    code, state, _issues = run_ingest(
+    code, state, _issues, _t = run_ingest(
         session_date="2026-11-16", bronze_root=SLICE, dry_run=True
     )
     assert code == 0
