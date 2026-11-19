@@ -51,6 +51,7 @@ def book_day(
         run_id=resolved.run_id,
         engine_config_hash=resolved.engine_config_hash,
         stage_hint=resolved.stage_hint,
+        dq_flags=resolved.dq_flags,
     )
 
 

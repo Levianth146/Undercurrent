@@ -47,6 +47,7 @@ def wrap(
     stage_hint: dict[str, Any] | None = None,
     next_cursor: str | None = None,
     config_hash_alias: bool = True,
+    dq_flags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build the standard response body."""
     if isinstance(data_as_of, datetime) or data_as_of is None:
@@ -73,4 +74,6 @@ def wrap(
         body["stage_hint"] = stage_hint
     if next_cursor is not None:
         body["next_cursor"] = next_cursor
+    if dq_flags:
+        body["dq_flags"] = list(dq_flags)
     return body

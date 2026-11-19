@@ -69,4 +69,5 @@ def get_bars(
         engine_config_hash=resolved.engine_config_hash,
         stage_hint=resolved.stage_hint,
         next_cursor=next_c,
+        dq_flags=resolved.dq_flags if data else None,
     )

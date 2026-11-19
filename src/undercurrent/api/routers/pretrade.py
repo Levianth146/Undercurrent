@@ -102,16 +102,15 @@ def post_pretrade(
             portfolio=port,
             limits=limits,
             fees=fees,
-            portfolio_id=body.portfolio or str(port_p),
+            portfolio_id=body.portfolio or "sim_default",
             universe=[body.symbol.upper()],
         )
     except PretradeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # Persist audit in a write transaction
-    from undercurrent.store.db import make_engine
+    from undercurrent.api.deps import get_engine
 
-    eng = make_engine()
+    eng = get_engine()
     with eng.begin() as wconn:
         record(result, conn=wconn, actor="API", run_context={"source": "api"})
 

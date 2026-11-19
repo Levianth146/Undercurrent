@@ -692,6 +692,8 @@ def pretrade(
         "rho": rho_v,
         "as_of": data_as_of,
         "config_hash": ch,
+        "portfolio": portfolio_id,
+        "mid": str(mid),
     }
     integrity_out = {
         "available": integ.available,
@@ -779,7 +781,15 @@ def record(
         "run_context": dict(run_context or {}),
         "Q": result.Q,
         "Q_vis": result.Q_vis,
+        "pct_vis": result.pct_vis,
+        "VWAP_vis": str(result.VWAP_vis) if result.VWAP_vis is not None else None,
+        "cost_vis_bps": result.cost_vis_bps,
         "impact_bps": list(result.impact_bps),
+        "cost_vnd": [str(result.cost_vnd[0]), str(result.cost_vnd[1])],
+        "minutes": result.minutes,
+        "days": result.days,
+        "integrity": result.integrity,
+        "mid": result.inputs_echo.get("mid"),
         "checks": [c.__dict__ if hasattr(c, "__dict__") else c for c in result.checks],
     }
     repos.insert_pretrade_audit(

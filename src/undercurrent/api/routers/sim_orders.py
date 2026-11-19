@@ -6,13 +6,21 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from undercurrent.api.deps import db_conn, load_pretrade_snapshot, verify_pretrade_inputs
+from undercurrent.api.deps import (
+    active_pretrade_config_hash,
+    db_conn,
+    get_engine,
+    load_pretrade_snapshot,
+    mid_from_snapshot,
+    verify_pretrade_inputs,
+)
 from undercurrent.api.envelope import wrap
+from undercurrent.api.sim_gate import apply_live_portfolio_gate
 from undercurrent.execution.cli import HCM, _parse_as_of, _submit_sim_order
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.execution.pretrade import (
@@ -22,8 +30,9 @@ from undercurrent.execution.pretrade import (
     load_fees,
     load_limits,
 )
+from undercurrent.ops.stage_run import mark_engine_dirty_from
 from undercurrent.store import queries as q
-from undercurrent.store.db import make_engine
+from undercurrent.store import repositories as repos
 
 router = APIRouter(tags=["sim-orders"])
 
@@ -95,56 +104,73 @@ def post_sim_order(
 ) -> dict[str, Any]:
     snap = load_pretrade_snapshot(conn, result_hash=body.pretrade_result_hash)
     if snap is None:
-        raise HTTPException(status_code=422, detail="Unknown or expired pretrade_result_hash")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error": "UNKNOWN_PRETRADE",
+                "message": "Unknown pretrade_result_hash (exact match required)",
+            },
+        )
+
+    code = body.portfolio or "sim_default"
+    active_pch = active_pretrade_config_hash(portfolio_code=code)
     verify_pretrade_inputs(
         snap,
         symbol=body.symbol,
         side=body.side,
         as_of=body.as_of,
-        portfolio=body.portfolio,
+        portfolio=code,
         notional=body.notional,
         qty=body.qty,
+        active_pretrade_hash=active_pch,
     )
+    mid = mid_from_snapshot(snap)
     result = _result_from_audit(snap)
-    limits_p, fees_p, _port_p = default_paths()
+    limits_p, fees_p, port_p = default_paths()
     limits = load_limits(limits_p)
     fees = load_fees(fees_p)
     as_of = _parse_as_of(body.as_of)
     if as_of is None:
-        raise HTTPException(status_code=422, detail="as_of required")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"error": "AS_OF_REQUIRED", "message": "as_of required"},
+        )
     session_d = as_of.astimezone(HCM).date()
     eng_hash = active_engine_config_hash()
     side_u: Literal["BUY", "SELL"] = "BUY" if body.side.upper() == "BUY" else "SELL"
 
-    code = body.portfolio or "demo"
     prow = conn.execute(
         text("SELECT portfolio_id FROM risk.portfolio WHERE code = :c"),
         {"c": code},
     ).mappings().first()
-    eng = make_engine()
     if not prow:
-        with eng.begin() as wconn:
-            wconn.execute(
-                text(
-                    "INSERT INTO risk.portfolio (code, name, cash_vnd) "
-                    "VALUES (:c, :n, 0) ON CONFLICT (code) DO NOTHING"
-                ),
-                {"c": code, "n": "API demo"},
-            )
-            prow = wconn.execute(
-                text("SELECT portfolio_id FROM risk.portfolio WHERE code = :c"),
-                {"c": code},
-            ).mappings().first()
-    if not prow:
-        raise HTTPException(status_code=422, detail="portfolio not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": "UNKNOWN_PORTFOLIO",
+                "portfolio": code,
+                "message": "Portfolio must already exist; API never creates portfolios",
+            },
+        )
     pid = int(prow["portfolio_id"])
     run_id = f"API-SUBMIT-{session_d.isoformat()}"
-    mid = Decimal("1")
-    echo = snap.get("inputs_echo") or {}
-    if echo.get("mid"):
-        mid = Decimal(str(echo["mid"]))
 
+    eng = get_engine()
     with eng.begin() as wconn:
+        result = apply_live_portfolio_gate(
+            result,
+            conn=wconn,
+            symbol=body.symbol.upper(),
+            side=side_u,
+            mid=mid,
+            fees=fees,
+            session_date=session_d,
+            as_of=as_of,
+            engine_config_hash=eng_hash,
+            portfolio_id=pid,
+            init_path=port_p,
+        )
+        repos.ensure_instrument(wconn, body.symbol.upper(), "HOSE", "EQUITY")
         oid = _submit_sim_order(
             wconn,
             result=result,
@@ -159,6 +185,7 @@ def post_sim_order(
             mid=mid,
             run_id=run_id,
         )
+        mark_engine_dirty_from(wconn, from_date=session_d)
         order = q.get_sim_order(wconn, order_id=oid)
 
     return wrap(
@@ -166,10 +193,14 @@ def post_sim_order(
         data_as_of=as_of,
         mode="REPLAY",
         source="NEO",
-        quality="OK",
+        quality="STALE",
         run_id=run_id,
         engine_config_hash=eng_hash,
         pretrade_config_hash=str(snap.get("config_hash") or result.config_hash),
+        stage_hint={
+            "engine_status": "dirty",
+            "message": "Submit marked engine dirty from session date; re-run cycle",
+        },
     )
 
 

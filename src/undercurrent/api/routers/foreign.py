@@ -54,6 +54,7 @@ def foreign_ranking(
         run_id=resolved.run_id,
         engine_config_hash=resolved.engine_config_hash,
         stage_hint=resolved.stage_hint,
+        dq_flags=resolved.dq_flags if rows else None,
     )
 
 
@@ -99,4 +100,5 @@ def foreign_series(
         engine_config_hash=resolved.engine_config_hash,
         stage_hint=resolved.stage_hint,
         next_cursor=next_c,
+        dq_flags=resolved.dq_flags if rows else None,
     )

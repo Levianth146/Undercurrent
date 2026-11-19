@@ -33,4 +33,8 @@ async def test_read_p95_under_300ms(api_client) -> None:
     idx = min(len(samples) - 1, max(0, int(round(0.95 * (len(samples) - 1)))))
     p95 = samples[idx]
     med = statistics.median(samples)
+    print(
+        f"read_latency n={len(samples)} med={med:.1f}ms p95={p95:.1f}ms "
+        f"min={min(samples):.1f}ms max={max(samples):.1f}ms"
+    )
     assert p95 < 300.0, f'p95={p95:.1f}ms n={len(samples)} med={med:.1f}'

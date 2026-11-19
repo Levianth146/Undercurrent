@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from functools import lru_cache
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
 from undercurrent.execution.integrity import active_engine_config_hash
+from undercurrent.execution.pretrade import config_hash as pretrade_config_hash_fn
+from undercurrent.execution.pretrade import load_fees, load_limits
 from undercurrent.ops.stage_run import get_stage_run
 from undercurrent.store.db import make_engine
 
 Quality = Literal["OK", "DEGRADED", "STALE", "NO_DATA"]
+_HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 class DuplicateRunsError(Exception):
@@ -41,9 +47,12 @@ class ResolvedRun:
     mode: Literal["LIVE", "REPLAY"]
     stage_status: str | None
     stage_hint: dict[str, Any] | None
+    dq_flags: list[str] = field(default_factory=list)
 
 
+@lru_cache(maxsize=1)
 def get_engine() -> Engine:
+    """Process-wide SQLAlchemy Engine (one pool for the API process)."""
     return make_engine()
 
 
@@ -68,7 +77,7 @@ def _parse_oh(raw: Any) -> dict[str, Any]:
 
 
 def _distinct_run_ids(conn: Connection, *, session_date: date, engine_hash: str) -> list[str]:
-    """Legacy path: bars have no run_id column; use alert ∪ book_event."""
+    """Distinct run_id from alert ∪ book_event for (date, hash)."""
     rows = conn.execute(
         text(
             """
@@ -98,6 +107,55 @@ def _has_bars(conn: Connection, *, session_date: date, engine_hash: str) -> bool
     return n is not None
 
 
+def collect_dq_flags(conn: Connection, *, session_date: date) -> list[str]:
+    """DQ reasons that force DEGRADED (or accompany STALE).
+
+    Triggers: disconnects_during_cont > 0, feed_gap_bars > 0, or any
+    ``ops.dq_issue`` with severity WARN/ERROR.
+    """
+    flags: list[str] = []
+    warn_n = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM ops.dq_issue
+            WHERE session_date = :d
+              AND severity IN ('WARN', 'ERROR')
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    if int(warn_n or 0) > 0:
+        flags.append("dq_issue_warn_or_error")
+
+    disc_n = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM ops.dq_issue
+            WHERE session_date = :d
+              AND issue_type = 'WS_DISCONNECT'
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    if int(disc_n or 0) > 0:
+        flags.append("disconnects_during_cont")
+
+    gap_n = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM analytics.bar
+            WHERE session_date = :d
+              AND quality_flags @> ARRAY['FEED_GAP']::text[]
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    if int(gap_n or 0) > 0:
+        flags.append("feed_gap_bars")
+
+    return flags
+
+
 def resolve_run(
     conn: Connection,
     *,
@@ -110,37 +168,46 @@ def resolve_run(
     stage_status = str(stage["status"]) if stage else None
     oh = _parse_oh(stage.get("output_hashes") if stage else None)
 
+    table_ids = _distinct_run_ids(conn, session_date=session_date, engine_hash=h)
+    if len(table_ids) > 1:
+        raise DuplicateRunsError(session_date, h, table_ids)
+
     run_id: str | None = None
     oh_run = oh.get("run_id")
     oh_hash = oh.get("config_hash")
     if oh_run and (oh_hash is None or str(oh_hash) == h):
         run_id = str(oh_run)
+        # stage_run path: still enforce table invariant
+        if table_ids and run_id not in table_ids and len(table_ids) >= 1:
+            # tables have a different sole id — treat as duplicate set
+            merged = sorted({run_id, *table_ids})
+            if len(merged) > 1:
+                raise DuplicateRunsError(session_date, h, merged)
     else:
-        ids = _distinct_run_ids(conn, session_date=session_date, engine_hash=h)
-        if len(ids) > 1:
-            raise DuplicateRunsError(session_date, h, ids)
-        if len(ids) == 1:
-            run_id = ids[0]
+        if len(table_ids) == 1:
+            run_id = table_ids[0]
         elif not _has_bars(conn, session_date=session_date, engine_hash=h):
             run_id = None
         else:
-            # Bars exist for hash but no run_id stamped on alert/book — treat as NO_DATA
-            # for lineage unless stage_run later gains run_id.
             run_id = None
 
+    dq_flags = collect_dq_flags(conn, session_date=session_date)
     engine_ok = stage_status == "ok"
     if run_id is None:
         quality: Quality = "NO_DATA"
         hint = None
-    elif engine_ok:
-        quality = "OK"
-        hint = None
-    else:
+    elif not engine_ok:
         quality = "STALE"
         hint = {
             "engine_status": stage_status or "missing",
             "message": "Serving single run while engine stage is not ok",
         }
+    elif dq_flags:
+        quality = "DEGRADED"
+        hint = None
+    else:
+        quality = "OK"
+        hint = None
 
     mode: Literal["LIVE", "REPLAY"] = "REPLAY"
     if run_id and run_id.startswith("LIVE"):
@@ -154,6 +221,7 @@ def resolve_run(
         mode=mode,
         stage_status=stage_status,
         stage_hint=hint,
+        dq_flags=dq_flags,
     )
 
 
@@ -170,23 +238,18 @@ def raise_duplicate_http(exc: DuplicateRunsError) -> None:
 
 
 def load_pretrade_snapshot(conn: Connection, *, result_hash: str) -> dict[str, Any] | None:
-    """Load PRETRADE audit after_state by entity_id / result_hash prefix."""
+    """Load PRETRADE audit by exact ``after_state.result_hash`` match only."""
     row = conn.execute(
         text(
             """
             SELECT after_state FROM ops.audit_log
             WHERE action = 'PRETRADE'
-              AND (entity_id = :h OR after_state->>'result_hash' = :full
-                   OR after_state->>'result_hash' LIKE :pfx)
+              AND after_state->>'result_hash' = :full
             ORDER BY ts DESC
             LIMIT 1
             """
         ),
-        {
-            "h": result_hash[:32],
-            "full": result_hash,
-            "pfx": result_hash + "%",
-        },
+        {"full": result_hash},
     ).mappings().first()
     if not row:
         return None
@@ -199,37 +262,95 @@ def load_pretrade_snapshot(conn: Connection, *, result_hash: str) -> dict[str, A
     return dict(state) if isinstance(state, dict) else None
 
 
+def _norm_as_of(value: str) -> str:
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_HCM)
+    return dt.astimezone(_HCM).isoformat(timespec="seconds")
+
+
+def active_pretrade_config_hash(*, portfolio_code: str) -> str:
+    from undercurrent.execution.pretrade import default_paths
+
+    limits_p, fees_p, _ = default_paths()
+    return pretrade_config_hash_fn(load_limits(limits_p), load_fees(fees_p), portfolio_code)
+
+
 def verify_pretrade_inputs(
     snapshot: dict[str, Any],
     *,
     symbol: str,
     side: str,
     as_of: str,
-    portfolio: str | None,
+    portfolio: str,
     notional: str | None,
     qty: int | None,
+    active_pretrade_hash: str,
 ) -> None:
-    """Raise HTTP 422 if submit inputs disagree with hashed pretrade."""
-    echo = snapshot.get("inputs_echo") or {}
+    """Strict match: every field must be present in snapshot and equal."""
+    echo = snapshot.get("inputs_echo")
     if not isinstance(echo, dict):
         echo = {}
+
+    def _missing_or_ne(key: str, expected: Any, *, transform: Any = None) -> bool:
+        if key not in echo or echo[key] is None:
+            return True
+        got = echo[key]
+        if transform is not None:
+            try:
+                got = transform(got)
+                expected = transform(expected)
+            except (TypeError, ValueError):
+                return True
+        return bool(got != expected)
+
     mismatches: list[str] = []
-    if str(echo.get("symbol", "")).upper() != symbol.upper():
+    if _missing_or_ne("symbol", symbol.upper(), transform=lambda x: str(x).upper()):
         mismatches.append("symbol")
-    if str(echo.get("side", "")).upper() != side.upper():
+    if _missing_or_ne("side", side.upper(), transform=lambda x: str(x).upper()):
         mismatches.append("side")
-    snap_as_of = str(echo.get("as_of") or snapshot.get("data_as_of") or "")
-    if snap_as_of and as_of and snap_as_of[:19] != as_of[:19]:
+    if "as_of" not in echo or echo["as_of"] is None:
         mismatches.append("as_of")
-    if portfolio is not None:
-        snap_port = echo.get("portfolio") or echo.get("portfolio_id") or echo.get("portfolio_code")
-        if snap_port is not None and str(snap_port) != str(portfolio):
-            mismatches.append("portfolio")
-    if qty is not None and echo.get("qty") is not None and int(echo["qty"]) != int(qty):
-        mismatches.append("qty")
-    if notional is not None and echo.get("notional") is not None:
-        if str(echo["notional"]) != str(notional):
+    else:
+        try:
+            if _norm_as_of(str(echo["as_of"])) != _norm_as_of(as_of):
+                mismatches.append("as_of")
+        except ValueError:
+            mismatches.append("as_of")
+
+    port_key = "portfolio" if "portfolio" in echo else "portfolio_id"
+    if port_key not in echo or echo[port_key] is None:
+        mismatches.append("portfolio")
+    elif str(echo[port_key]) != str(portfolio):
+        mismatches.append("portfolio")
+
+    if qty is not None:
+        if "quantity" not in echo or echo["quantity"] is None:
+            mismatches.append("quantity")
+        elif int(echo["quantity"]) != int(qty):
+            mismatches.append("quantity")
+    if notional is not None:
+        if "notional_vnd" not in echo or echo["notional_vnd"] is None:
             mismatches.append("notional")
+        elif str(echo["notional_vnd"]) != str(notional):
+            mismatches.append("notional")
+
+    snap_ch = snapshot.get("config_hash")
+    if snap_ch is None and isinstance(echo, dict):
+        snap_ch = echo.get("config_hash")
+    if snap_ch is None:
+        mismatches.append("config_hash")
+    elif str(snap_ch) != str(active_pretrade_hash):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error": "PRETRADE_CONFIG_CHANGED",
+                "snapshot_config_hash": str(snap_ch),
+                "active_pretrade_config_hash": active_pretrade_hash,
+                "message": "Pretrade snapshot config_hash does not match active limits/fees",
+            },
+        )
+
     if mismatches:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -239,3 +360,20 @@ def verify_pretrade_inputs(
                 "message": "Submit inputs do not match hashed pretrade snapshot",
             },
         )
+
+
+def mid_from_snapshot(snapshot: dict[str, Any]) -> Decimal:
+    """Require mid from inputs_echo.mid or top-level mid."""
+    echo = snapshot.get("inputs_echo") if isinstance(snapshot.get("inputs_echo"), dict) else {}
+    raw = echo.get("mid") if isinstance(echo, dict) else None
+    if raw is None:
+        raw = snapshot.get("mid")
+    if raw is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error": "MID_REQUIRED",
+                "message": "Pretrade snapshot missing mid (inputs_echo.mid)",
+            },
+        )
+    return Decimal(str(raw))
