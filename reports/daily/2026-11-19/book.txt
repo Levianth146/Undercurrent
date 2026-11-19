@@ -1,0 +1,72 @@
+# Toàn vẹn sổ lệnh — 2026-11-19
+
+Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.
+
+_Chỉ 3 mức sổ lệnh dạng snapshot; không thấy lệnh đơn lẻ / iceberg; độ sâu rút ngoài cửa sổ nhìn thấy là không quan sát được; phân bổ khớp lệnh theo mức là gần đúng (FORMULAS §B)._
+
+## Xếp hạng theo thời điểm
+
+### 09:30
+_Không có bẫy thanh khoản đang mở._
+
+### 10:30
+_Không có bẫy thanh khoản đang mở._
+
+### 11:25
+_Không có bẫy thanh khoản đang mở._
+
+### 13:30
+_Không có bẫy thanh khoản đang mở._
+
+### 14:25
+_Không có bẫy thanh khoản đang mở._
+
+## Bẫy đã xác thực
+
+_Không có._
+
+## Warm-up (cùng phiên)
+
+_Không có._
+
+## Bảng ngày theo mã
+
+| Mã | Thin | τ median | AMBIGUOUS_EXEC | Pulls |
+|---|---|---|---|---|
+| 41I1GB000 | 0 | None | 0 | 0 |
+| 41I1GC000 | 0 | None | 0 | 0 |
+| ACB | 0 | 4.928572 | 0 | 0 |
+| BID | 0 | 1.7941825 | 0 | 0 |
+| BSR | 0 | 0.606111 | 0 | 0 |
+| CTG | 0 | 1.757451 | 0 | 0 |
+| FPT | 0 | 0.329067 | 0 | 0 |
+| GAS | 0 | 6.9030535 | 0 | 0 |
+| GVR | 0 | 5.702714 | 0 | 0 |
+| HDB | 0 | 9.002298 | 0 | 0 |
+| HPG | 0 | 0.604958 | 0 | 0 |
+| LPB | 0 | 3.601117 | 0 | 0 |
+| MBB | 0 | 1.54719 | 0 | 0 |
+| MCH | 0 | 7.8597850000000005 | 0 | 0 |
+| MSN | 0 | 1.499407 | 0 | 0 |
+| MWG | 0 | 5.404539 | 0 | 0 |
+| SAB | 0 | 13.80057 | 0 | 0 |
+| SHB | 0 | 0.31235100000000005 | 0 | 0 |
+| SSB | 0 | 32.8593805 | 0 | 0 |
+| SSI | 0 | 0.447658 | 0 | 0 |
+| STB | 0 | 6.6022110000000005 | 0 | 0 |
+| TCB | 0 | 0.299217 | 0 | 0 |
+| TCX | 0 | 5.393485 | 0 | 0 |
+| VCB | 0 | 0.8802260000000001 | 0 | 0 |
+| VHM | 0 | 1.201352 | 0 | 0 |
+| VIB | 0 | 0.5620085 | 0 | 0 |
+| VIC | 0 | 3.601774 | 0 | 0 |
+| VJC | 0 | 33.000373 | 0 | 0 |
+| VNM | 0 | 2.092678 | 0 | 0 |
+| VPB | 0 | 0.464179 | 0 | 0 |
+| VPL | 0 | 4.484435 | 0 | 0 |
+| VRE | 0 | 1.769733 | 0 | 0 |
+
+## Danh sách pull để kiểm tra
+
+_Không có PULL._
+
