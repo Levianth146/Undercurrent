@@ -191,59 +191,79 @@ export function OrderDetail({
 
   return (
     <div
-      style={{ padding: 8, display: "flex", flexDirection: "column", gap: 12 }}
+      style={{
+        padding: 8,
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+        height: "100%",
+        minHeight: 0,
+        boxSizing: "border-box",
+      }}
       data-testid="order-detail"
       data-fills-n={fills.length}
       data-cum-last={lastCumQty}
       data-cum-ts={lastCumTs ?? ""}
     >
-      <QuickRead lang={lang} payload={quickRead} />
-      <div style={{ color: "var(--muted)" }}>{t(lang, "bias.note")}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-        <div>
-          <div>{t(lang, "blotter.is")}</div>
-          <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.is_bps)}</div>
-        </div>
-        <div>
-          <div>{t(lang, "blotter.fee")}</div>
-          <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-fee">
-            {formatVnd(model.fee_vnd, lang)}
-          </div>
-        </div>
-        <div>
-          <div>{t(lang, "blotter.refusedQty")}</div>
-          <div style={{ fontFamily: "var(--font-mono)" }}>
-            {formatQty(model.refused_qty, lang)}
-          </div>
-        </div>
-        <div>
-          <div>{t(lang, "blotter.refusedReason")}</div>
+      <div style={{ flex: "0 0 auto" }}>
+        <QuickRead lang={lang} payload={quickRead} />
+        <div style={{ color: "var(--muted)", fontSize: 11 }}>{t(lang, "bias.note")}</div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: 6,
+            fontSize: 12,
+            marginTop: 4,
+          }}
+        >
           <div>
-            {model.refused_reason ? String(model.refused_reason).replaceAll("_", " ") : "—"}
+            <div>{t(lang, "blotter.is")}</div>
+            <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.is_bps)}</div>
           </div>
-        </div>
-        <div>
-          <div>{t(lang, "blotter.forecast")}</div>
-          <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-forecast">
-            {forecast ? `[${formatBps(forecast[0])}, ${formatBps(forecast[1])}]` : "—"}
+          <div>
+            <div>{t(lang, "blotter.fee")}</div>
+            <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-fee">
+              {formatVnd(model.fee_vnd, lang)}
+            </div>
           </div>
-        </div>
-        <div>
-          <div>{t(lang, "blotter.realized")}</div>
-          <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.realized_bps)}</div>
+          <div>
+            <div>{t(lang, "blotter.forecast")}</div>
+            <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-forecast">
+              {forecast ? `[${formatBps(forecast[0])}, ${formatBps(forecast[1])}]` : "—"}
+            </div>
+          </div>
+          <div>
+            <div>{t(lang, "blotter.refusedQty")}</div>
+            <div style={{ fontFamily: "var(--font-mono)" }}>
+              {formatQty(model.refused_qty, lang)}
+            </div>
+          </div>
+          <div>
+            <div>{t(lang, "blotter.refusedReason")}</div>
+            <div>
+              {model.refused_reason ? String(model.refused_reason).replaceAll("_", " ") : "—"}
+            </div>
+          </div>
+          <div>
+            <div>{t(lang, "blotter.realized")}</div>
+            <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.realized_bps)}</div>
+          </div>
         </div>
       </div>
-      <ChartFrame
-        key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
-        lang={lang}
-        title={legendFill}
-        option={option}
-        height={240}
-        group="blotter-module"
-        exportName="order-fills"
-      />
+      <div className="uc-chart-host" style={{ flex: "1 1 180px", minHeight: 0 }}>
+        <ChartFrame
+          key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
+          lang={lang}
+          title={legendFill}
+          option={option}
+          fill
+          group="blotter-module"
+          exportName="order-fills"
+        />
+      </div>
       <div
-        style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}
+        style={{ fontFamily: "var(--font-mono)", fontSize: 11, flex: "0 0 auto" }}
         data-testid="order-cum-qty"
       >
         Σ qty {formatQty(lastCumQty, lang)}

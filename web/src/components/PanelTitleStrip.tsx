@@ -37,7 +37,7 @@ export function PanelTitleStrip({
   const hash8 = configHash ? configHash.slice(0, 8) : "—";
   const runShort = shortRunId(runId);
   return (
-    <div>
+    <div data-testid="panel-title">
       <div
         style={{
           height: 22,

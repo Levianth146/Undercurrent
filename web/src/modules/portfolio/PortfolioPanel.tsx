@@ -83,6 +83,19 @@ export function PortfolioPanel({
   const a = analysis.data?.body.data;
   const navOpt = useMemo(() => {
     const pts = a?.nav_history || [];
+    const loc = lang === "en" ? "en-US" : "vi-VN";
+    const fmtNav = (v: number) => {
+      const abs = Math.abs(v);
+      if (abs >= 1e9) {
+        const n = (v / 1e9).toLocaleString(loc, { maximumFractionDigits: 1 });
+        return lang === "en" ? `${n}bn` : `${n} tỷ`;
+      }
+      if (abs >= 1e6) {
+        const n = (v / 1e6).toLocaleString(loc, { maximumFractionDigits: 0 });
+        return lang === "en" ? `${n}m` : `${n} tr`;
+      }
+      return v.toLocaleString(loc, { maximumFractionDigits: 0 });
+    };
     return {
       backgroundColor: "transparent",
       animation: false,
@@ -96,7 +109,11 @@ export function PortfolioPanel({
       yAxis: {
         type: "value" as const,
         scale: true,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: {
+          color: colors.muted,
+          fontSize: 10,
+          formatter: (v: number) => fmtNav(v),
+        },
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
@@ -108,7 +125,7 @@ export function PortfolioPanel({
         },
       ],
     };
-  }, [a?.nav_history, colors]);
+  }, [a?.nav_history, colors, lang]);
   const weightOpt = useMemo(() => {
     const pts = a?.weight_history || [];
     const syms = new Set<string>();
@@ -162,7 +179,20 @@ export function PortfolioPanel({
   );
   const ledgerCols = useMemo<ColDef<Record<string, unknown>>[]>(
     () => [
-      { field: "kind", headerName: t(lang, "col.type"), width: 110 },
+      {
+        field: "kind",
+        headerName: t(lang, "col.type"),
+        width: 130,
+        valueFormatter: (p) => {
+          const k = String(p.value || "");
+          if (k === "buy" || k === "BUY") return t(lang, "portfolio.ledger.buy");
+          if (k === "sell" || k === "SELL") return t(lang, "portfolio.ledger.sell");
+          if (k === "fee") return t(lang, "portfolio.ledger.fee");
+          if (k === "opening_cash") return t(lang, "portfolio.ledger.opening");
+          if (k === "T+2_pending") return t(lang, "portfolio.ledger.t2");
+          return k || "—";
+        },
+      },
       { field: "session_date", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
       { field: "side", headerName: t(lang, "col.side"), width: 70 },
@@ -296,8 +326,8 @@ export function PortfolioPanel({
         </span>
       </div>
       <div
-        className="ag-theme-uc uc-panel-grow"
-        style={{ flex: "0 1 28%", minHeight: 100 }}
+        className="ag-theme-uc"
+        style={{ flex: "0 0 auto", height: Math.min(24 + 22 * Math.max(holdings.length, 1) + 4, 160) }}
         data-testid="portfolio-holdings"
       >
         <AgGridReact<Holding>
@@ -314,8 +344,11 @@ export function PortfolioPanel({
           }}
         />
       </div>
-      <div style={{ display: "flex", gap: 8, flex: "1 1 32%", minHeight: 220 }}>
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+      <div
+        className="uc-panel-grow"
+        style={{ display: "flex", gap: 8, flex: "1 1 220px", minHeight: 0 }}
+      >
+        <div className="uc-chart-host">
           <ChartFrame
             lang={lang}
             title={t(lang, "portfolio.navHistory")}
@@ -324,7 +357,7 @@ export function PortfolioPanel({
             exportName="portfolio-nav"
           />
         </div>
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+        <div className="uc-chart-host">
           <ChartFrame
             lang={lang}
             title={t(lang, "portfolio.weightHistory")}
@@ -334,8 +367,8 @@ export function PortfolioPanel({
           />
         </div>
       </div>
-      <div style={{ display: "flex", gap: 8, flex: "0 1 26%", minHeight: 100 }}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <div style={{ display: "flex", gap: 8, flex: "0 1 28%", minHeight: 120 }}>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
           <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
             {t(lang, "portfolio.dailyPnl")}
           </strong>
@@ -352,7 +385,7 @@ export function PortfolioPanel({
             />
           </div>
         </div>
-        <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
           <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
             {t(lang, "portfolio.cashLedger")}
           </strong>

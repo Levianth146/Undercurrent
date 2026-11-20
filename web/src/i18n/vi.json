@@ -254,5 +254,16 @@
   "blotter.ordersN": "Số lệnh",
   "blotter.avgIs": "IS TB (bps)",
   "blotter.forecastBand": "Dải dự báo",
-  "blotter.refusedShare": "Tỷ lệ từ chối"
+  "blotter.refusedShare": "Tỷ lệ từ chối",
+  "blotter.isVsForecast": "IS thực hiện vs dải dự báo",
+  "blotter.isRealized": "IS thực hiện",
+  "blotter.forecastLo": "Dải thấp",
+  "blotter.forecastHi": "Dải cao",
+  "portfolio.ledger.buy": "Mua",
+  "portfolio.ledger.sell": "Bán",
+  "portfolio.ledger.fee": "Phí",
+  "portfolio.ledger.opening": "Tiền đầu phiên",
+  "portfolio.ledger.t2": "T+2 chờ",
+  "pretrade.impactLo": "Impact thấp",
+  "pretrade.impactHi": "Impact cao"
 }

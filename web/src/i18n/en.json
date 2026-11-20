@@ -254,5 +254,16 @@
   "blotter.ordersN": "Orders",
   "blotter.avgIs": "Avg IS (bps)",
   "blotter.forecastBand": "Forecast band",
-  "blotter.refusedShare": "Refused share"
+  "blotter.refusedShare": "Refused share",
+  "blotter.isVsForecast": "Realized IS vs forecast band",
+  "blotter.isRealized": "Realized IS",
+  "blotter.forecastLo": "Band low",
+  "blotter.forecastHi": "Band high",
+  "portfolio.ledger.buy": "Buy",
+  "portfolio.ledger.sell": "Sell",
+  "portfolio.ledger.fee": "Fee",
+  "portfolio.ledger.opening": "Opening cash",
+  "portfolio.ledger.t2": "T+2 pending",
+  "pretrade.impactLo": "Impact low",
+  "pretrade.impactHi": "Impact high"
 }

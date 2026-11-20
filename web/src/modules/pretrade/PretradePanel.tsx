@@ -94,6 +94,17 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     await apiPost("/sim/orders", body);
   }
 
+  const curve = (
+    <PretradeCostCurve
+      lang={lang}
+      symbol={ticket.symbol}
+      side={ticket.side}
+      asOf={ticket.asOf}
+      rho={ticket.rho}
+      currentNotional={ticket.useQty ? null : ticket.notional}
+    />
+  );
+
   return (
     <div className="uc-panel-stack" data-testid="pretrade-panel">
       <PanelTitleStrip
@@ -114,8 +125,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           portfolio={ticket.portfolio}
         />
       ) : null}
-      <div style={{ display: "flex", flex: "1 1 45%", minHeight: 0, gap: 12 }}>
-        <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto" }}>
+      <div
+        className="uc-panel-grow"
+        style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+      >
+        <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto", flex: "0 0 280px" }}>
           <PretradeForm
             lang={lang}
             ticket={ticket}
@@ -124,23 +138,33 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             busy={busy}
           />
         </div>
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
           {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
           {result ? (
-            <PretradeResults lang={lang} result={result} onSubmit={() => void submitSim()} />
+            <>
+              <div style={{ flex: "0 1 45%", minHeight: 0, overflow: "auto" }}>
+                <PretradeResults lang={lang} result={result} onSubmit={() => void submitSim()} />
+              </div>
+              <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
+                {curve}
+              </div>
+            </>
           ) : (
-            <div style={{ padding: 8, color: "var(--muted)" }}>{t(lang, "state.noData")}</div>
+            <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
+              {curve}
+            </div>
           )}
         </div>
       </div>
-      <PretradeCostCurve
-        lang={lang}
-        symbol={ticket.symbol}
-        side={ticket.side}
-        asOf={ticket.asOf}
-        rho={ticket.rho}
-        currentNotional={ticket.useQty ? null : ticket.notional}
-      />
     </div>
   );
 }

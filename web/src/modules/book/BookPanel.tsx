@@ -426,18 +426,20 @@ export function BookPanel({
         </div>
       ) : null}
       {symbol ? (
-        <ChartFrame
-          lang={lang}
-          title={`${t(lang, "book.timeline")} · ${symbol}`}
-          option={chartOption}
-          fill
-          group="book-module"
-          exportName={`book-timeline-${symbol}`}
-          onClick={(p) => {
-            const data = p.data as { eventId?: number } | undefined;
-            if (data?.eventId != null) setEventId(Number(data.eventId));
-          }}
-        />
+        <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
+          <ChartFrame
+            lang={lang}
+            title={`${t(lang, "book.timeline")} · ${symbol}`}
+            option={chartOption}
+            fill
+            group="book-module"
+            exportName={`book-timeline-${symbol}`}
+            onClick={(p) => {
+              const data = p.data as { eventId?: number } | undefined;
+              if (data?.eventId != null) setEventId(Number(data.eventId));
+            }}
+          />
+        </div>
       ) : null}
     </div>
   );

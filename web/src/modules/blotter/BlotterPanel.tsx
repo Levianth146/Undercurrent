@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { PanelState } from "../../components/PanelState";
+import { ChartFrame } from "../../components/ChartFrame";
 import { t } from "../../i18n";
 import { gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
@@ -14,6 +15,8 @@ import { formatQty } from "../../format/qty";
 import { OrderDetail } from "./OrderDetail";
 import { fetchAllOrderFills } from "./fetchOrderFills";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { cssChartColors, monoTooltip } from "../../charts/ucChart";
+import { resolveForecastBps } from "./orderDetailModel";
 
 type TcaBlob = {
   is_bps?: number;
@@ -23,6 +26,8 @@ type TcaBlob = {
   refused_qty?: number;
   phantom_refused_qty?: number;
   refused_cancel_qty?: number;
+  forecast_impact_bps?: number[];
+  forecast_bps?: number[];
 };
 
 type OrderRow = {
@@ -35,6 +40,7 @@ type OrderRow = {
   filled_qty?: number;
   avg_px?: string | number;
   tca?: TcaBlob | null;
+  pretrade?: { impact_bps?: number[] } | null;
 };
 
 function tcaIsBps(t: TcaBlob | null | undefined): number | null {
@@ -56,6 +62,7 @@ function tcaRefusedQty(t: TcaBlob | null | undefined): number | null {
 export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: number }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const [id, setId] = useState<string | null>(null);
+  const [autoPicked, setAutoPicked] = useState(false);
   const list = useQuery({
     queryKey: ["sim-orders", refreshKey],
     queryFn: () => apiGet<{ items?: OrderRow[] } | OrderRow[]>("/sim/orders"),
@@ -74,10 +81,27 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
   const rows: OrderRow[] = Array.isArray(raw)
     ? raw
     : (raw as { items?: OrderRow[] })?.items || [];
+
+  // Auto-select most recent order (highest order_id)
+  useEffect(() => {
+    if (autoPicked || !rows.length) return;
+    let best: OrderRow | null = null;
+    for (const r of rows) {
+      const oid = Number(r.order_id);
+      if (!Number.isFinite(oid)) continue;
+      if (!best || oid > Number(best.order_id)) best = r;
+    }
+    if (best?.order_id != null) {
+      setId(String(best.order_id));
+      setAutoPicked(true);
+    }
+  }, [rows, autoPicked]);
+
   const d = detail.data?.body.data;
   const fills = fillsQ.data || [];
   const tcaRaw = (d?.tca as (TcaBlob & Record<string, unknown>) | null) || null;
   const pretradeRaw = (d?.pretrade as Record<string, unknown> | null) || null;
+  const colors = useMemo(() => cssChartColors(), []);
 
   const cols = useMemo<ColDef<OrderRow>[]>(
     () => [
@@ -161,15 +185,10 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     let refusedNum = 0;
     let refusedDen = 0;
     for (const r of rows) {
-      const pret = (r as { pretrade?: { impact_bps?: number[] } }).pretrade;
-      const band = pret?.impact_bps;
-      if (Array.isArray(band) && band.length >= 2) {
-        const lo = Number(band[0]);
-        const hi = Number(band[1]);
-        if (Number.isFinite(lo) && Number.isFinite(hi)) {
-          bandLo = bandLo == null ? lo : Math.min(bandLo, lo);
-          bandHi = bandHi == null ? hi : Math.max(bandHi, hi);
-        }
+      const band = resolveForecastBps(r.pretrade || {}, r.tca || {});
+      if (band) {
+        bandLo = bandLo == null ? band[0] : Math.min(bandLo, band[0]);
+        bandHi = bandHi == null ? band[1] : Math.max(bandHi, band[1]);
       }
       const filled = Number(r.filled_qty ?? 0);
       const refused = Number(tcaRefusedQty(r.tca) ?? 0);
@@ -179,6 +198,71 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     const refusedShare = refusedDen > 0 ? refusedNum / refusedDen : null;
     return { n, avgIs, bandLo, bandHi, refusedShare };
   }, [rows]);
+
+  const isChartOpt = useMemo(() => {
+    const sorted = [...rows].sort((a, b) => Number(a.order_id) - Number(b.order_id));
+    const xs = sorted.map((r) => String(r.order_id ?? ""));
+    const isPts = sorted.map((r) => tcaIsBps(r.tca));
+    const loPts = sorted.map((r) => {
+      const b = resolveForecastBps(r.pretrade || {}, r.tca || {});
+      return b ? b[0] : null;
+    });
+    const hiPts = sorted.map((r) => {
+      const b = resolveForecastBps(r.pretrade || {}, r.tca || {});
+      return b ? b[1] : null;
+    });
+    const isName = t(lang, "blotter.isRealized");
+    const loName = t(lang, "blotter.forecastLo");
+    const hiName = t(lang, "blotter.forecastHi");
+    return {
+      backgroundColor: "transparent",
+      animation: false,
+      grid: { left: 48, right: 16, top: 28, bottom: 36 },
+      tooltip: monoTooltip(colors),
+      legend: {
+        data: [isName, loName, hiName],
+        textStyle: { color: colors.text, fontSize: 10 },
+      },
+      xAxis: {
+        type: "category" as const,
+        data: xs,
+        name: t(lang, "col.orderId"),
+        axisLabel: { color: colors.muted, fontSize: 10 },
+      },
+      yAxis: {
+        type: "value" as const,
+        name: "bps",
+        axisLabel: { color: colors.muted, fontSize: 10 },
+        splitLine: { lineStyle: { color: colors.grid } },
+      },
+      series: [
+        {
+          name: loName,
+          type: "line" as const,
+          data: loPts,
+          showSymbol: false,
+          lineStyle: { width: 1, type: "dashed" as const, color: colors.muted },
+          areaStyle: { opacity: 0 },
+        },
+        {
+          name: hiName,
+          type: "line" as const,
+          data: hiPts,
+          showSymbol: false,
+          lineStyle: { width: 1, type: "dashed" as const, color: colors.muted },
+          areaStyle: { color: colors.accent, opacity: 0.1 },
+        },
+        {
+          name: isName,
+          type: "scatter" as const,
+          data: isPts,
+          symbolSize: 8,
+          itemStyle: { color: colors.accent },
+          z: 5,
+        },
+      ],
+    };
+  }, [rows, colors, lang]);
 
   return (
     <div className="uc-panel-stack" data-testid="blotter-panel">
@@ -191,42 +275,46 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         configHash={list.data?.body.engine_config_hash}
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      {!id ? (
-        <div
-          data-testid="blotter-summary"
-          style={{
-            padding: "6px 10px",
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            display: "flex",
-            gap: 16,
-            flexWrap: "wrap",
-            borderBottom: "1px solid var(--grid)",
-          }}
-        >
-          <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
-          <span>
-            {t(lang, "blotter.ordersN")}: {summary.n}
-          </span>
-          <span>
-            {t(lang, "blotter.avgIs")}:{" "}
-            {summary.avgIs == null ? "—" : formatBps(summary.avgIs)}
-          </span>
-          <span>
-            {t(lang, "blotter.forecastBand")}:{" "}
-            {summary.bandLo == null || summary.bandHi == null
-              ? "—"
-              : `${formatBps(summary.bandLo)} … ${formatBps(summary.bandHi)}`}
-          </span>
-          <span>
-            {t(lang, "blotter.refusedShare")}:{" "}
-            {summary.refusedShare == null
-              ? "—"
-              : `${(summary.refusedShare * 100).toFixed(1)}%`}
-          </span>
-        </div>
-      ) : null}
-      <div className="ag-theme-uc uc-panel-grow" style={{ flex: 1, minHeight: 160 }}>
+      <div
+        data-testid="blotter-summary"
+        style={{
+          padding: "6px 10px",
+          fontFamily: "var(--font-mono)",
+          fontSize: 12,
+          display: "flex",
+          gap: 16,
+          flexWrap: "wrap",
+          borderBottom: "1px solid var(--grid)",
+        }}
+      >
+        <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
+        <span>
+          {t(lang, "blotter.ordersN")}: {summary.n}
+        </span>
+        <span>
+          {t(lang, "blotter.avgIs")}:{" "}
+          {summary.avgIs == null ? "—" : formatBps(summary.avgIs)}
+        </span>
+        <span>
+          {t(lang, "blotter.forecastBand")}:{" "}
+          {summary.bandLo == null || summary.bandHi == null
+            ? "—"
+            : `${formatBps(summary.bandLo)} … ${formatBps(summary.bandHi)}`}
+        </span>
+        <span>
+          {t(lang, "blotter.refusedShare")}:{" "}
+          {summary.refusedShare == null
+            ? "—"
+            : `${(summary.refusedShare * 100).toFixed(1)}%`}
+        </span>
+      </div>
+      <div
+        className="ag-theme-uc"
+        style={{
+          flex: "0 0 auto",
+          height: Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 140),
+        }}
+      >
         <AgGridReact<OrderRow>
           theme={theme}
           rowData={rows}
@@ -238,9 +326,25 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
         />
       </div>
+      <div
+        className="uc-chart-host"
+        data-testid="blotter-is-chart"
+        style={{ flex: "1 1 220px", minHeight: 0 }}
+      >
+        <ChartFrame
+          lang={lang}
+          title={t(lang, "blotter.isVsForecast")}
+          option={isChartOpt}
+          fill
+          exportName="blotter-is-forecast"
+        />
+      </div>
       {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {id && !fillsQ.isLoading ? (
-        <div className="uc-panel-grow" style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+        <div
+          className="uc-panel-grow"
+          style={{ flex: "1 1 220px", minHeight: 0, overflow: "hidden" }}
+        >
           <OrderDetail
             lang={lang}
             fills={fills}

@@ -149,7 +149,7 @@ export function ForeignPanel({
   );
 
   return (
-    <div className="uc-panel-stack">
+    <div className="uc-panel-stack" data-testid="foreign-panel">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.foreign")}
@@ -203,7 +203,7 @@ export function ForeignPanel({
                 {classLabel(lang, selected?.class)}
               </span>
             </div>
-            <div style={{ flex: 1, minHeight: 220, minWidth: 0 }}>
+            <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0, minWidth: 0 }}>
               <ChartFrame
                 lang={lang}
                 title={t(lang, "foreign.chart")}

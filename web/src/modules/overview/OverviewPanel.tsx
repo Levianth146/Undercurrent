@@ -160,7 +160,7 @@ export function OverviewPanel({
   );
 
   const dqLine = buildDqSummaryLine(lang, dq.data?.body.data, dq.data?.body.quality);
-  const sessionH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 160);
+  const sessionH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 110);
 
   return (
     <div className="uc-panel-stack" style={{ minWidth: 520 }} data-testid="overview-panel">
@@ -179,21 +179,23 @@ export function OverviewPanel({
       <MarketStrip lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {sessions.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {sessions.isError ? <PanelState lang={lang} kind="error" /> : null}
-      {/* Row 2 — alerts + VN30/foreign chart */}
-      <div style={{ display: "flex", flex: 1, minHeight: 280, gap: 12 }}>
-        <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column" }}>
-          <AlertsFeed lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
-        </div>
+      {/* Row 2 — alerts + VN30/foreign chart (fills remaining height) */}
+      <div
+        className="uc-panel-grow"
+        style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+      >
         <div
           style={{
-            flex: 1,
-            minWidth: 320,
+            flex: 1.2,
+            minWidth: 0,
             minHeight: 0,
-            borderLeft: "1px solid var(--grid)",
             display: "flex",
             flexDirection: "column",
           }}
         >
+          <AlertsFeed lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
+        </div>
+        <div className="uc-chart-host" style={{ flex: 1.4, minWidth: 320, borderLeft: "1px solid var(--grid)" }}>
           <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
         </div>
       </div>

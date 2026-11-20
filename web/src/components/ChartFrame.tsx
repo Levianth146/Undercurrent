@@ -31,21 +31,30 @@ export function ChartFrame({
   const chartRef = useRef<EChartsType | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    if (!fill || !wrapRef.current) return;
-    const el = wrapRef.current;
+    if (!fill) return;
+    const targets = [wrapRef.current, rootRef.current].filter(Boolean) as HTMLElement[];
+    if (!targets.length) return;
     const ro = new ResizeObserver(() => {
       chartRef.current?.resize();
     });
-    ro.observe(el);
-    return () => ro.disconnect();
+    for (const el of targets) ro.observe(el);
+    // Initial resize after layout settles
+    const t = window.setTimeout(() => chartRef.current?.resize(), 50);
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(t);
+    };
   }, [fill]);
 
   return (
     <div
+      ref={rootRef}
       className={fill ? "uc-panel-section uc-chart-fill" : "uc-panel-section"}
       data-testid="chart-frame"
-      style={fill ? undefined : undefined}
+      style={fill ? { flex: "1 1 220px", minHeight: 0, height: "100%" } : undefined}
     >
       <div className="uc-chart-toolbar">
         <span>{title}</span>
@@ -57,7 +66,11 @@ export function ChartFrame({
           {t(lang, "chart.exportPng")}
         </button>
       </div>
-      <div ref={wrapRef} className={fill ? "uc-chart-body" : undefined} style={fill ? undefined : { height }}>
+      <div
+        ref={wrapRef}
+        className={fill ? "uc-chart-body" : undefined}
+        style={fill ? { flex: 1, minHeight: 0, width: "100%" } : { height }}
+      >
         <ReactECharts
           style={{ height: fill ? "100%" : height, width: "100%" }}
           notMerge

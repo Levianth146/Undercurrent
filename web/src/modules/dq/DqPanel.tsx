@@ -224,7 +224,7 @@ export function DqPanel({
         quality={q.data?.body.quality || d?.quality}
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div style={{ padding: "0 10px", maxHeight: "22%", overflow: "auto" }}>
+      <div style={{ padding: "0 10px", flex: "0 0 auto", maxHeight: 120, overflow: "auto" }}>
         <ul style={{ margin: 0, paddingLeft: 18, fontFamily: "var(--font-ui)" }}>
           {main.map((i) => {
             const n = i.count ?? i.n ?? 0;
@@ -273,8 +273,11 @@ export function DqPanel({
           </div>
         ) : null}
       </div>
-      <div style={{ display: "flex", gap: 8, flex: "1 1 35%", minHeight: 200 }}>
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+      <div
+        className="uc-panel-grow"
+        style={{ display: "flex", gap: 8, flex: "1 1 220px", minHeight: 0 }}
+      >
+        <div className="uc-chart-host">
           <ChartFrame
             lang={lang}
             title={t(lang, "dq.latencyHist")}
@@ -283,7 +286,7 @@ export function DqPanel({
             exportName={`dq-latency-${date}`}
           />
         </div>
-        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+        <div className="uc-chart-host">
           <ChartFrame
             lang={lang}
             title={t(lang, "dq.framesPerMin")}
@@ -293,17 +296,25 @@ export function DqPanel({
           />
         </div>
       </div>
-      <ChartFrame
-        lang={lang}
-        title={t(lang, "dq.trend")}
-        option={trendOpt}
-        fill
-        exportName="dq-trend"
-      />
+      <div className="uc-chart-host" style={{ flex: "1 1 200px", minHeight: 0 }}>
+        <ChartFrame
+          lang={lang}
+          title={t(lang, "dq.trend")}
+          option={trendOpt}
+          fill
+          exportName="dq-trend"
+        />
+      </div>
       <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
         {t(lang, "dq.perSymbol")}
       </strong>
-      <div className="ag-theme-uc uc-panel-grow" style={{ flex: "0 1 22%", minHeight: 100 }}>
+      <div
+        className="ag-theme-uc"
+        style={{
+          flex: "0 0 auto",
+          height: Math.min(24 + 22 * Math.max((d?.per_symbol || []).length, 1) + 4, 140),
+        }}
+      >
         <AgGridReact<SymRow>
           theme={theme}
           rowData={d?.per_symbol || []}

@@ -53,6 +53,10 @@ export function PretradeCostCurve({
     const warn = Number(d?.warn_notional_vnd || 0) / 1e9;
     const reject = Number(d?.reject_notional_vnd || 0) / 1e9;
     const cur = currentNotional ? Number(currentNotional) / 1e9 : null;
+    const loName = t(lang, "pretrade.impactLo");
+    const hiName = t(lang, "pretrade.impactHi");
+    const minName = t(lang, "pretrade.estMinutes");
+    const curName = t(lang, "pretrade.currentOrder");
     const markLineData = [
       warn > 0
         ? { xAxis: warn, name: t(lang, "pretrade.warnNotional"), lineStyle: { color: colors.warn } }
@@ -67,15 +71,16 @@ export function PretradeCostCurve({
     ].filter(Boolean);
     const series: object[] = [
       {
-        name: "I_lo",
+        name: loName,
         type: "line",
         data: xs.map((x, i) => [x, lo[i]]),
         showSymbol: false,
         lineStyle: { width: 1, color: colors.accent },
         areaStyle: { opacity: 0 },
+        markLine: { symbol: "none", data: markLineData, label: { fontSize: 9 } },
       },
       {
-        name: "I_hi",
+        name: hiName,
         type: "line",
         data: xs.map((x, i) => [x, hi[i]]),
         showSymbol: false,
@@ -83,7 +88,7 @@ export function PretradeCostCurve({
         areaStyle: { color: colors.accent, opacity: 0.12 },
       },
       {
-        name: t(lang, "pretrade.estMinutes"),
+        name: minName,
         type: "line",
         yAxisIndex: 1,
         data: xs.map((x, i) => [x, mins[i]]),
@@ -92,7 +97,6 @@ export function PretradeCostCurve({
       },
     ];
     if (cur != null && Number.isFinite(cur)) {
-      // interpolate impact at current notional for marker
       let y = hi[0] ?? 0;
       for (let i = 0; i < xs.length - 1; i++) {
         if (cur >= xs[i]! && cur <= xs[i + 1]!) {
@@ -102,7 +106,7 @@ export function PretradeCostCurve({
         }
       }
       series.push({
-        name: t(lang, "pretrade.currentOrder"),
+        name: curName,
         type: "scatter",
         data: [[cur, y]],
         symbolSize: 12,
@@ -113,10 +117,11 @@ export function PretradeCostCurve({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 48, right: 48, top: 28, bottom: 40 },
+      // Extra right pad so minutes axis labels are not clipped
+      grid: { left: 48, right: 64, top: 36, bottom: 40 },
       tooltip: monoTooltip(colors),
       legend: {
-        data: ["I_lo", "I_hi", t(lang, "pretrade.estMinutes"), t(lang, "pretrade.currentOrder")],
+        data: [loName, hiName, minName, curName],
         textStyle: { color: colors.text, fontSize: 10 },
       },
       xAxis: {
@@ -135,16 +140,17 @@ export function PretradeCostCurve({
         },
         {
           type: "value" as const,
-          name: t(lang, "pretrade.estMinutes"),
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          name: minName,
+          nameGap: 8,
+          axisLabel: {
+            color: colors.muted,
+            fontSize: 10,
+            margin: 10,
+          },
           splitLine: { show: false },
         },
       ],
-      series: series.map((s) =>
-        "type" in s && (s as { type?: string }).type === "line" && (s as { name?: string }).name === "I_lo"
-          ? { ...s, markLine: { symbol: "none", data: markLineData, label: { fontSize: 9 } } }
-          : s,
-      ),
+      series,
     };
   }, [d, colors, lang, currentNotional]);
 
