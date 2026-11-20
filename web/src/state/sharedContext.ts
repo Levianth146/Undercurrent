@@ -1,3 +1,5 @@
+import { snapSlot } from "./slot";
+
 export type SharedContext = {
   date: string;
   slot: string;
@@ -12,7 +14,8 @@ export function loadSharedContext(): SharedContext {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULT };
-    return { ...DEFAULT, ...JSON.parse(raw) };
+    const parsed = { ...DEFAULT, ...JSON.parse(raw) } as SharedContext;
+    return { ...parsed, slot: snapSlot(parsed.slot) };
   } catch {
     return { ...DEFAULT };
   }

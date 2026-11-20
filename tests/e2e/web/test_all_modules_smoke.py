@@ -36,7 +36,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
         page.wait_for_timeout(400)
 
         page.get_by_test_id("context-date").fill("2026-11-19")
-        page.get_by_test_id("context-slot").fill("10:30")
+        page.get_by_test_id("context-slot").select_option("10:30")
 
         for mid in MODULES:
             page.get_by_test_id(f"nav-{mid}").click()

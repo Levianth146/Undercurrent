@@ -85,9 +85,22 @@ def book_event(
             details = {}
     if not isinstance(details, dict):
         details = {}
-    before = details.get("book_before") or details.get("before")
-    after = details.get("book_after") or details.get("after")
-    data = normalize_tree({**row, "details": details, "book_before": before, "book_after": after})
+    books = q.book_event_l3_books(conn, event={**row, "details": details})
+    # Prefer silver L3 snaps; fall back to any books embedded in details.
+    before = books.get("book_before") or details.get("book_before") or details.get("before")
+    after = books.get("book_after") or details.get("book_after") or details.get("after")
+    data = normalize_tree(
+        {
+            **row,
+            "details": details,
+            "book_before": before,
+            "book_after": after,
+            "book_pre_t1": books.get("book_pre_t1"),
+            "snap_t0_ts": books.get("snap_t0_ts"),
+            "snap_pre_t1_ts": books.get("snap_pre_t1_ts"),
+            "snap_t1_ts": books.get("snap_t1_ts"),
+        }
+    )
     return wrap(
         data,
         data_as_of=row.get("ts"),

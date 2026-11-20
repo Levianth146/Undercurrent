@@ -70,8 +70,11 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     ? raw
     : (raw as { items?: OrderRow[] })?.items || [];
   const d = detail.data?.body.data;
-  const fills = (d?.fills as { ts?: string; qty?: number }[]) || [];
+  const fills =
+    (d?.fills as { ts?: string; qty?: number; px?: string | number; fee_vnd?: string | number }[]) ||
+    [];
   const tcaRaw = (d?.tca as (TcaBlob & Record<string, unknown>) | null) || null;
+  const pretradeRaw = (d?.pretrade as Record<string, unknown> | null) || null;
 
   const cols = useMemo<ColDef<OrderRow>[]>(
     () => [
@@ -168,32 +171,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         />
       </div>
       {id ? (
-        <OrderDetail
-          lang={lang}
-          fills={fills}
-          tca={
-            tcaRaw
-              ? {
-                  is_bps: tcaIsBps(tcaRaw),
-                  fee_vnd: (tcaRaw.fee_vnd ?? tcaRaw.Fee_vnd) as
-                    | string
-                    | number
-                    | null
-                    | undefined,
-                  refused_qty: tcaRefusedQty(tcaRaw),
-                  refused_reason: (tcaRaw.refused_reason as string | null | undefined) ?? null,
-                  forecast_bps: (tcaRaw.forecast_impact_bps ?? tcaRaw.forecast_bps) as
-                    | [number, number]
-                    | null
-                    | undefined,
-                  realized_bps: (tcaRaw.IS_bps ?? tcaRaw.realized_bps ?? tcaRaw.is_bps) as
-                    | number
-                    | null
-                    | undefined,
-                }
-              : null
-          }
-        />
+        <OrderDetail lang={lang} fills={fills} tca={tcaRaw} pretrade={pretradeRaw} />
       ) : null}
       <DisclaimerFooter lang={lang} />
     </div>

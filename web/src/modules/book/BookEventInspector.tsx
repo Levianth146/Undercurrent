@@ -6,17 +6,24 @@ import { PanelState } from "../../components/PanelState";
 import { formatQty } from "../../format/qty";
 import { formatPrice } from "../../format/price";
 
-type Level = { px?: string | number; qty?: number; price?: string | number };
+type Level = { px?: string | number; qty?: number; price?: string | number; level?: number };
+
+function levelPx(lv: Level): number | null {
+  const raw = lv.px ?? lv.price;
+  if (raw == null || raw === "") return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
 
 function BookSide({
   title,
   levels,
-  highlight,
+  highlightPx,
   lang,
 }: {
   title: string;
   levels: Level[];
-  highlight?: number;
+  highlightPx?: number | null;
   lang: Lang;
 }) {
   return (
@@ -24,22 +31,27 @@ function BookSide({
       <div style={{ fontWeight: 600 }}>{title}</div>
       <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-mono)" }}>
         <tbody>
-          {(levels.length ? levels : [{}, {}, {}]).slice(0, 3).map((lv, i) => (
-            <tr
-              key={i}
-              style={{
-                background:
-                  highlight === i + 1 || highlight === i ? "rgba(76,141,203,0.25)" : undefined,
-              }}
-            >
-              <td style={{ borderBottom: "1px solid var(--grid)", padding: 2 }}>
-                {formatPrice(lv.px ?? lv.price, lang)}
-              </td>
-              <td style={{ borderBottom: "1px solid var(--grid)", padding: 2, textAlign: "right" }}>
-                {formatQty(lv.qty, lang)}
-              </td>
-            </tr>
-          ))}
+          {(levels.length ? levels : [{}, {}, {}]).slice(0, 3).map((lv, i) => {
+            const px = levelPx(lv);
+            const hit =
+              highlightPx != null && px != null && Math.abs(px - highlightPx) < 0.5;
+            return (
+              <tr
+                key={i}
+                style={{
+                  background: hit ? "rgba(76,141,203,0.25)" : undefined,
+                }}
+                data-highlight={hit ? "1" : undefined}
+              >
+                <td style={{ borderBottom: "1px solid var(--grid)", padding: 2 }}>
+                  {formatPrice(lv.px ?? lv.price, lang)}
+                </td>
+                <td style={{ borderBottom: "1px solid var(--grid)", padding: 2, textAlign: "right" }}>
+                  {formatQty(lv.qty, lang)}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -67,6 +79,7 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
       apiGet<{
         book_before?: { bid?: Level[]; ask?: Level[] };
         book_after?: { bid?: Level[]; ask?: Level[] };
+        book_pre_t1?: { bid?: Level[]; ask?: Level[] };
         details?: Record<string, unknown> | string;
         kind?: string;
         symbol?: string;
@@ -79,11 +92,14 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
   if (q.isError) return <PanelState lang={lang} kind="error" />;
   const d = q.data?.body.data;
   const details = parseDetails(d?.details);
-  const pulled = details.pulled_level as number | undefined;
   const before = d?.book_before || {};
   const after = d?.book_after || {};
   const wallQty = (details.wall_qty_t0 as number | undefined) ?? d?.qty;
   const netCancel = details.net_cancel as number | undefined;
+  const highlightPx = (() => {
+    const n = typeof d?.price === "number" ? d.price : Number(d?.price);
+    return Number.isFinite(n) ? n : null;
+  })();
   return (
     <div style={{ padding: 8, borderTop: "1px solid var(--grid)" }} data-testid="book-inspector">
       <strong>
@@ -115,13 +131,13 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
             <BookSide
               title={t(lang, "book.bid")}
               levels={before.bid || []}
-              highlight={pulled}
+              highlightPx={highlightPx}
               lang={lang}
             />
             <BookSide
               title={t(lang, "book.ask")}
               levels={before.ask || []}
-              highlight={pulled}
+              highlightPx={highlightPx}
               lang={lang}
             />
           </div>
@@ -132,13 +148,13 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
             <BookSide
               title={t(lang, "book.bid")}
               levels={after.bid || []}
-              highlight={pulled}
+              highlightPx={highlightPx}
               lang={lang}
             />
             <BookSide
               title={t(lang, "book.ask")}
               levels={after.ask || []}
-              highlight={pulled}
+              highlightPx={highlightPx}
               lang={lang}
             />
           </div>

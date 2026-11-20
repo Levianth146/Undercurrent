@@ -408,6 +408,109 @@ def book_event_detail(
     return dict(row) if row else None
 
 
+def _parse_event_ts(raw: Any) -> datetime | None:
+    if isinstance(raw, datetime):
+        return raw
+    if isinstance(raw, str) and raw:
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
+def _book_sides_from_snap(row: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    """L1–L3 bid/ask from a quote_snapshot row."""
+    if not row:
+        return {"bid": [], "ask": []}
+    bid: list[dict[str, Any]] = []
+    ask: list[dict[str, Any]] = []
+    for i in (1, 2, 3):
+        bp, bq = row.get(f"bid_px_{i}"), row.get(f"bid_qty_{i}")
+        ap, aq = row.get(f"ask_px_{i}"), row.get(f"ask_qty_{i}")
+        if bp is not None or bq is not None:
+            bid.append({"px": bp, "qty": bq, "level": i})
+        if ap is not None or aq is not None:
+            ask.append({"px": ap, "qty": aq, "level": i})
+    return {"bid": bid, "ask": ask}
+
+
+def _quote_asof(
+    conn: Connection,
+    *,
+    session_date: date,
+    symbol: str,
+    ts: datetime,
+    before: bool = False,
+) -> dict[str, Any] | None:
+    """Latest silver quote at or before ``ts`` (strictly before when ``before``)."""
+    op = "<" if before else "<="
+    row = conn.execute(
+        text(
+            f"""
+            SELECT exchange_ts,
+                   bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+                   ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3,
+                   bronze_ref
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d AND symbol = :s
+              AND exchange_ts {op} CAST(:ts AS timestamptz)
+            ORDER BY exchange_ts DESC
+            LIMIT 1
+            """
+        ),
+        {"d": session_date, "s": symbol, "ts": ts},
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def book_event_l3_books(
+    conn: Connection, *, event: dict[str, Any]
+) -> dict[str, Any]:
+    """L3 books at t0, just before t1, and at t1 from silver (quote_snapshot).
+
+    Falls back to empty sides when timestamps or snaps are missing.
+    """
+    details = event.get("details") or {}
+    if isinstance(details, str):
+        try:
+            details = json.loads(details)
+        except json.JSONDecodeError:
+            details = {}
+    if not isinstance(details, dict):
+        details = {}
+    t0 = _parse_event_ts(details.get("t0"))
+    t1 = _parse_event_ts(details.get("t1") or event.get("ts"))
+    session_date = event.get("session_date")
+    symbol = str(event.get("symbol") or "")
+    empty: dict[str, list[dict[str, Any]]] = {"bid": [], "ask": []}
+    out: dict[str, Any] = {
+        "book_before": empty,
+        "book_pre_t1": empty,
+        "book_after": empty,
+        "snap_t0_ts": None,
+        "snap_pre_t1_ts": None,
+        "snap_t1_ts": None,
+    }
+    if not isinstance(session_date, date) or not symbol or t0 is None or t1 is None:
+        return out
+    snap_t0 = _quote_asof(conn, session_date=session_date, symbol=symbol, ts=t0)
+    snap_pre = _quote_asof(
+        conn, session_date=session_date, symbol=symbol, ts=t1, before=True
+    )
+    snap_t1 = _quote_asof(conn, session_date=session_date, symbol=symbol, ts=t1)
+    out["book_before"] = _book_sides_from_snap(snap_t0)
+    out["book_pre_t1"] = _book_sides_from_snap(snap_pre)
+    out["book_after"] = _book_sides_from_snap(snap_t1)
+    if snap_t0:
+        out["snap_t0_ts"] = snap_t0.get("exchange_ts")
+    if snap_pre:
+        out["snap_pre_t1_ts"] = snap_pre.get("exchange_ts")
+    if snap_t1:
+        out["snap_t1_ts"] = snap_t1.get("exchange_ts")
+    return out
+
+
 def bars_1m(
     conn: Connection,
     *,

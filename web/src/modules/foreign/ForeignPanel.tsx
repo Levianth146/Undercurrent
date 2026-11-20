@@ -8,7 +8,7 @@ import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
 import { classLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
-import { isValidSlot } from "../../state/slot";
+import { FIXED_SLOTS, isValidSlot, snapSlot } from "../../state/slot";
 import { formatClock } from "../../format/time";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
 
@@ -79,12 +79,18 @@ export function ForeignPanel({
       <div style={{ padding: 4, display: "flex", gap: 8 }}>
         <label>
           {t(lang, "foreign.slot")}{" "}
-          <input
-            value={slot}
-            onChange={(e) => onSlot(e.target.value)}
-            style={{ width: 64 }}
+          <select
+            value={snapSlot(slot)}
+            onChange={(e) => onSlot(snapSlot(e.target.value))}
+            style={{ width: 72, fontFamily: "var(--font-mono)" }}
             data-testid="foreign-slot"
-          />
+          >
+            {FIXED_SLOTS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
         </label>
       </div>
       {!isValidSlot(slot) ? <PanelState lang={lang} kind="error" detail="slot" /> : null}

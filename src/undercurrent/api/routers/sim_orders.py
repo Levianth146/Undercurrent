@@ -232,6 +232,8 @@ def get_order(
     order_id: int,
     conn: Annotated[Connection, Depends(db_conn)],
 ) -> dict[str, Any]:
+    from undercurrent.api.json_fmt import normalize_tree
+
     row = q.get_sim_order(conn, order_id=order_id)
     if not row:
         raise HTTPException(status_code=404, detail="Unknown order_id")
@@ -245,7 +247,7 @@ def get_order(
             pretrade = {}
     pch = pretrade.get("config_hash") if isinstance(pretrade, dict) else None
     return wrap(
-        row,
+        normalize_tree(row),
         data_as_of=row.get("decision_ts"),
         mode="REPLAY",
         source="NEO",

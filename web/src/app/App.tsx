@@ -9,6 +9,7 @@ import { loadPrefs, savePrefs, type Lang } from "../state/prefs";
 import type { ThemeId } from "../theme/applyTheme";
 import { loadSharedContext, saveSharedContext } from "../state/sharedContext";
 import { loadPins, savePins, effectiveContext } from "../state/pins";
+import { FIXED_SLOTS, snapSlot } from "../state/slot";
 import { t } from "../i18n";
 import { OverviewPanel } from "../modules/overview/OverviewPanel";
 import { ForeignPanel } from "../modules/foreign/ForeignPanel";
@@ -56,7 +57,8 @@ export function App() {
     void qc.invalidateQueries();
   }, [qc]);
 
-  const setSlot = (slot: string) => {
+  const setSlot = (raw: string) => {
+    const slot = snapSlot(raw);
     if (pins[active]?.pinned) {
       const nextPins = {
         ...pins,
@@ -187,12 +189,18 @@ export function App() {
             </label>
             <label>
               {t(lang, "context.slot")}{" "}
-              <input
-                value={eff.slot}
+              <select
+                value={snapSlot(eff.slot)}
                 onChange={(e) => setSlot(e.target.value)}
-                style={{ width: 56, fontFamily: "var(--font-mono)" }}
+                style={{ width: 72, fontFamily: "var(--font-mono)" }}
                 data-testid="context-slot"
-              />
+              >
+                {FIXED_SLOTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
             </label>
             <button type="button" onClick={togglePin} data-testid="pin-toggle">
               {pins[active]?.pinned ? t(lang, "pin.unpin") : t(lang, "pin.pin")}
