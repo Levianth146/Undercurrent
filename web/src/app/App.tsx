@@ -19,6 +19,8 @@ import { PortfolioPanel } from "../modules/portfolio/PortfolioPanel";
 import { BatchEvalPanel } from "../modules/batchEval/BatchEvalPanel";
 import { MethodPanel } from "../modules/method/MethodPanel";
 
+const START_OPEN: ModuleId[] = ["overview", "foreign"];
+
 export function App() {
   const qc = useQueryClient();
   const initial = useMemo(() => loadPrefs(), []);
@@ -26,20 +28,28 @@ export function App() {
   const [theme, setTheme] = useState<ThemeId>(initial.theme);
   const [ctx, setCtx] = useState(() => loadSharedContext());
   const [active, setActive] = useState<ModuleId>("overview");
+  const [open, setOpen] = useState<ModuleId[]>(() => [...START_OPEN]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [batchRunId] = useState("");
   const [pins, setPins] = useState(() => loadPins());
   const eff = effectiveContext(ctx, pins[active]);
 
-  const onLang = useCallback((l: Lang) => {
-    setLang(l);
-    savePrefs({ lang: l, theme });
-  }, [theme]);
+  const onLang = useCallback(
+    (l: Lang) => {
+      setLang(l);
+      savePrefs({ lang: l, theme });
+      document.documentElement.lang = l;
+    },
+    [theme],
+  );
 
-  const onTheme = useCallback((th: ThemeId) => {
-    setTheme(th);
-    savePrefs({ lang, theme: th });
-  }, [lang]);
+  const onTheme = useCallback(
+    (th: ThemeId) => {
+      setTheme(th);
+      savePrefs({ lang, theme: th });
+    },
+    [lang],
+  );
 
   const onRefresh = useCallback(() => {
     setRefreshKey((k) => k + 1);
@@ -61,6 +71,13 @@ export function App() {
     saveSharedContext(next);
   };
 
+  const setDate = (date: string) => {
+    if (pins[active]?.pinned) return;
+    const next = { ...ctx, date };
+    setCtx(next);
+    saveSharedContext(next);
+  };
+
   const togglePin = () => {
     const cur = pins[active];
     const nextPins = {
@@ -73,62 +90,125 @@ export function App() {
     savePins(nextPins);
   };
 
-  let body;
-  switch (active) {
-    case "overview":
-      body = <OverviewPanel lang={lang} date={eff.date} slot={eff.slot} refreshKey={refreshKey} />;
-      break;
-    case "foreign":
-      body = (
-        <ForeignPanel
-          lang={lang}
-          date={eff.date}
-          slot={eff.slot}
-          onSlot={setSlot}
-          refreshKey={refreshKey}
-        />
-      );
-      break;
-    case "book":
-      body = <BookPanel lang={lang} date={eff.date} slot={eff.slot} refreshKey={refreshKey} />;
-      break;
-    case "pretrade":
-      body = <PretradePanel lang={lang} date={eff.date} slot={eff.slot} />;
-      break;
-    case "blotter":
-      body = <BlotterPanel lang={lang} refreshKey={refreshKey} />;
-      break;
-    case "portfolio":
-      body = <PortfolioPanel lang={lang} date={eff.date} refreshKey={refreshKey} />;
-      break;
-    case "batch":
-      body = <BatchEvalPanel lang={lang} runId={batchRunId} refreshKey={refreshKey} />;
-      break;
-    case "method":
-      body = <MethodPanel lang={lang} />;
-      break;
-  }
+  const openModule = (id: ModuleId) => {
+    setActive(id);
+    // Keep start layout (overview|foreign) when focusing one of them;
+    // otherwise show the requested panel alone so the dock stays readable.
+    if (id === "overview" || id === "foreign") {
+      setOpen(["overview", "foreign"]);
+      return;
+    }
+    setOpen([id]);
+  };
+
+  const closeModule = (id: ModuleId) => {
+    setOpen((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((x) => x !== id);
+      if (active === id) setActive(next[0]!);
+      return next;
+    });
+  };
+
+  const renderPanel = (id: ModuleId) => {
+    const panelCtx = effectiveContext(ctx, pins[id]);
+    switch (id) {
+      case "overview":
+        return (
+          <OverviewPanel
+            lang={lang}
+            date={panelCtx.date}
+            slot={panelCtx.slot}
+            refreshKey={refreshKey}
+            onSelectDate={setDate}
+          />
+        );
+      case "foreign":
+        return (
+          <ForeignPanel
+            lang={lang}
+            date={panelCtx.date}
+            slot={panelCtx.slot}
+            onSlot={setSlot}
+            refreshKey={refreshKey}
+          />
+        );
+      case "book":
+        return (
+          <BookPanel
+            lang={lang}
+            date={panelCtx.date}
+            slot={panelCtx.slot}
+            refreshKey={refreshKey}
+          />
+        );
+      case "pretrade":
+        return <PretradePanel lang={lang} date={panelCtx.date} slot={panelCtx.slot} />;
+      case "blotter":
+        return <BlotterPanel lang={lang} refreshKey={refreshKey} />;
+      case "portfolio":
+        return (
+          <PortfolioPanel lang={lang} date={panelCtx.date} refreshKey={refreshKey} />
+        );
+      case "batch":
+        return <BatchEvalPanel lang={lang} runId={batchRunId} refreshKey={refreshKey} />;
+      case "method":
+        return <MethodPanel lang={lang} />;
+      default:
+        return null;
+    }
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <MenuBar lang={lang} theme={theme} onLang={onLang} onTheme={onTheme} onRefresh={onRefresh} />
       <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <ModuleTree lang={lang} active={active} onOpen={setActive} />
+        <ModuleTree lang={lang} active={active} onOpen={openModule} />
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-          <div style={{ height: 22, padding: "0 8px", display: "flex", alignItems: "center", gap: 8, borderBottom: "1px solid var(--grid)", background: "var(--panel)" }}>
-            <span style={{ fontFamily: "var(--font-mono)", color: "var(--muted)" }}>
-              {eff.date} {eff.slot}
-            </span>
-            <button type="button" onClick={togglePin}>
+          <div
+            style={{
+              height: 22,
+              padding: "0 8px",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              borderBottom: "1px solid var(--grid)",
+              background: "var(--panel)",
+            }}
+          >
+            <label>
+              {t(lang, "context.date")}{" "}
+              <input
+                value={eff.date}
+                onChange={(e) => setDate(e.target.value)}
+                style={{ width: 110, fontFamily: "var(--font-mono)" }}
+                data-testid="context-date"
+              />
+            </label>
+            <label>
+              {t(lang, "context.slot")}{" "}
+              <input
+                value={eff.slot}
+                onChange={(e) => setSlot(e.target.value)}
+                style={{ width: 56, fontFamily: "var(--font-mono)" }}
+                data-testid="context-slot"
+              />
+            </label>
+            <button type="button" onClick={togglePin} data-testid="pin-toggle">
               {pins[active]?.pinned ? t(lang, "pin.unpin") : t(lang, "pin.pin")}
             </button>
           </div>
-          <DockHost lang={lang} active={active} onSelect={setActive}>
-            {body}
-          </DockHost>
+          <DockHost
+            lang={lang}
+            open={open}
+            active={active}
+            onFocus={setActive}
+            onClose={closeModule}
+            renderPanel={renderPanel}
+          />
         </div>
       </div>
-      <StatusBar lang={lang} refreshKey={refreshKey} />
+      <StatusBar lang={lang} date={eff.date} refreshKey={refreshKey} />
     </div>
   );
 }

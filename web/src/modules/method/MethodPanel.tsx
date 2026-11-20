@@ -13,7 +13,7 @@ export function MethodPanel({ lang }: { lang: Lang }) {
   }, [lang]);
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <PanelTitleStrip title={t(lang, "method.title")} quality="OK" />
+      <PanelTitleStrip lang={lang} title={t(lang, "method.title")} descKey="panel.desc.method" quality="OK" />
       <pre
         style={{
           padding: 12,

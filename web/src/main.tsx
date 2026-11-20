@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./app/App";
 import { applyTheme } from "./theme/applyTheme";
 import { loadPrefs } from "./state/prefs";
+import "./theme/fonts.css";
 import "./theme/tokens.css";
+import "./theme/ag-grid-uc.css";
 
 const prefs = loadPrefs();
 applyTheme(prefs.theme);

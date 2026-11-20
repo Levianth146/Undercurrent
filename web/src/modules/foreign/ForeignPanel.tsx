@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
-import type { ColDef } from "ag-grid-community";
 import ReactECharts from "echarts-for-react";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
+import { classLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { isValidSlot } from "../../state/slot";
-
-type RankRow = { symbol?: string; class?: string; zA?: number; S_plus?: number; S_minus?: number };
+import { formatClock } from "../../format/time";
+import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
 
 export function ForeignPanel({
   lang,
@@ -29,26 +28,47 @@ export function ForeignPanel({
   const [symbol, setSymbol] = useState<string | null>(null);
   const ranking = useQuery({
     queryKey: ["foreign", date, slot, refreshKey],
-    queryFn: () => apiGet<{ ranking?: RankRow[]; rows?: RankRow[] }>(`/foreign/${date}?at=${encodeURIComponent(slot)}`),
+    queryFn: () =>
+      apiGet<{ ranking?: ForeignRankRow[]; rows?: ForeignRankRow[] }>(
+        `/foreign/${date}?at=${encodeURIComponent(slot)}`,
+      ),
     enabled: isValidSlot(slot),
   });
   const series = useQuery({
     queryKey: ["foreign-series", date, symbol, refreshKey],
-    queryFn: () => apiGet<{ items?: { ts?: string; z?: number; flow?: number }[] }>(`/foreign/${date}/${symbol}`),
+    queryFn: () =>
+      apiGet<{
+        items?: {
+          ts?: string;
+          foreign_net?: number;
+          s_pos?: number;
+          s_neg?: number;
+          alert?: boolean;
+        }[];
+      }>(`/foreign/${date}/${symbol}`),
     enabled: !!symbol,
   });
 
-  const rows =
-    ranking.data?.body.data?.ranking ||
-    ranking.data?.body.data?.rows ||
-    (Array.isArray(ranking.data?.body.data) ? (ranking.data?.body.data as RankRow[]) : []);
+  const data = ranking.data?.body.data;
+  const rows: ForeignRankRow[] =
+    data?.ranking ||
+    data?.rows ||
+    (Array.isArray(data) ? (data as ForeignRankRow[]) : []);
 
   const points = series.data?.body.data?.items || [];
+  const selected = rows.find((r) => r.symbol === symbol);
+  const alerts = (selected?.open_alerts || []) as {
+    alert_type?: string;
+    severity?: string;
+    ts?: string;
+  }[];
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <PanelTitleStrip
+        lang={lang}
         title={t(lang, "nav.foreign")}
+        descKey="panel.desc.foreign"
         dateSlot={`${date} ${slot}`}
         quality={ranking.data?.body.quality}
         runId={ranking.data?.body.run_id}
@@ -59,48 +79,110 @@ export function ForeignPanel({
       <div style={{ padding: 4, display: "flex", gap: 8 }}>
         <label>
           {t(lang, "foreign.slot")}{" "}
-          <input value={slot} onChange={(e) => onSlot(e.target.value)} style={{ width: 64 }} />
+          <input
+            value={slot}
+            onChange={(e) => onSlot(e.target.value)}
+            style={{ width: 64 }}
+            data-testid="foreign-slot"
+          />
         </label>
       </div>
       {!isValidSlot(slot) ? <PanelState lang={lang} kind="error" detail="slot" /> : null}
       {ranking.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div className="ag-theme-alpine" style={{ height: 240 }}>
-        <AgGridReact
-          rowData={rows as object[]}
-          columnDefs={[
-            { field: "rank", width: 70 },
-            { field: "symbol", width: 90, pinned: "left" },
-            { field: "class", width: 100 },
-            { field: "S_plus", headerName: "S+", width: 80 },
-            { field: "S_minus", headerName: "S−", width: 80 },
-            { field: "zA", headerName: "|zA|", width: 80 },
-            { field: "warmup", width: 100 },
-            { field: "quality", width: 90 },
-          ] as ColDef[]}
-          headerHeight={24}
-          rowHeight={22}
-          onRowClicked={(e) => setSymbol(String((e.data as RankRow | undefined)?.symbol || ""))}
-        />
+      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <ForeignRankingGrid lang={lang} rows={rows} onSelect={setSymbol} />
+        </div>
+        {symbol ? (
+          <div
+            style={{
+              width: 360,
+              borderLeft: "1px solid var(--grid)",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <div style={{ padding: "4px 8px", fontWeight: 600 }}>
+              {symbol}{" "}
+              <span title={selected?.class || undefined} style={{ color: "var(--muted)" }}>
+                {classLabel(lang, selected?.class)}
+              </span>
+            </div>
+            <div style={{ padding: "0 8px", color: "var(--muted)", fontSize: 11 }}>
+              {t(lang, "foreign.chart")}
+            </div>
+            <ReactECharts
+              style={{ height: 200 }}
+              option={{
+                backgroundColor: "transparent",
+                grid: { left: 40, right: 16, top: 16, bottom: 28 },
+                tooltip: { trigger: "axis" },
+                xAxis: {
+                  type: "category",
+                  data: points.map((p) => formatClock(p.ts)),
+                  axisLabel: { color: "var(--muted)", fontSize: 10 },
+                },
+                yAxis: [
+                  {
+                    type: "value",
+                    axisLabel: { color: "var(--muted)", fontSize: 10 },
+                    splitLine: { lineStyle: { color: "var(--grid)", width: 1 } },
+                  },
+                ],
+                series: [
+                  {
+                    name: "net",
+                    type: "bar",
+                    data: points.map((p) => p.foreign_net ?? 0),
+                    itemStyle: { color: "var(--accent)" },
+                    barWidth: 4,
+                  },
+                  {
+                    name: "S+",
+                    type: "line",
+                    showSymbol: false,
+                    data: points.map((p) => p.s_pos ?? null),
+                    lineStyle: { width: 1, color: "var(--up)" },
+                  },
+                  {
+                    name: "S−",
+                    type: "line",
+                    showSymbol: false,
+                    data: points.map((p) => p.s_neg ?? null),
+                    lineStyle: { width: 1, color: "var(--down)" },
+                  },
+                  {
+                    name: "alert",
+                    type: "scatter",
+                    data: points
+                      .map((p, i) => (p.alert ? [i, p.foreign_net ?? 0] : null))
+                      .filter(Boolean),
+                    symbol: "triangle",
+                    symbolSize: 8,
+                    itemStyle: { color: "var(--warn)" },
+                  },
+                ],
+              }}
+            />
+            <div style={{ padding: 8, borderTop: "1px solid var(--grid)", flex: 1, overflow: "auto" }}>
+              <strong>{t(lang, "foreign.alerts")}</strong>
+              {alerts.length === 0 ? (
+                <div style={{ color: "var(--muted)" }}>{t(lang, "overview.alertsEmpty")}</div>
+              ) : (
+                <ul style={{ margin: "4px 0", paddingLeft: 16 }}>
+                  {alerts.map((a, i) => (
+                    <li key={i} style={{ fontFamily: "var(--font-mono)" }}>
+                      {formatClock(a.ts)} ·{" "}
+                      <span title={a.alert_type}>{classLabel(lang, a.alert_type)}</span> ·{" "}
+                      {a.severity}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
       </div>
-      {symbol ? (
-        <ReactECharts
-          style={{ height: 220 }}
-          option={{
-            backgroundColor: "transparent",
-            grid: { left: 40, right: 20, top: 20, bottom: 30 },
-            xAxis: { type: "category", data: points.map((p) => p.ts), axisLabel: { color: "#8a939c" } },
-            yAxis: { type: "value", axisLabel: { color: "#8a939c" }, splitLine: { lineStyle: { color: "#262b31" } } },
-            series: [
-              {
-                type: "line",
-                showSymbol: false,
-                data: points.map((p) => p.z ?? p.flow ?? 0),
-                lineStyle: { width: 1 },
-              },
-            ],
-          }}
-        />
-      ) : null}
       <DisclaimerFooter lang={lang} />
     </div>
   );

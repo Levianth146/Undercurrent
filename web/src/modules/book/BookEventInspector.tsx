@@ -6,14 +6,25 @@ import { PanelState } from "../../components/PanelState";
 
 type Level = { px?: string | number; qty?: number; price?: string | number };
 
-function BookSide({ title, levels, highlight }: { title: string; levels: Level[]; highlight?: number }) {
+function BookSide({
+  title,
+  levels,
+  highlight,
+}: {
+  title: string;
+  levels: Level[];
+  highlight?: number;
+}) {
   return (
     <div style={{ flex: 1 }}>
       <div style={{ fontWeight: 600 }}>{title}</div>
       <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-mono)" }}>
         <tbody>
-          {levels.map((lv, i) => (
-            <tr key={i} style={{ background: highlight === i ? "rgba(76,141,203,0.25)" : undefined }}>
+          {(levels.length ? levels : [{}, {}, {}]).slice(0, 3).map((lv, i) => (
+            <tr
+              key={i}
+              style={{ background: highlight === i + 1 || highlight === i ? "rgba(76,141,203,0.25)" : undefined }}
+            >
               <td style={{ borderBottom: "1px solid var(--grid)", padding: 2 }}>
                 {lv.px ?? lv.price ?? "—"}
               </td>
@@ -47,15 +58,25 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
   const before = d?.book_before || {};
   const after = d?.book_after || {};
   return (
-    <div style={{ padding: 8, borderTop: "1px solid var(--grid)" }}>
+    <div style={{ padding: 8, borderTop: "1px solid var(--grid)" }} data-testid="book-inspector">
       <strong>
-        {t(lang, "book.inspector")} {d?.symbol} {d?.kind}
+        {t(lang, "book.inspector")} · {d?.symbol} · {d?.kind}
       </strong>
       <div style={{ display: "flex", gap: 12, marginTop: 4 }}>
-        <BookSide title="before bid" levels={before.bid || []} highlight={pulled} />
-        <BookSide title="before ask" levels={before.ask || []} highlight={pulled} />
-        <BookSide title="after bid" levels={after.bid || []} highlight={pulled} />
-        <BookSide title="after ask" levels={after.ask || []} highlight={pulled} />
+        <div style={{ flex: 1 }}>
+          <div style={{ color: "var(--muted)", marginBottom: 2 }}>{t(lang, "book.before")}</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <BookSide title={t(lang, "book.bid")} levels={before.bid || []} highlight={pulled} />
+            <BookSide title={t(lang, "book.ask")} levels={before.ask || []} highlight={pulled} />
+          </div>
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ color: "var(--muted)", marginBottom: 2 }}>{t(lang, "book.after")}</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <BookSide title={t(lang, "book.bid")} levels={after.bid || []} highlight={pulled} />
+            <BookSide title={t(lang, "book.ask")} levels={after.ask || []} highlight={pulled} />
+          </div>
+        </div>
       </div>
     </div>
   );

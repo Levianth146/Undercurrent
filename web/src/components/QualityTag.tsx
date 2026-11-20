@@ -16,7 +16,10 @@ export function QualityTag({
   stageHint?: string | null;
   dqFlags?: string[] | null;
 }) {
-  const q = quality || "NO_DATA";
+  if (!quality) {
+    return <span style={{ color: "var(--muted)", fontFamily: "var(--font-mono)" }}>—</span>;
+  }
+  const q = quality;
   const tip = [stageHint, ...(dqFlags || [])].filter(Boolean).join(" · ");
   return (
     <span

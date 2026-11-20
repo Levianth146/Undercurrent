@@ -1,8 +1,7 @@
-"""E2E matrix stub: vi+classic and en+desk when WEB_BASE_URL is set."""
+"""E2E matrix: all 8 modules in vi+Classic and en+Desk; screenshots under report/figures/web/."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -11,45 +10,54 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
 
 MODULES = [
-    "Tổng quan",
-    "Dòng ngoại",
-    "Toàn vẹn sổ lệnh",
-    "Trước giao dịch",
-    "Lệnh mô phỏng",
-    "Danh mục",
-    "Đánh giá batch",
-    "Phương pháp",
+    "overview",
+    "foreign",
+    "book",
+    "pretrade",
+    "blotter",
+    "portfolio",
+    "batch",
+    "method",
 ]
 
 
 @pytest.mark.e2e_web
-def test_all_modules_vi_classic_and_en_desk() -> None:
-    base = os.environ.get("WEB_BASE_URL")
-    if not base:
-        pytest.skip("WEB_BASE_URL not set")
-    out = Path(os.environ.get("WEB_SCREENSHOT_DIR", "report/figures/web"))
-    out.mkdir(parents=True, exist_ok=True)
+def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: Path) -> None:
+    out = screenshot_dir
+    paths: list[str] = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(base, wait_until="networkidle")
-        page.wait_for_selector("text=Undercurrent")
-        for label in MODULES:
-            page.get_by_role("button", name=label).first.click()
-            page.screenshot(path=str(out / f"vi-classic-{label[:12].replace(' ', '_')}.png"))
-        # switch en + desk via selects
-        page.locator("select").nth(1).select_option("en")
-        page.locator("select").nth(0).select_option("desk")
-        for label in [
-            "Overview",
-            "Foreign flow",
-            "Book integrity",
-            "Pre-trade",
-            "Sim orders",
-            "Portfolio",
-            "Batch eval",
-            "Method",
-        ]:
-            page.get_by_role("button", name=label).first.click()
-            page.screenshot(path=str(out / f"en-desk-{label.replace(' ', '_')}.png"))
+        page.goto(web_base_url, wait_until="networkidle")
+        page.wait_for_selector("text=Undercurrent", timeout=15_000)
+
+        page.get_by_test_id("theme-select").select_option("classic")
+        page.get_by_test_id("lang-select").select_option("vi")
+        page.wait_for_timeout(400)
+
+        for mid in MODULES:
+            page.get_by_test_id(f"nav-{mid}").click()
+            page.wait_for_timeout(500)
+            path = out / f"vi-classic-{mid}.png"
+            page.screenshot(path=str(path), full_page=False)
+            paths.append(str(path))
+
+        page.get_by_test_id("theme-select").select_option("desk")
+        page.get_by_test_id("lang-select").select_option("en")
+        page.wait_for_timeout(500)
+
+        for mid in MODULES:
+            page.get_by_test_id(f"nav-{mid}").click()
+            page.wait_for_timeout(500)
+            path = out / f"en-desk-{mid}.png"
+            page.screenshot(path=str(path), full_page=False)
+            paths.append(str(path))
+
         browser.close()
+
+    assert len(paths) == 16
+    missing = [p for p in paths if not Path(p).is_file() or Path(p).stat().st_size < 1000]
+    assert not missing, f"missing/empty screenshots: {missing}"
+    print("SCREENSHOTS:")
+    for p in paths:
+        print(p)

@@ -19,6 +19,7 @@ export function ModuleTree({
         background: "var(--panel)",
         overflow: "auto",
       }}
+      data-testid="module-tree"
     >
       <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
         {MODULES.map((m) => (
@@ -26,6 +27,7 @@ export function ModuleTree({
             <button
               type="button"
               onClick={() => onOpen(m.id)}
+              data-testid={`nav-${m.id}`}
               style={{
                 width: "100%",
                 textAlign: "left",

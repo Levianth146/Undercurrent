@@ -1,4 +1,5 @@
-/** Display market times with +07:00. */
+/** Display market timestamps GMT+7. Full: date+time; clock: HH:MM:SS. */
+
 export function formatMarketTs(iso: string | null | undefined): string {
   if (!iso) return "—";
   try {
@@ -18,5 +19,28 @@ export function formatMarketTs(iso: string | null | undefined): string {
     return `${g("year")}-${g("month")}-${g("day")} ${g("hour")}:${g("minute")}:${g("second")}+07:00`;
   } catch {
     return iso;
+  }
+}
+
+/** Clock-only display for grids: 09:15:02 */
+export function formatClock(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) {
+      const m = String(iso).match(/(\d{2}:\d{2}:\d{2})/);
+      return m ? m[1] : "—";
+    }
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(d);
+    const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+    return `${g("hour")}:${g("minute")}:${g("second")}`;
+  } catch {
+    return "—";
   }
 }

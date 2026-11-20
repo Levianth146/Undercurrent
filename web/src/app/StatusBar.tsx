@@ -7,7 +7,17 @@ import { isLiveStale } from "../format/stale";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 
-export function StatusBar({ lang, refreshKey }: { lang: Lang; refreshKey: number }) {
+type DqData = { quality?: string };
+
+export function StatusBar({
+  lang,
+  date,
+  refreshKey,
+}: {
+  lang: Lang;
+  date: string;
+  refreshKey: number;
+}) {
   const [clock, setClock] = useState(() => formatMarketTs(new Date().toISOString()));
   useEffect(() => {
     const id = setInterval(() => setClock(formatMarketTs(new Date().toISOString())), 1000);
@@ -23,6 +33,11 @@ export function StatusBar({ lang, refreshKey }: { lang: Lang; refreshKey: number
     },
   });
 
+  const dq = useQuery({
+    queryKey: ["status-dq", date, refreshKey],
+    queryFn: () => apiGet<DqData>(`/dq/${date}`),
+  });
+
   const body = q.data?.body;
   const data = body?.data;
   const disconnected = q.isError;
@@ -30,6 +45,13 @@ export function StatusBar({ lang, refreshKey }: { lang: Lang; refreshKey: number
   const hash8 = (data?.engine_config_hash || body?.engine_config_hash || "").slice(0, 8) || "—";
   const neo = data?.neo;
   const ssi = data?.ssi;
+  // Selected session quality: DQ envelope quality for that date (OK for 16..19)
+  const sessionDq =
+    dq.data?.body.quality ||
+    dq.data?.body.data?.quality ||
+    data?.dq_status ||
+    "—";
+  const dataTime = body?.data_as_of || neo?.last_frame_ts || null;
 
   return (
     <footer
@@ -44,36 +66,39 @@ export function StatusBar({ lang, refreshKey }: { lang: Lang; refreshKey: number
         fontFamily: "var(--font-mono)",
         fontSize: 11,
       }}
+      data-testid="status-bar"
     >
       {disconnected ? (
         <span style={{ color: "var(--down)" }}>{t(lang, "status.disconnected")}</span>
       ) : null}
       <span>
-        {t(lang, "status.mode")} {body?.mode || "—"}
-      </span>
-      <span title={JSON.stringify(neo || {})}>
-        {t(lang, "status.neo")} {neo?.last_frame_ts ? formatMarketTs(neo.last_frame_ts) : "—"}
-        {neo?.frames_today != null ? ` · ${neo.frames_today}` : ""}
-      </span>
-      <span title={JSON.stringify(ssi || {})}>
-        {t(lang, "status.ssi")} {ssi?.last_daily_bar_date || "—"}
-        {ssi?.missing_vs_calendar != null ? ` · miss ${ssi.missing_vs_calendar}` : ""}
+        {t(lang, "status.mode")}: {body?.mode || "—"}
       </span>
       <span>
-        {t(lang, "status.asOf")} {formatMarketTs(body?.data_as_of)}
+        {t(lang, "status.neo")}: {neo?.last_frame_ts ? formatMarketTs(neo.last_frame_ts) : "—"}
+        {neo?.frames_today != null ? ` · ${t(lang, "status.frames")} ${neo.frames_today}` : ""}
+      </span>
+      <span>
+        {t(lang, "status.ssi")}: {ssi?.last_daily_bar_date || "—"}
+        {ssi?.missing_vs_calendar != null
+          ? ` · ${t(lang, "status.missing")} ${ssi.missing_vs_calendar}`
+          : ""}
+      </span>
+      <span>
+        {t(lang, "status.asOf")}: {formatMarketTs(dataTime)}
         {stale ? " STALE" : ""}
       </span>
-      <span>
-        {t(lang, "status.dq")} {data?.dq_status || "—"}
+      <span data-testid="status-dq">
+        {t(lang, "status.dq")}: {sessionDq}
+      </span>
+      <span title={t(lang, "status.latency")} data-testid="status-latency">
+        {t(lang, "status.latency")}: {q.data ? `${Math.round(q.data.rttMs)} ms` : "—"}
       </span>
       <span>
-        {t(lang, "status.latency")} {q.data ? `${Math.round(q.data.rttMs)}ms` : "—"}
+        {t(lang, "status.hash")}: {hash8}
       </span>
       <span>
-        {t(lang, "status.hash")} {hash8}
-      </span>
-      <span>
-        {t(lang, "status.lastRefresh")}{" "}
+        {t(lang, "status.lastRefresh")}:{" "}
         {q.dataUpdatedAt ? formatMarketTs(new Date(q.dataUpdatedAt).toISOString()) : "—"}
       </span>
       <span style={{ marginLeft: "auto" }}>{clock}</span>

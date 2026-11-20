@@ -1,0 +1,46 @@
+/* Undercurrent AG Grid overlay — numbers Mono, text Sans, DESIGN sizes */
+.ag-theme-uc,
+.ag-theme-quartz,
+.ag-theme-alpine {
+  --ag-font-family: var(--font-ui);
+  --ag-font-size: 12px;
+  --ag-row-height: 22px;
+  --ag-header-height: 24px;
+  --ag-background-color: var(--panel);
+  --ag-foreground-color: var(--text);
+  --ag-border-color: var(--grid);
+  --ag-header-background-color: var(--panel);
+  --ag-header-foreground-color: var(--muted);
+  --ag-odd-row-background-color: var(--panel);
+  --ag-row-hover-color: var(--bg);
+  --ag-selected-row-background-color: var(--bg);
+  --ag-range-selection-border-color: var(--accent);
+  --ag-input-focus-border-color: var(--accent);
+  --ag-border-radius: 0;
+  --ag-wrapper-border-radius: 0;
+}
+
+.ag-theme-uc .ag-header-cell-label,
+.ag-theme-quartz .ag-header-cell-label,
+.ag-theme-alpine .ag-header-cell-label {
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.ag-theme-uc .ag-cell,
+.ag-theme-quartz .ag-cell,
+.ag-theme-alpine .ag-cell {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.ag-theme-uc .ag-cell.uc-num,
+.ag-theme-quartz .ag-cell.uc-num,
+.ag-theme-alpine .ag-cell.uc-num,
+.ag-theme-uc .ag-right-aligned-cell,
+.ag-theme-quartz .ag-right-aligned-cell,
+.ag-theme-alpine .ag-right-aligned-cell {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

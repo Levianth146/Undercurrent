@@ -12,6 +12,7 @@
   --stale: #8c7bb8;
   --font-ui: "IBM Plex Sans", "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 [data-theme="desk"] {

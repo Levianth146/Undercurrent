@@ -1,20 +1,26 @@
 import type { ReactNode } from "react";
-import type { ModuleId } from "./moduleRegistry";
+import { MODULES, type ModuleId } from "./moduleRegistry";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
-import { MODULES } from "./moduleRegistry";
 
-/** Docked workspace host — tab strip + panel body (dockview-compatible layout state key). */
+const navKey = (id: ModuleId): string =>
+  MODULES.find((m) => m.id === id)?.navKey ?? `nav.${id}`;
+
+/** Dock shows only panels the user opened — left tree is the navigator (no full-module strip). */
 export function DockHost({
   lang,
+  open,
   active,
-  onSelect,
-  children,
+  onFocus,
+  onClose,
+  renderPanel,
 }: {
   lang: Lang;
+  open: ModuleId[];
   active: ModuleId;
-  onSelect: (id: ModuleId) => void;
-  children: ReactNode;
+  onFocus: (id: ModuleId) => void;
+  onClose: (id: ModuleId) => void;
+  renderPanel: (id: ModuleId) => ReactNode;
 }) {
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
@@ -25,26 +31,68 @@ export function DockHost({
           borderBottom: "1px solid var(--grid)",
           background: "var(--panel)",
         }}
+        data-testid="dock-tabs"
       >
-        {MODULES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => onSelect(m.id)}
+        {open.map((id) => (
+          <div
+            key={id}
             style={{
-              border: "none",
+              display: "flex",
+              alignItems: "center",
               borderRight: "1px solid var(--grid)",
-              borderBottom: active === m.id ? `2px solid var(--accent)` : "2px solid transparent",
-              background: "transparent",
-              color: active === m.id ? "var(--accent)" : "var(--muted)",
-              cursor: "pointer",
+              borderBottom: active === id ? `2px solid var(--accent)` : "2px solid transparent",
             }}
           >
-            {t(lang, m.navKey)}
-          </button>
+            <button
+              type="button"
+              onClick={() => onFocus(id)}
+              data-testid={`dock-tab-${id}`}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: active === id ? "var(--accent)" : "var(--muted)",
+                cursor: "pointer",
+                height: 22,
+              }}
+            >
+              {t(lang, navKey(id))}
+            </button>
+            {open.length > 1 ? (
+              <button
+                type="button"
+                aria-label="close"
+                onClick={() => onClose(id)}
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--muted)",
+                  width: 18,
+                }}
+              >
+                ×
+              </button>
+            ) : null}
+          </div>
         ))}
       </div>
-      <div style={{ flex: 1, overflow: "auto", background: "var(--bg)" }}>{children}</div>
+      <div style={{ flex: 1, display: "flex", minHeight: 0, background: "var(--bg)" }}>
+        {open.map((id, i) => (
+          <div
+            key={id}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              overflow: "auto",
+              borderLeft: i > 0 ? "1px solid var(--grid)" : undefined,
+              outline: active === id ? `1px solid var(--accent)` : undefined,
+              outlineOffset: -1,
+            }}
+            onClick={() => onFocus(id)}
+          >
+            {renderPanel(id)}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
