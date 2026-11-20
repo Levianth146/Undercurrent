@@ -54,7 +54,7 @@ export function ChartFrame({
       ref={rootRef}
       className={fill ? "uc-panel-section uc-chart-fill" : "uc-panel-section"}
       data-testid="chart-frame"
-      style={fill ? { flex: "1 1 220px", minHeight: 0, height: "100%" } : undefined}
+      style={fill ? { flex: "1 0 220px", minHeight: 220, height: "100%" } : undefined}
     >
       <div className="uc-chart-toolbar">
         <span>{title}</span>

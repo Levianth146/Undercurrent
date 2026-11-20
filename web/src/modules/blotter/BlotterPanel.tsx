@@ -17,9 +17,9 @@ import { fetchAllOrderFills } from "./fetchOrderFills";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { cssChartColors, monoTooltip } from "../../charts/ucChart";
 import { resolveForecastBps } from "./orderDetailModel";
-import { isChartYRange } from "./isChartYRange";
+import { formatBpsTick, isChartYRange } from "./isChartYRange";
 
-export { isChartYRange } from "./isChartYRange";
+export { formatBpsTick, isChartYRange } from "./isChartYRange";
 
 type TcaBlob = {
   is_bps?: number;
@@ -215,15 +215,25 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     });
     const y = isChartYRange(isPts, loPts, hiPts);
     const isName = t(lang, "blotter.isRealized");
-    const loName = t(lang, "blotter.forecastLo");
-    const hiName = t(lang, "blotter.forecastHi");
+    const bandName = t(lang, "blotter.forecastBand");
+    // Per-order vertical range: [categoryIndex, high, low]
+    const bandData = xs.map((_, i) => {
+      const hi = hiPts[i];
+      const lo = loPts[i];
+      if (hi == null || lo == null) return null;
+      return [i, hi, lo] as [number, number, number];
+    }).filter(Boolean) as [number, number, number][];
     return {
       backgroundColor: "transparent",
       animation: false,
       grid: { left: 48, right: 12, top: 28, bottom: 32, containLabel: false },
-      tooltip: monoTooltip(colors),
+      tooltip: {
+        ...monoTooltip(colors),
+        trigger: "axis" as const,
+        axisPointer: { type: "shadow" as const },
+      },
       legend: {
-        data: [isName, loName, hiName],
+        data: [isName, bandName],
         textStyle: { color: colors.text, fontSize: 10 },
       },
       xAxis: {
@@ -237,32 +247,73 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         name: "bps",
         min: y.min,
         max: y.max,
+        interval: y.interval,
         scale: false,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: {
+          color: colors.muted,
+          fontSize: 10,
+          formatter: (v: number) => formatBpsTick(v),
+        },
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
         {
-          name: loName,
-          type: "line" as const,
-          data: loPts,
-          showSymbol: false,
-          lineStyle: { width: 1, type: "dashed" as const, color: colors.muted },
-          areaStyle: { opacity: 0 },
-        },
-        {
-          name: hiName,
-          type: "line" as const,
-          data: hiPts,
-          showSymbol: false,
-          lineStyle: { width: 1, type: "dashed" as const, color: colors.muted },
-          areaStyle: { color: colors.accent, opacity: 0.1 },
+          name: bandName,
+          type: "custom" as const,
+          renderItem: (
+            _params: unknown,
+            api: {
+              value: (dim: number) => number;
+              coord: (v: [number, number]) => [number, number];
+              style: () => Record<string, unknown>;
+            },
+          ) => {
+            const idx = api.value(0);
+            const high = api.coord([idx, api.value(1)]);
+            const low = api.coord([idx, api.value(2)]);
+            const half = 5;
+            const stroke = colors.muted;
+            return {
+              type: "group",
+              children: [
+                {
+                  type: "line",
+                  shape: { x1: high[0], y1: high[1], x2: low[0], y2: low[1] },
+                  style: { stroke, lineWidth: 1.5 },
+                },
+                {
+                  type: "line",
+                  shape: {
+                    x1: high[0] - half,
+                    y1: high[1],
+                    x2: high[0] + half,
+                    y2: high[1],
+                  },
+                  style: { stroke, lineWidth: 1.5 },
+                },
+                {
+                  type: "line",
+                  shape: {
+                    x1: low[0] - half,
+                    y1: low[1],
+                    x2: low[0] + half,
+                    y2: low[1],
+                  },
+                  style: { stroke, lineWidth: 1.5 },
+                },
+              ],
+            };
+          },
+          encode: { x: 0, y: [1, 2] },
+          data: bandData,
+          z: 2,
+          clip: true,
         },
         {
           name: isName,
           type: "scatter" as const,
           data: isPts,
-          symbolSize: 8,
+          symbolSize: 9,
           itemStyle: { color: colors.accent },
           z: 5,
           clip: true,
@@ -288,6 +339,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {/* 1 — order grid (auto-height, capped) */}
       <div
         className="ag-theme-uc"
+        data-uc-section="blotter-grid"
         style={{ flex: "0 0 auto", height: gridH, overflow: "hidden" }}
         data-testid="blotter-grid"
       >
@@ -305,13 +357,14 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
 
       {/* 2 — summary + IS chart side by side ≤ 260px */}
       <div
+        data-uc-section="blotter-summary-is"
         style={{
           display: "flex",
           gap: 8,
           flex: "0 0 auto",
           height: 260,
           maxHeight: 260,
-          minHeight: 180,
+          minHeight: 220,
           overflow: "hidden",
           borderTop: "1px solid var(--grid)",
           borderBottom: "1px solid var(--grid)",
@@ -372,8 +425,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {id && !fillsQ.isLoading ? (
         <div
           className="uc-panel-grow"
+          data-uc-section="blotter-order-detail"
           style={{
-            flex: "1 1 300px",
+            flex: "1 0 300px",
             minHeight: 300,
             overflow: "hidden",
             display: "flex",

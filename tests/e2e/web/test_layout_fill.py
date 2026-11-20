@@ -145,6 +145,59 @@ def _assert_panels_filled(page, *, max_unused_frac: float = 0.25) -> None:
     assert not bad, f"vertical content gap > {max_unused_frac * 100:.0f}%: {bad}"
 
 
+def _assert_no_section_overlap(page, *, mid: str = "") -> None:
+    """No two panel-stack sections / [data-uc-section] boxes intersect."""
+    bad = page.evaluate(
+        """() => {
+          const out = [];
+          const panels = document.querySelectorAll(
+            '[data-testid$="-panel"], [data-testid="overview-panel"]'
+          );
+          for (const panel of panels) {
+            const pid = panel.getAttribute('data-testid') || '?';
+            // Prefer explicit sections; else direct children of the stack
+            let nodes = [...panel.querySelectorAll('[data-uc-section]')];
+            if (!nodes.length) {
+              const stack = panel.classList.contains('uc-panel-stack')
+                ? panel
+                : panel.querySelector('.uc-panel-stack');
+              nodes = stack ? [...stack.children] : [];
+            }
+            const boxes = [];
+            for (const el of nodes) {
+              const r = el.getBoundingClientRect();
+              if (r.height < 8 || r.width < 8) continue;
+              boxes.push({
+                el,
+                name: el.getAttribute('data-uc-section')
+                  || el.getAttribute('data-testid')
+                  || el.className?.toString?.().slice(0, 40)
+                  || el.tagName,
+                t: r.top, b: r.bottom, l: r.left, r: r.right,
+              });
+            }
+            for (let i = 0; i < boxes.length; i++) {
+              for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i], c = boxes[j];
+                const overlapX = a.l < c.r - 1 && a.r > c.l + 1;
+                const overlapY = a.t < c.b - 1 && a.b > c.t + 1;
+                if (overlapX && overlapY) {
+                  out.push({
+                    panel: pid,
+                    a: a.name, b: c.name,
+                    aBox: { t: Math.round(a.t), b: Math.round(a.b) },
+                    bBox: { t: Math.round(c.t), b: Math.round(c.b) },
+                  });
+                }
+              }
+            }
+          }
+          return out;
+        }"""
+    )
+    assert not bad, f"section bounding boxes intersect [{mid}]: {bad}"
+
+
 def _assert_chart_axes_in_viewport(page, *, mid: str = "") -> None:
     """ECharts canvas / chart-frame must sit fully above the status bar."""
     bad = page.evaluate(
@@ -272,6 +325,7 @@ def test_layout_fill_dual_viewport(web_base_url: str, screenshot_dir: Path) -> N
             for mid in MODULES:
                 _prepare_module(page, mid)
                 if mid in FILL_MODULES:
+                    _assert_no_section_overlap(page, mid=mid)
                     _assert_chart_axes_in_viewport(page, mid=mid)
                     _assert_panels_filled(page, max_unused_frac=0.25)
                 path = out / f"fill-{vp['tag']}-{mid}.png"

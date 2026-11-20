@@ -97,57 +97,80 @@ body,
   height: 100%;
   min-height: 0;
   gap: 8px;
-  overflow: hidden;
+  /* Scroll when section min-heights exceed viewport — never squeeze charts */
+  overflow-x: hidden;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 
 .uc-panel-stack > * {
   flex-shrink: 0;
+  position: relative; /* stacking context; no absolute bleed across siblings */
 }
 
 .uc-panel-stack > .uc-panel-grow {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
 .uc-panel-stack > .uc-chart-fill,
-.uc-panel-stack > .uc-chart-host {
-  flex: 1 1 220px;
-  min-height: 0; /* shrink before overflowing status bar */
+.uc-panel-stack > .uc-chart-host,
+.uc-panel-stack > .uc-chart-row {
+  flex: 1 0 220px;
+  min-height: 220px; /* never squeeze below */
+  overflow: hidden;
 }
 
 .uc-panel-section {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 
 .uc-chart-fill {
   display: flex;
   flex-direction: column;
-  flex: 1 1 220px;
-  min-height: 0;
+  flex: 1 0 220px;
+  min-height: 220px;
   height: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .uc-chart-fill .uc-chart-body {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 180px;
   width: 100%;
   position: relative;
+  overflow: hidden;
 }
 
-/* Nested chart hosts inside flex rows/cols */
+/* Nested chart hosts / paired chart rows */
 .uc-chart-host {
   display: flex;
   flex-direction: column;
-  flex: 1 1 220px;
-  min-height: 0;
+  flex: 1 0 220px;
+  min-height: 220px;
   min-width: 0;
   height: 100%;
+  overflow: hidden;
+}
+
+.uc-chart-row {
+  display: flex;
+  gap: 8px;
+  min-height: 220px;
+  overflow: hidden;
+}
+
+.uc-chart-row > .uc-chart-host {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 220px;
+  height: auto;
 }
 
 .uc-empty-one-line {

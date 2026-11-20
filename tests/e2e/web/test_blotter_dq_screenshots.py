@@ -78,7 +78,23 @@ def test_blotter_and_dq_screenshots(web_base_url: str, screenshot_dir: Path) -> 
                   return el ? Math.round(el.getBoundingClientRect().height) : 0;
                 }"""
             )
-            assert fpm_h >= 200, f"frames/min chart height {fpm_h} < 200"
+            assert fpm_h >= 220, f"frames/min chart height {fpm_h} < 220"
+            # hist/fpm row must not intersect trend
+            ov = page.evaluate(
+                """() => {
+                  const a = document.querySelector('[data-uc-section="dq-hist-fpm"]');
+                  const b = document.querySelector('[data-uc-section="dq-trend"]');
+                  if (!a || !b) return { err: 'missing' };
+                  const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+                  return {
+                    overlap: ra.bottom > rb.top + 1 && ra.top < rb.bottom - 1,
+                    aBottom: Math.round(ra.bottom),
+                    bTop: Math.round(rb.top),
+                  };
+                }"""
+            )
+            assert ov.get("err") is None, ov
+            assert not ov["overlap"], f"DQ frames/min overlaps trend: {ov}"
             p_dq = out / f"fill-{vp['tag']}-dq.png"
             page.screenshot(path=str(p_dq), full_page=False)
             paths.append(str(p_dq))

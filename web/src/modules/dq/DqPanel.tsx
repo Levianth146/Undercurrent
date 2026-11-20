@@ -274,10 +274,11 @@ export function DqPanel({
         ) : null}
       </div>
       <div
-        className="uc-panel-grow"
-        style={{ display: "flex", gap: 8, flex: "1 1 220px", minHeight: 200 }}
+        className="uc-chart-row"
+        data-uc-section="dq-hist-fpm"
+        style={{ flex: "1 0 220px", minHeight: 220 }}
       >
-        <div className="uc-chart-host" style={{ minHeight: 200, overflow: "hidden" }}>
+        <div className="uc-chart-host">
           <ChartFrame
             lang={lang}
             title={t(lang, "dq.latencyHist")}
@@ -286,11 +287,7 @@ export function DqPanel({
             exportName={`dq-latency-${date}`}
           />
         </div>
-        <div
-          className="uc-chart-host"
-          data-testid="dq-frames-per-min"
-          style={{ minHeight: 200, overflow: "hidden" }}
-        >
+        <div className="uc-chart-host" data-testid="dq-frames-per-min">
           <ChartFrame
             lang={lang}
             title={t(lang, "dq.framesPerMin")}
@@ -300,7 +297,12 @@ export function DqPanel({
           />
         </div>
       </div>
-      <div className="uc-chart-host" style={{ flex: "1 1 200px", minHeight: 0 }}>
+      <div
+        className="uc-chart-host"
+        data-uc-section="dq-trend"
+        data-testid="dq-trend"
+        style={{ flex: "1 0 220px", minHeight: 220 }}
+      >
         <ChartFrame
           lang={lang}
           title={t(lang, "dq.trend")}
