@@ -75,6 +75,14 @@ export function ForeignRankingGrid({
       },
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, pinned: "left" },
       {
+        colId: "flags",
+        headerName: t(lang, "col.flags"),
+        width: 88,
+        minWidth: 72,
+        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) =>
+          p.data ? <FlagTags row={p.data} /> : null,
+      },
+      {
         field: "class",
         headerName: t(lang, "col.class"),
         flex: 1,
@@ -130,14 +138,6 @@ export function ForeignRankingGrid({
           return <InCellBar value={v} max={maxZ} text={text} tone="accent" />;
         },
       },
-      {
-        colId: "flags",
-        headerName: t(lang, "col.flags"),
-        flex: 1,
-        minWidth: 100,
-        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) =>
-          p.data ? <FlagTags row={p.data} /> : null,
-      },
     ],
     [lang, maxS, maxZ],
   );
@@ -156,6 +156,9 @@ export function ForeignRankingGrid({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
+          onFirstDataRendered={(e) => {
+            e.api.autoSizeColumns(["flags", "class", "symbol"], false);
+          }}
           onRowClicked={(e) => {
             const s = e.data?.symbol;
             if (s && onSelect) onSelect(s);

@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 
 const GROUPS: { headerKey: string; ids: ModuleId[] }[] = [
-  { headerKey: "nav.group.monitor", ids: ["overview", "foreign", "book"] },
+  { headerKey: "nav.group.monitor", ids: ["overview", "foreign", "book", "dq"] },
   { headerKey: "nav.group.execution", ids: ["pretrade", "blotter"] },
   { headerKey: "nav.group.risk", ids: ["portfolio", "batch"] },
   { headerKey: "nav.group.docs", ids: ["method"] },

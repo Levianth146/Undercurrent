@@ -2,6 +2,7 @@ export type ModuleId =
   | "overview"
   | "foreign"
   | "book"
+  | "dq"
   | "pretrade"
   | "blotter"
   | "portfolio"
@@ -12,6 +13,7 @@ export const MODULES: { id: ModuleId; navKey: string }[] = [
   { id: "overview", navKey: "nav.overview" },
   { id: "foreign", navKey: "nav.foreign" },
   { id: "book", navKey: "nav.book" },
+  { id: "dq", navKey: "nav.dq" },
   { id: "pretrade", navKey: "nav.pretrade" },
   { id: "blotter", navKey: "nav.blotter" },
   { id: "portfolio", navKey: "nav.portfolio" },

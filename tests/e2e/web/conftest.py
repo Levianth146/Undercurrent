@@ -48,7 +48,14 @@ def web_base_url() -> Iterator[str]:
         yield override.rstrip("/")
         return
 
-    if not DIST.exists() or not (DIST / "index.html").exists():
+    index = DIST / "index.html"
+    src_root = WEB / "src"
+    need_build = not index.exists()
+    if not need_build and src_root.exists():
+        mtimes = (p.stat().st_mtime for p in src_root.rglob("*") if p.is_file())
+        newest_src = max(mtimes, default=0.0)
+        need_build = newest_src > index.stat().st_mtime
+    if need_build:
         build = subprocess.run(
             ["npm", "run", "build"],
             cwd=WEB,

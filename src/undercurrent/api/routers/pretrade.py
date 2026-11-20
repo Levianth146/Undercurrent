@@ -1,16 +1,17 @@
-"""POST /v1/pretrade — F006 compute + audit only."""
+"""POST /v1/pretrade — F006 compute + audit only; GET context for idle ticket."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.api.json_fmt import normalize_tree
 from undercurrent.bars.baseline import adv20_vnd, sigma_d
 from undercurrent.execution.book_freshness import load_session_feed_from_db
 from undercurrent.execution.cli import HCM, _book_from_db, _parse_as_of
@@ -27,8 +28,55 @@ from undercurrent.execution.pretrade import (
     record,
 )
 from undercurrent.risk.portfolio import YamlDemoPortfolioProvider
+from undercurrent.store import queries as q
 
 router = APIRouter(tags=["pretrade"])
+
+
+@router.get("/pretrade/context")
+def pretrade_context(
+    conn: Annotated[Connection, Depends(db_conn)],
+    symbol: Annotated[str, Query(min_length=1)],
+    as_of: Annotated[str, Query()],
+    portfolio: Annotated[str, Query()] = "sim_default",
+) -> dict[str, Any]:
+    """Idle ticket context: L3 book, ADV20, σ_d, portfolio position at as_of."""
+    as_of_ts = _parse_as_of(as_of)
+    if as_of_ts is None:
+        raise HTTPException(status_code=422, detail="as_of required")
+    sym = symbol.upper()
+    session_d = as_of_ts.astimezone(HCM).date()
+    feed_snap = load_session_feed_from_db(conn, session_d.isoformat(), as_of_ts, [sym])
+    last_r = feed_snap.last_recv_by_symbol.get(sym) if feed_snap else None
+    book = _book_from_db(conn, sym, as_of_ts, last_recv_ts=last_r)
+    levels: dict[str, list[dict[str, Any]]] = {"bid": [], "ask": []}
+    if book:
+        for i, lv in enumerate(book.bids[:3], start=1):
+            levels["bid"].append({"level": i, "px": str(lv.px), "qty": int(lv.qty)})
+        for i, lv in enumerate(book.asks[:3], start=1):
+            levels["ask"].append({"level": i, "px": str(lv.px), "qty": int(lv.qty)})
+    adv_f = adv20_vnd(conn, symbol=sym, asof=session_d)
+    sig = sigma_d(conn, symbol=sym, asof=session_d)
+    snap = q.portfolio_snapshot(conn, code=portfolio, on_date=session_d) or {}
+    holdings = snap.get("holdings") or snap.get("positions") or []
+    pos = next((h for h in holdings if str(h.get("symbol") or "").upper() == sym), None)
+    payload = {
+        "symbol": sym,
+        "as_of": as_of,
+        "portfolio": portfolio,
+        "book": levels,
+        "adv20_vnd": str(adv_f) if adv_f is not None else None,
+        "sigma_d": float(sig) if sig is not None else None,
+        "position": pos,
+        "cash_vnd": snap.get("cash_vnd"),
+    }
+    return wrap(
+        normalize_tree(payload),
+        data_as_of=as_of_ts,
+        mode="REPLAY",
+        source="NEO",
+        quality="OK" if book else "NO_DATA",
+    )
 
 
 class PretradeBody(BaseModel):

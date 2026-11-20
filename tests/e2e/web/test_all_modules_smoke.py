@@ -1,4 +1,4 @@
-"""E2E matrix: all 8 modules in vi+Classic and en+Desk; screenshots under report/figures/web/."""
+"""E2E matrix: all modules in vi+Classic and en+Desk; screenshots under report/figures/web/."""
 
 from __future__ import annotations
 
@@ -13,12 +13,33 @@ MODULES = [
     "overview",
     "foreign",
     "book",
+    "dq",
     "pretrade",
     "blotter",
     "portfolio",
     "batch",
     "method",
 ]
+
+
+def _assert_no_clipped_headers(page) -> None:
+    """At 1440px, no AG Grid header cell text should be visually truncated (ellipsis)."""
+    clipped = page.evaluate(
+        """() => {
+          const out = [];
+          const hdr = '.ag-header-cell-text, .ag-header-cell-label';
+          for (const el of document.querySelectorAll(hdr)) {
+            const t = (el.textContent || '').trim();
+            if (!t) continue;
+            // scrollWidth > clientWidth means truncated
+            if (el.scrollWidth > el.clientWidth + 1) {
+              out.push(t);
+            }
+          }
+          return out;
+        }"""
+    )
+    assert not clipped, f"clipped AG Grid headers at 1440px: {clipped}"
 
 
 @pytest.mark.e2e_web
@@ -43,9 +64,32 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
             if mid == "overview":
                 page.wait_for_selector("[data-testid='overview-dq']", timeout=15_000)
                 page.wait_for_timeout(800)
+                _assert_no_clipped_headers(page)
+            elif mid == "foreign":
+                page.wait_for_selector("[data-testid='foreign-ranking-grid']", timeout=15_000)
+                page.wait_for_timeout(600)
+                _assert_no_clipped_headers(page)
+            elif mid == "book":
+                page.wait_for_selector("[data-testid='book-ranking']", timeout=15_000)
+                page.wait_for_timeout(500)
+                # Select first event row so 1m timeline + markers render
+                first_evt = page.locator(
+                    "[data-testid='book-events'] .ag-center-cols-container .ag-row"
+                ).first
+                if first_evt.count():
+                    first_evt.click()
+                    page.wait_for_timeout(900)
+                _assert_no_clipped_headers(page)
             elif mid == "portfolio":
                 page.wait_for_selector("[data-testid='portfolio-panel']", timeout=15_000)
                 page.wait_for_timeout(800)
+                _assert_no_clipped_headers(page)
+            elif mid == "dq":
+                page.wait_for_selector("[data-testid='dq-panel']", timeout=15_000)
+                page.wait_for_timeout(800)
+            elif mid == "pretrade":
+                page.wait_for_selector("[data-testid='pretrade-idle']", timeout=15_000)
+                page.wait_for_timeout(600)
             else:
                 page.wait_for_timeout(600)
             path = out / f"vi-classic-{mid}.png"
@@ -65,7 +109,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
 
         browser.close()
 
-    assert len(paths) == 16
+    assert len(paths) == len(MODULES) * 2
     missing = [p for p in paths if not Path(p).is_file() or Path(p).stat().st_size < 1000]
     assert not missing, f"missing/empty screenshots: {missing}"
     print("SCREENSHOTS:")

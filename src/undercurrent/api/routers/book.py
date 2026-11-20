@@ -75,6 +75,85 @@ def book_day(
     )
 
 
+@router.get("/book/{session_date}/timeline")
+def book_timeline(
+    session_date: date,
+    conn: Annotated[Connection, Depends(db_conn)],
+    symbol: Annotated[str, Query(min_length=1)],
+    config_hash: str | None = None,
+) -> dict[str, Any]:
+    """1m last_px + PULL/WALL/SWEEP markers + STALE_BOOK counts per minute."""
+    from sqlalchemy import text
+
+    try:
+        resolved = resolve_run(conn, session_date=session_date, engine_config_hash=config_hash)
+    except DuplicateRunsError as exc:
+        raise_duplicate_http(exc)
+        raise
+    sym = symbol.upper()
+    if resolved.quality == "NO_DATA" or not resolved.engine_config_hash:
+        return wrap(
+            {"symbol": sym, "bars": [], "markers": [], "stale_by_minute": []},
+            data_as_of=None,
+            mode=resolved.mode,
+            source="NEO",
+            quality="NO_DATA",
+            engine_config_hash=resolved.engine_config_hash,
+            stage_hint=resolved.stage_hint,
+        )
+    bars, _ = q.bars_1m(
+        conn,
+        session_date=session_date,
+        config_hash=resolved.engine_config_hash,
+        symbol=sym,
+        limit=500,
+    )
+    markers = conn.execute(
+        text(
+            """
+            SELECT event_id, ts, kind, side, price, qty, details
+            FROM analytics.book_event
+            WHERE session_date = :d AND config_hash = :h AND symbol = :s
+              AND kind IN ('PULL', 'WALL', 'SWEEP')
+            ORDER BY ts ASC
+            LIMIT 2000
+            """
+        ),
+        {"d": session_date, "h": resolved.engine_config_hash, "s": sym},
+    ).mappings().all()
+    stale = conn.execute(
+        text(
+            """
+            SELECT date_trunc('minute', ts) AS t, COUNT(*)::int AS n
+            FROM analytics.alert
+            WHERE session_date = :d AND config_hash = :h AND symbol = :s
+              AND alert_type = 'STALE_BOOK'
+            GROUP BY 1
+            ORDER BY 1
+            """
+        ),
+        {"d": session_date, "h": resolved.engine_config_hash, "s": sym},
+    ).mappings().all()
+    payload = {
+        "symbol": sym,
+        "bars": list(bars),
+        "markers": [dict(m) for m in markers],
+        "stale_by_minute": [{"ts": r["t"], "n": int(r["n"])} for r in stale],
+    }
+    last = bars[-1]["bar_end"] if bars else None
+    return wrap(
+        normalize_tree(payload),
+        data_as_of=last,
+        mode=resolved.mode,
+        source="NEO",
+        quality=resolved.quality,
+        run_id=resolved.run_id,
+        engine_config_hash=resolved.engine_config_hash,
+        stage_hint=resolved.stage_hint,
+        dq_flags=resolved.dq_flags,
+    )
+
+
 @router.get("/book/events/{event_id}")
 def book_event(
     event_id: int,

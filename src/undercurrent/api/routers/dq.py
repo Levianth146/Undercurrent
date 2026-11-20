@@ -61,6 +61,61 @@ def dq_day(
         report = {**report, "token_renewals": 0}
     else:
         report = {**report, "token_renewals": int(renewals)}
+
+    # Charts for DQ module: latency histogram + frames per minute (sampled)
+    from sqlalchemy import text
+
+    hist_rows = conn.execute(
+        text(
+            """
+            SELECT width_bucket(
+                     extract(epoch from (recv_ts - exchange_ts)) * 1000,
+                     0, 2000, 20
+                   ) AS bucket,
+                   COUNT(*)::int AS n
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d
+              AND recv_ts IS DISTINCT FROM exchange_ts
+              AND extract(epoch from (recv_ts - exchange_ts)) * 1000 BETWEEN 0 AND 2000
+            GROUP BY 1
+            ORDER BY 1
+            """
+        ),
+        {"d": session_date},
+    ).mappings().all()
+    latency_histogram = [
+        {
+            "bucket": int(r["bucket"]),
+            "lo_ms": (int(r["bucket"]) - 1) * 100,
+            "hi_ms": int(r["bucket"]) * 100,
+            "n": int(r["n"]),
+        }
+        for r in hist_rows
+        if r["bucket"] is not None
+    ]
+    fpm_rows = conn.execute(
+        text(
+            """
+            SELECT date_trunc('minute', exchange_ts) AS t, COUNT(*)::int AS n
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d
+            GROUP BY 1
+            ORDER BY 1
+            """
+        ),
+        {"d": session_date},
+    ).mappings().all()
+    # Downsample to ≤120 points for the chart
+    fpm = [{"ts": r["t"], "n": int(r["n"])} for r in fpm_rows]
+    if len(fpm) > 120:
+        step = max(1, len(fpm) // 120)
+        fpm = fpm[::step][:120]
+    report = {
+        **report,
+        "latency_histogram": latency_histogram,
+        "frames_per_minute": fpm,
+        "quality": report.get("quality") or "OK",
+    }
     return wrap(
         report,
         data_as_of=None,

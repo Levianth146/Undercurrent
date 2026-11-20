@@ -330,3 +330,98 @@ def market_strip(
         source="NEO",
         quality="OK" if quality == "OK" else "NO_DATA",
     )
+
+
+@router.get("/market/{session_date}/intraday")
+def market_intraday(
+    session_date: date,
+    conn: Annotated[Connection, Depends(db_conn)],
+    at: Annotated[str | None, Query(description="HH:MM Asia/Ho_Chi_Minh")] = None,
+) -> dict[str, Any]:
+    """VN30 intraday line + market-wide foreign net (Σ equity bar ΔNFV) on 1m grid."""
+    from undercurrent.api.deps import DuplicateRunsError, raise_duplicate_http, resolve_run
+
+    at_ts: datetime | None = None
+    if at:
+        hh, mm = at.split(":")
+        at_ts = datetime(
+            session_date.year,
+            session_date.month,
+            session_date.day,
+            int(hh),
+            int(mm),
+            tzinfo=HCM,
+        )
+    try:
+        resolved = resolve_run(conn, session_date=session_date, engine_config_hash=None)
+    except DuplicateRunsError as exc:
+        raise_duplicate_http(exc)
+        raise
+
+    # VN30 from index_snapshot → 1-minute last
+    vn_params: dict[str, Any] = {"d": session_date}
+    vn_extra = ""
+    if at_ts is not None:
+        vn_params["at"] = at_ts
+        vn_extra = "AND exchange_ts <= CAST(:at AS timestamptz)"
+    vn_rows = conn.execute(
+        text(
+            f"""
+            SELECT date_trunc('minute', exchange_ts) AS t, MAX(index_value) AS v
+            FROM mkt.index_snapshot
+            WHERE session_date = :d AND symbol = 'VN30'
+              {vn_extra}
+            GROUP BY 1
+            ORDER BY 1
+            """
+        ),
+        vn_params,
+    ).mappings().all()
+    vn30 = [
+        {"ts": r["t"], "value": float(r["v"]) if r["v"] is not None else None}
+        for r in vn_rows
+    ]
+
+    foreign_net: list[dict[str, Any]] = []
+    if resolved.engine_config_hash:
+        f_params: dict[str, Any] = {
+            "d": session_date,
+            "h": resolved.engine_config_hash,
+        }
+        f_extra = ""
+        if at_ts is not None:
+            f_params["at"] = at_ts
+            f_extra = "AND bar_end <= CAST(:at AS timestamptz)"
+        f_rows = conn.execute(
+            text(
+                f"""
+                SELECT bar_end AS t,
+                       SUM(COALESCE(f_buy_val, 0) - COALESCE(f_sell_val, 0)) AS net
+                FROM analytics.bar
+                WHERE session_date = :d AND config_hash = :h AND bar_sec = 60
+                  AND symbol !~ '^41'
+                  AND symbol NOT IN ('VNINDEX', 'VN30', 'VN30F1M')
+                  {f_extra}
+                GROUP BY bar_end
+                ORDER BY bar_end
+                """
+            ),
+            f_params,
+        ).mappings().all()
+        foreign_net = [
+            {"ts": r["t"], "net": float(r["net"]) if r["net"] is not None else 0.0}
+            for r in f_rows
+        ]
+
+    last = vn30[-1]["ts"] if vn30 else (foreign_net[-1]["ts"] if foreign_net else None)
+    return wrap(
+        normalize_tree({"vn30": vn30, "foreign_net": foreign_net}),
+        data_as_of=last,
+        mode=resolved.mode,
+        source="NEO",
+        quality=resolved.quality if (vn30 or foreign_net) else "NO_DATA",
+        run_id=resolved.run_id,
+        engine_config_hash=resolved.engine_config_hash,
+        stage_hint=resolved.stage_hint,
+        dq_flags=resolved.dq_flags,
+    )

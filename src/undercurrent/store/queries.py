@@ -825,17 +825,70 @@ def portfolio_snapshot(
     )
     view = provider.get()
     assert view is not None
-    holdings = []
-    for h in view.holdings:
+    holdings: list[dict[str, Any]] = []
+    for pos in view.holdings:
         holdings.append(
             {
-                "symbol": h.symbol,
-                "qty": int(h.settled_qty + h.unsettled_qty),
-                "qty_settled": int(h.settled_qty),
-                "unsettled_qty": int(h.unsettled_qty),
+                "symbol": pos.symbol,
+                "qty": int(pos.settled_qty + pos.unsettled_qty),
+                "qty_settled": int(pos.settled_qty),
+                "unsettled_qty": int(pos.unsettled_qty),
                 "avg_px": None,
+                "last_px": None,
+                "mtm_vnd": None,
+                "weight": None,
             }
         )
+    # Mark-to-market at session close (last equity quote that day, else daily_bar close)
+    for row in holdings:
+        sym = str(row["symbol"])
+        px_row = conn.execute(
+            text(
+                """
+                SELECT COALESCE(
+                         last_px,
+                         CASE WHEN bid_px_1 IS NOT NULL AND ask_px_1 IS NOT NULL
+                              THEN (bid_px_1 + ask_px_1) / 2 END,
+                         ref_px
+                       ) AS last_px
+                FROM mkt.quote_snapshot
+                WHERE session_date = :d AND symbol = :s
+                  AND COALESCE(last_px, bid_px_1, ref_px) IS NOT NULL
+                ORDER BY exchange_ts DESC LIMIT 1
+                """
+            ),
+            {"d": on_date, "s": sym},
+        ).mappings().first()
+        if not px_row:
+            px_row = conn.execute(
+                text(
+                    """
+                    SELECT close_px AS last_px FROM ref.daily_bar
+                    WHERE symbol = :s AND session_date <= :d
+                    ORDER BY session_date DESC LIMIT 1
+                    """
+                ),
+                {"d": on_date, "s": sym},
+            ).mappings().first()
+        if px_row and px_row.get("last_px") is not None:
+            try:
+                px = Decimal(str(px_row["last_px"]))
+                row["last_px"] = str(px)
+                row["mtm_vnd"] = str(px * Decimal(row["qty"]))
+            except Exception:  # noqa: BLE001
+                pass
+    equity = sum(
+        (Decimal(str(r["mtm_vnd"])) for r in holdings if r.get("mtm_vnd")),
+        start=Decimal(0),
+    )
+    cash = Decimal(str(view.cash_vnd))
+    nav = cash + equity
+    for row in holdings:
+        if row.get("mtm_vnd") and nav > 0:
+            try:
+                row["weight"] = float(Decimal(str(row["mtm_vnd"])) / nav)
+            except Exception:  # noqa: BLE001
+                row["weight"] = None
     buy_res = getattr(provider, "_buy_reserves", {}) or {}
     sell_res = getattr(provider, "_sell_reserves", {}) or {}
     buy_total = sum((Decimal(str(v)) for v in buy_res.values()), start=Decimal(0))
@@ -843,6 +896,26 @@ def portfolio_snapshot(
         "buy_cash_vnd": str(buy_total),
         "sell_qty": {str(k): int(v) for k, v in sell_res.items()} if sell_res else {},
     }
+    # T+2 settlement calendar from pending lots
+    settlement_calendar: list[dict[str, Any]] = []
+    pending = getattr(provider, "_pending", None)
+    if pending is None and hasattr(provider, "provider"):
+        pending = getattr(getattr(provider, "provider", None), "_pending", [])
+    for lot in pending or []:
+        try:
+            settlement_calendar.append(
+                {
+                    "symbol": lot.symbol,
+                    "side": lot.side,
+                    "qty": int(lot.qty),
+                    "cash_proceeds": str(lot.cash_proceeds),
+                    "trade_date": lot.trade_date.isoformat(),
+                    "settle_on": lot.settle_on.isoformat(),
+                }
+            )
+        except AttributeError:
+            continue
+    settlement_calendar.sort(key=lambda x: (x["settle_on"], x["symbol"]))
     snap = conn.execute(
         text(
             """
@@ -858,6 +931,10 @@ def portfolio_snapshot(
         "code": port["code"],
         "name": port["name"],
         "cash_vnd": str(view.cash_vnd),
+        "nav_vnd": str(nav),
+        "equity_vnd": str(equity),
+        "weight_warn": 0.20,
+        "weight_reject": 0.30,
         "settled": {
             h["symbol"]: h["qty_settled"] for h in holdings if h["qty_settled"]
         },
@@ -866,6 +943,7 @@ def portfolio_snapshot(
         },
         "holdings": holdings,
         "positions": holdings,
+        "settlement_calendar": settlement_calendar,
         "snapshot": dict(snap) if snap else None,
         "date": on_date.isoformat(),
         "reserves": reserves,

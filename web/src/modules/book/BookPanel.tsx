@@ -45,7 +45,7 @@ export function BookPanel({
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const [eventId, setEventId] = useState<number | null>(null);
-  const [eventTs, setEventTs] = useState<string | null>(null);
+  const [symbol, setSymbol] = useState<string | null>(null);
   const [wholeDay, setWholeDay] = useState(false);
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -68,26 +68,25 @@ export function BookPanel({
         `/book/${date}?at=${encodeURIComponent(slot)}${wholeDay ? "&whole_day=true" : ""}`,
       ),
   });
-  const barsQ = useQuery({
-    queryKey: ["bars", date, eventId, refreshKey],
-    queryFn: async () => {
-      const sym = (day.data?.body.data?.events || []).find(
-        (e) => Number(e.event_id) === eventId,
-      ) as { symbol?: string } | undefined;
-      if (!sym?.symbol) return null;
-      return apiGet<{ items?: { ts?: string; volume?: number; vol?: number }[] }>(
-        `/bars/${date}/${sym.symbol}`,
-      );
-    },
-    enabled: eventId != null,
+  const timeline = useQuery({
+    queryKey: ["book-timeline", date, symbol, refreshKey],
+    queryFn: () =>
+      apiGet<{
+        bars?: { bar_end?: string; last_px?: number | string; mid_px?: number | string }[];
+        markers?: {
+          event_id?: number;
+          ts?: string;
+          kind?: string;
+          price?: number | string;
+        }[];
+        stale_by_minute?: { ts?: string; n?: number }[];
+      }>(`/book/${date}/timeline?symbol=${encodeURIComponent(symbol!)}`),
+    enabled: !!symbol,
   });
   const data = day.data?.body.data;
   const ranking = (data?.ranking || []) as RankRow[];
   const events = (data?.events || []) as Record<string, unknown>[];
-  const barItems =
-    barsQ.data?.body.data?.items ||
-    (data?.bars as { ts?: string; vol?: number; volume?: number }[]) ||
-    [];
+  const tl = timeline.data?.body.data;
 
   const maxZ = useMemo(() => {
     let m = 1;
@@ -220,50 +219,104 @@ export function BookPanel({
 
   const colors = useMemo(() => cssChartColors(), []);
   const chartOption = useMemo(() => {
-    const seriesData = barItems
+    const pxSeries = (tl?.bars || [])
       .map((b) => {
-        const ms = b.ts ? Date.parse(b.ts) : NaN;
-        if (!Number.isFinite(ms)) return null;
-        return [ms, b.vol ?? b.volume ?? 0] as [number, number];
+        const ms = b.bar_end ? Date.parse(String(b.bar_end)) : NaN;
+        const px = b.last_px ?? b.mid_px;
+        return Number.isFinite(ms) && px != null
+          ? ([ms, Number(px)] as [number, number])
+          : null;
       })
       .filter(Boolean) as [number, number][];
-    const markMs = eventTs ? Date.parse(eventTs) : NaN;
-    const markY = Number.isFinite(markMs)
-      ? (seriesData.find((d) => Math.abs(d[0] - markMs) < 60_000)?.[1] ?? 0)
-      : 0;
+    const kindColor = (k: string) => {
+      const u = k.toUpperCase();
+      if (u === "PULL") return colors.down;
+      if (u === "WALL") return colors.warn;
+      return colors.accent;
+    };
+    const markers = (tl?.markers || [])
+      .map((m) => {
+        const ms = m.ts ? Date.parse(String(m.ts)) : NaN;
+        if (!Number.isFinite(ms)) return null;
+        return {
+          value: [ms, Number(m.price ?? 0)] as [number, number],
+          eventId: m.event_id,
+          kind: m.kind || "",
+          itemStyle: { color: kindColor(String(m.kind || "")) },
+        };
+      })
+      .filter(Boolean) as {
+      value: [number, number];
+      eventId?: number;
+      kind: string;
+      itemStyle: { color: string };
+    }[];
+    const stale = (tl?.stale_by_minute || [])
+      .map((s) => {
+        const ms = s.ts ? Date.parse(String(s.ts)) : NaN;
+        return Number.isFinite(ms) ? ([ms, s.n ?? 0] as [number, number]) : null;
+      })
+      .filter(Boolean) as [number, number][];
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 40, right: 12, top: 16, bottom: 48 },
+      grid: { left: 48, right: 48, top: 28, bottom: 48 },
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
+      legend: {
+        data: [t(lang, "col.price"), t(lang, "book.stalePerMin")],
+        textStyle: { color: colors.text, fontSize: 11 },
+      },
       xAxis: {
         type: "time" as const,
         axisLabel: { color: colors.muted, fontSize: 10 },
       },
-      yAxis: {
-        type: "value" as const,
-        axisLabel: { color: colors.muted, fontSize: 10 },
-        splitLine: { lineStyle: { color: colors.grid } },
-      },
+      yAxis: [
+        {
+          type: "value" as const,
+          scale: true,
+          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitLine: { lineStyle: { color: colors.grid } },
+        },
+        {
+          type: "value" as const,
+          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitLine: { show: false },
+        },
+      ],
       series: [
         {
-          type: "bar" as const,
-          data: seriesData,
+          name: t(lang, "col.price"),
+          type: "line" as const,
+          showSymbol: false,
+          yAxisIndex: 0,
+          data: pxSeries,
+          lineStyle: { width: 1.5, color: colors.accent },
           itemStyle: { color: colors.accent },
-          markPoint:
-            Number.isFinite(markMs)
-              ? {
-                  symbol: "triangle",
-                  symbolSize: 10,
-                  itemStyle: { color: colors.warn },
-                  data: [{ name: "evt", coord: [markMs, markY] }],
-                }
-              : undefined,
+        },
+        {
+          name: "markers",
+          type: "scatter" as const,
+          yAxisIndex: 0,
+          symbol: "triangle",
+          symbolSize: 10,
+          data: markers.map((m) => ({
+            value: m.value,
+            eventId: m.eventId,
+            itemStyle: m.itemStyle,
+          })),
+        },
+        {
+          name: t(lang, "book.stalePerMin"),
+          type: "bar" as const,
+          yAxisIndex: 1,
+          data: stale,
+          itemStyle: { color: colors.warn, opacity: 0.45 },
+          barMaxWidth: 4,
         },
       ],
     };
-  }, [barItems, eventTs, colors]);
+  }, [tl, colors, lang]);
 
   return (
     <div className="uc-panel-stack">
@@ -316,10 +369,14 @@ export function BookPanel({
           overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "book.rankingEmpty")}</span>`}
           headerHeight={24}
           rowHeight={22}
+          onRowClicked={(e) => {
+            const s = (e.data as RankRow | undefined)?.symbol;
+            if (s) setSymbol(s);
+          }}
         />
       </div>
       <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>{t(lang, "book.events")}</strong>
-      <div className="ag-theme-uc" style={{ height: 160 }}>
+      <div className="ag-theme-uc" style={{ height: 160 }} data-testid="book-events">
         <AgGridReact
           theme={theme}
           rowData={events}
@@ -329,22 +386,24 @@ export function BookPanel({
           headerHeight={24}
           rowHeight={22}
           onRowClicked={(e) => {
-            setEventId(Number((e.data as { event_id?: number })?.event_id));
-            setEventTs(String((e.data as { ts?: string })?.ts || ""));
+            const row = e.data as { event_id?: number; symbol?: string };
+            setEventId(Number(row?.event_id));
+            if (row?.symbol) setSymbol(String(row.symbol));
           }}
         />
       </div>
       {eventId != null ? <BookEventInspector lang={lang} eventId={eventId} /> : null}
-      {barItems.length ? (
+      {symbol ? (
         <ChartFrame
           lang={lang}
-          title={t(lang, "book.events")}
+          title={`${t(lang, "book.timeline")} · ${symbol}`}
           option={chartOption}
-          height={160}
+          height={220}
           group="book-module"
-          exportName={`book-bars-${eventId ?? "day"}`}
-          onClick={() => {
-            /* markPoint click already selected via grid */
+          exportName={`book-timeline-${symbol}`}
+          onClick={(p) => {
+            const data = p.data as { eventId?: number } | undefined;
+            if (data?.eventId != null) setEventId(Number(data.eventId));
           }}
         />
       ) : null}

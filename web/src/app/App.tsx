@@ -19,6 +19,7 @@ import { BlotterPanel } from "../modules/blotter/BlotterPanel";
 import { PortfolioPanel } from "../modules/portfolio/PortfolioPanel";
 import { BatchEvalPanel } from "../modules/batchEval/BatchEvalPanel";
 import { MethodPanel } from "../modules/method/MethodPanel";
+import { DqPanel } from "../modules/dq/DqPanel";
 
 const START_OPEN: ModuleId[] = ["overview", "foreign"];
 
@@ -123,7 +124,12 @@ export function App() {
             slot={panelCtx.slot}
             refreshKey={refreshKey}
             onSelectDate={setDate}
+            onOpenDq={() => openModule("dq")}
           />
+        );
+      case "dq":
+        return (
+          <DqPanel lang={lang} date={panelCtx.date} refreshKey={refreshKey} />
         );
       case "foreign":
         return (

@@ -7,6 +7,7 @@ import type { Lang } from "../../state/prefs";
 import { canSimSubmit } from "./submitGate";
 import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
+import { PretradeIdleContext } from "./PretradeIdleContext";
 
 function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
@@ -104,6 +105,14 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         configHash={env.hash}
       />
       <QuickRead lang={lang} payload={result?.quick_read} />
+      {!result ? (
+        <PretradeIdleContext
+          lang={lang}
+          symbol={ticket.symbol}
+          asOf={ticket.asOf}
+          portfolio={ticket.portfolio}
+        />
+      ) : null}
       <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12 }}>
         <div style={{ borderRight: "1px solid var(--grid)" }}>
           <PretradeForm
