@@ -12,8 +12,22 @@ import { gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
 import { formatVnd } from "../../format/vnd";
+import { formatPrice } from "../../format/price";
 import { BookEventInspector } from "./BookEventInspector";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+
+function inSlotWindow(ts: string | undefined, slot: string, wholeDay: boolean): boolean {
+  if (wholeDay || !ts || !slot) return true;
+  const clock = formatClock(ts);
+  if (clock === "—") return true;
+  // Slot HH:MM → window [slot, slot+1min) loosely: same HH:MM prefix hour bucket
+  const [sh, sm] = slot.split(":").map(Number);
+  const [th, tm] = clock.split(":").map(Number);
+  if ([sh, sm, th, tm].some((x) => Number.isNaN(x))) return true;
+  const slotMin = sh * 60 + sm;
+  const tMin = th * 60 + tm;
+  return tMin >= slotMin && tMin < slotMin + 5;
+}
 
 export function BookPanel({
   lang,
@@ -28,6 +42,8 @@ export function BookPanel({
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const [eventId, setEventId] = useState<number | null>(null);
+  const [eventTs, setEventTs] = useState<string | null>(null);
+  const [wholeDay, setWholeDay] = useState(false);
   const day = useQuery({
     queryKey: ["book", date, slot, refreshKey],
     queryFn: () =>
@@ -38,10 +54,29 @@ export function BookPanel({
         bars?: { ts?: string; vol?: number }[];
       }>(`/book/${date}?at=${encodeURIComponent(slot)}`),
   });
+  const barsQ = useQuery({
+    queryKey: ["bars", date, eventId, refreshKey],
+    queryFn: async () => {
+      const sym = (day.data?.body.data?.events || []).find(
+        (e) => Number(e.event_id) === eventId,
+      ) as { symbol?: string } | undefined;
+      if (!sym?.symbol) return null;
+      return apiGet<{ items?: { ts?: string; volume?: number; vol?: number }[] }>(
+        `/bars/${date}/${sym.symbol}`,
+      );
+    },
+    enabled: eventId != null,
+  });
   const data = day.data?.body.data;
   const ranking = data?.ranking || [];
-  const events = (data?.events || []) as Record<string, unknown>[];
-  const bars = data?.bars || [];
+  const eventsAll = (data?.events || []) as Record<string, unknown>[];
+  const events = eventsAll.filter((e) =>
+    inSlotWindow(String(e.ts || ""), slot, wholeDay),
+  );
+  const barItems =
+    barsQ.data?.body.data?.items ||
+    (data?.bars as { ts?: string; vol?: number; volume?: number }[]) ||
+    [];
 
   const rankCols = useMemo<ColDef[]>(
     () => [
@@ -79,10 +114,11 @@ export function BookPanel({
       {
         field: "price",
         headerName: t(lang, "col.price"),
-        width: 100,
+        width: 110,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => p.data?.price ?? p.data?.px,
+        valueFormatter: (p) => formatPrice(p.value as string | number | null | undefined, lang),
       },
       {
         field: "qty",
@@ -103,13 +139,6 @@ export function BookPanel({
           return px && qty ? formatVnd(px * qty, lang) : "—";
         },
       },
-      {
-        field: "distance",
-        headerName: t(lang, "col.distance"),
-        width: 90,
-        type: "rightAligned",
-        cellClass: "uc-num",
-      },
     ],
     [lang],
   );
@@ -128,8 +157,20 @@ export function BookPanel({
         dqFlags={day.data?.body.dq_flags}
       />
       {day.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div style={{ padding: 4, color: "var(--muted)" }}>
-        {t(lang, "book.staleTotal")}: {data?.STALE_BOOK_totals ?? "—"}
+      <div style={{ padding: 4, color: "var(--muted)", display: "flex", gap: 12, fontFamily: "var(--font-ui)" }}>
+        <span>
+          {t(lang, "book.staleTotal")}:{" "}
+          <span style={{ fontFamily: "var(--font-mono)" }}>{data?.STALE_BOOK_totals ?? "—"}</span>
+        </span>
+        <label>
+          <input
+            type="checkbox"
+            checked={wholeDay}
+            onChange={(e) => setWholeDay(e.target.checked)}
+            data-testid="book-whole-day"
+          />{" "}
+          {wholeDay ? t(lang, "book.wholeDay") : t(lang, "book.slotWindow")}
+        </label>
       </div>
       <div className="ag-theme-uc" style={{ height: 160 }}>
         <AgGridReact
@@ -142,7 +183,7 @@ export function BookPanel({
           rowHeight={22}
         />
       </div>
-      <strong style={{ padding: "4px 8px" }}>{t(lang, "book.events")}</strong>
+      <strong style={{ padding: "4px 8px", fontFamily: "var(--font-ui)" }}>{t(lang, "book.events")}</strong>
       <div className="ag-theme-uc" style={{ height: 160 }}>
         <AgGridReact
           theme={theme}
@@ -152,11 +193,14 @@ export function BookPanel({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
-          onRowClicked={(e) => setEventId(Number((e.data as { event_id?: number })?.event_id))}
+          onRowClicked={(e) => {
+            setEventId(Number((e.data as { event_id?: number })?.event_id));
+            setEventTs(String((e.data as { ts?: string })?.ts || ""));
+          }}
         />
       </div>
       {eventId != null ? <BookEventInspector lang={lang} eventId={eventId} /> : null}
-      {bars.length ? (
+      {barItems.length ? (
         <ReactECharts
           style={{ height: 140 }}
           option={{
@@ -164,7 +208,7 @@ export function BookPanel({
             grid: { left: 36, right: 12, top: 12, bottom: 24 },
             xAxis: {
               type: "category",
-              data: bars.map((b) => formatClock(b.ts)),
+              data: barItems.map((b) => formatClock(b.ts)),
               axisLabel: { color: "var(--muted)", fontSize: 10 },
             },
             yAxis: {
@@ -175,11 +219,25 @@ export function BookPanel({
             series: [
               {
                 type: "bar",
-                data: bars.map((b) => b.vol ?? 0),
+                data: barItems.map((b) => b.vol ?? b.volume ?? 0),
                 itemStyle: { color: "var(--accent)" },
-                markPoint: eventId
+                markPoint: eventTs
                   ? {
-                      data: [{ name: "evt", coord: [0, 0], symbol: "triangle", itemStyle: { color: "var(--warn)" } }],
+                      symbol: "triangle",
+                      symbolSize: 10,
+                      itemStyle: { color: "var(--warn)" },
+                      data: [
+                        {
+                          name: "evt",
+                          coord: [
+                            formatClock(eventTs),
+                            barItems.find((b) => formatClock(b.ts) === formatClock(eventTs))?.vol ??
+                              barItems.find((b) => formatClock(b.ts) === formatClock(eventTs))
+                                ?.volume ??
+                              0,
+                          ],
+                        },
+                      ],
                     }
                   : undefined,
               },

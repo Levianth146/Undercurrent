@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
@@ -18,6 +18,7 @@ type AlertRow = {
   severity?: string;
   value?: number | string | null;
   threshold?: number | string | null;
+  kind?: string;
 };
 
 export function AlertsFeed({
@@ -31,6 +32,7 @@ export function AlertsFeed({
   slot: string;
   refreshKey: number;
 }) {
+  const [severity, setSeverity] = useState<string>("all");
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const foreign = useQuery({
     queryKey: ["foreign-alerts", date, slot, refreshKey],
@@ -43,31 +45,67 @@ export function AlertsFeed({
   const book = useQuery({
     queryKey: ["book-alerts", date, slot, refreshKey],
     queryFn: () =>
-      apiGet<{ alerts?: AlertRow[]; ranking?: AlertRow[] }>(
+      apiGet<{ alerts?: AlertRow[]; events?: AlertRow[]; ranking?: AlertRow[] }>(
         `/book/${date}?at=${encodeURIComponent(slot)}`,
       ),
   });
 
   const rows: AlertRow[] = [];
   const fdata = foreign.data?.body.data;
-  if (fdata?.alerts?.length) {
-    for (const a of fdata.alerts) rows.push({ ...a, module: "A" });
-  } else if (fdata?.ranking) {
+  // Always include ranking open_alerts (INFO warmup-capped A alerts)
+  if (fdata?.ranking) {
     for (const r of fdata.ranking) {
       for (const a of r.open_alerts || []) {
         rows.push({
           ...a,
           symbol: r.symbol,
-          class: a.alert_type || r.class,
+          class: a.alert_type || a.class || r.class,
           module: "A",
+          severity: a.severity || "INFO",
         });
       }
+    }
+  }
+  if (fdata?.alerts?.length) {
+    for (const a of fdata.alerts) {
+      rows.push({ ...a, module: a.module || "A" });
     }
   }
   const bdata = book.data?.body.data;
   if (bdata?.alerts?.length) {
     for (const a of bdata.alerts) rows.push({ ...a, module: "B" });
   }
+  // Module B events as blotter-style alerts when no dedicated alerts array
+  if (bdata?.events?.length) {
+    for (const e of bdata.events.slice(0, 40)) {
+      rows.push({
+        ts: e.ts,
+        symbol: e.symbol,
+        module: "B",
+        alert_type: e.kind || e.alert_type,
+        class: e.kind || e.class,
+        severity: e.severity || "INFO",
+        kind: e.kind,
+      });
+    }
+  }
+  if (bdata?.ranking?.length) {
+    for (const r of bdata.ranking) {
+      if (r.severity || r.alert_type) {
+        rows.push({
+          ...r,
+          module: "B",
+          class: r.alert_type || r.class,
+          severity: r.severity || "WARN",
+        });
+      }
+    }
+  }
+
+  const filtered =
+    severity === "all"
+      ? rows
+      : rows.filter((r) => String(r.severity || "").toUpperCase() === severity.toUpperCase());
 
   const cols = useMemo<ColDef<AlertRow>[]>(
     () => [
@@ -85,9 +123,16 @@ export function AlertsFeed({
         headerName: t(lang, "col.type"),
         flex: 1,
         minWidth: 100,
-        valueGetter: (p) => p.data?.class || p.data?.alert_type,
-        valueFormatter: (p) => classLabel(lang, p.value as string),
-        tooltipValueGetter: (p) => String(p.data?.class || p.data?.alert_type || ""),
+        valueGetter: (p) => p.data?.class || p.data?.alert_type || p.data?.kind,
+        valueFormatter: (p) => {
+          const code = String(p.value || "");
+          if (code.startsWith("STEALTH") || code.startsWith("AGGRESSIVE")) {
+            return classLabel(lang, code);
+          }
+          return code.replaceAll("_", " ") || "—";
+        },
+        tooltipValueGetter: (p) =>
+          String(p.data?.class || p.data?.alert_type || p.data?.kind || ""),
       },
       {
         field: "severity",
@@ -113,14 +158,32 @@ export function AlertsFeed({
 
   return (
     <div style={{ padding: 8, height: "100%", display: "flex", flexDirection: "column" }}>
-      <strong>{t(lang, "overview.alerts")}</strong>
-      {rows.length === 0 ? (
-        <div style={{ color: "var(--muted)", marginTop: 4 }}>{t(lang, "overview.alertsEmpty")}</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "overview.alerts")}</strong>
+        <label style={{ fontFamily: "var(--font-ui)", fontSize: 11, color: "var(--muted)" }}>
+          {t(lang, "overview.severityFilter")}{" "}
+          <select
+            value={severity}
+            onChange={(e) => setSeverity(e.target.value)}
+            data-testid="alert-severity-filter"
+          >
+            <option value="all">{t(lang, "overview.severity.all")}</option>
+            <option value="INFO">INFO</option>
+            <option value="WARN">WARN</option>
+            <option value="ALERT">ALERT</option>
+            <option value="REJECT">REJECT</option>
+          </select>
+        </label>
+      </div>
+      {filtered.length === 0 ? (
+        <div style={{ color: "var(--muted)", marginTop: 4, fontFamily: "var(--font-ui)" }}>
+          {t(lang, "overview.alertsEmpty")}
+        </div>
       ) : (
         <div className="ag-theme-uc" style={{ flex: 1, minHeight: 160, marginTop: 4 }}>
           <AgGridReact<AlertRow>
             theme={theme}
-            rowData={rows.slice(0, 40)}
+            rowData={filtered.slice(0, 80)}
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
             localeText={gridLocaleText(lang)}

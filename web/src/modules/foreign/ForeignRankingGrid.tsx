@@ -88,7 +88,6 @@ export function ForeignRankingGrid({
         width: 96,
         type: "rightAligned",
         cellClass: "uc-num",
-        headerComponentParams: { innerHeaderComponent: () => null },
         valueFormatter: (p) =>
           p.value == null || Number.isNaN(Number(p.value)) ? "—" : Number(p.value).toFixed(2),
       },

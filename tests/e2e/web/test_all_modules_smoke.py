@@ -35,9 +35,19 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
         page.get_by_test_id("lang-select").select_option("vi")
         page.wait_for_timeout(400)
 
+        page.get_by_test_id("context-date").fill("2026-11-19")
+        page.get_by_test_id("context-slot").fill("10:30")
+
         for mid in MODULES:
             page.get_by_test_id(f"nav-{mid}").click()
-            page.wait_for_timeout(500)
+            if mid == "overview":
+                page.wait_for_selector("[data-testid='overview-dq']", timeout=15_000)
+                page.wait_for_timeout(800)
+            elif mid == "portfolio":
+                page.wait_for_selector("[data-testid='portfolio-panel']", timeout=15_000)
+                page.wait_for_timeout(800)
+            else:
+                page.wait_for_timeout(600)
             path = out / f"vi-classic-{mid}.png"
             page.screenshot(path=str(path), full_page=False)
             paths.append(str(path))
@@ -48,7 +58,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
 
         for mid in MODULES:
             page.get_by_test_id(f"nav-{mid}").click()
-            page.wait_for_timeout(500)
+            page.wait_for_timeout(600)
             path = out / f"en-desk-{mid}.png"
             page.screenshot(path=str(path), full_page=False)
             paths.append(str(path))

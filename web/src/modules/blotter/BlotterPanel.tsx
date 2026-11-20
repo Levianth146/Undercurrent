@@ -9,15 +9,33 @@ import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
 import { gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
+import { formatBps } from "../../format/bps";
+import { formatPrice } from "../../format/price";
 import { OrderDetail } from "./OrderDetail";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+
+type OrderRow = {
+  order_id?: string | number;
+  symbol?: string;
+  side?: string;
+  status?: string;
+  gate_overall?: string;
+  qty?: number;
+  filled_qty?: number;
+  avg_px?: string | number;
+  tca?: {
+    is_bps?: number;
+    fee_bps?: number;
+    refused_qty?: number;
+  };
+};
 
 export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: number }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const [id, setId] = useState<string | null>(null);
   const list = useQuery({
     queryKey: ["sim-orders", refreshKey],
-    queryFn: () => apiGet<{ items?: object[] } | object[]>("/sim/orders"),
+    queryFn: () => apiGet<{ items?: OrderRow[] } | OrderRow[]>("/sim/orders"),
   });
   const detail = useQuery({
     queryKey: ["sim-order", id],
@@ -25,22 +43,76 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     enabled: !!id,
   });
   const raw = list.data?.body.data;
-  const rows = Array.isArray(raw) ? raw : (raw as { items?: object[] })?.items || [];
+  const rows: OrderRow[] = Array.isArray(raw)
+    ? raw
+    : (raw as { items?: OrderRow[] })?.items || [];
   const d = detail.data?.body.data;
   const fills = (d?.fills as { ts?: string; qty?: number }[]) || [];
   const tca = (d?.tca as Record<string, unknown>) || null;
 
-  const cols = useMemo<ColDef[]>(
+  const cols = useMemo<ColDef<OrderRow>[]>(
     () => [
-      { field: "order_id", headerName: t(lang, "col.orderId"), width: 100, cellClass: "uc-num" },
+      { field: "order_id", headerName: t(lang, "col.orderId"), width: 90, cellClass: "uc-num" },
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
       { field: "side", headerName: t(lang, "col.side"), width: 70 },
-      { field: "status", headerName: t(lang, "col.status"), width: 100 },
+      { field: "status", headerName: t(lang, "col.status"), width: 90 },
       {
         field: "gate_overall",
         headerName: t(lang, "col.gate"),
-        width: 90,
+        width: 80,
         valueFormatter: (p) => severityLabel(lang, p.value as string),
+      },
+      {
+        field: "qty",
+        headerName: t(lang, "col.qty"),
+        width: 80,
+        type: "rightAligned",
+        cellClass: "uc-num",
+      },
+      {
+        field: "filled_qty",
+        headerName: t(lang, "col.filled"),
+        width: 90,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueGetter: (p) =>
+          p.data?.filled_qty ??
+          (p.data as { filled?: number } | undefined)?.filled ??
+          null,
+      },
+      {
+        field: "avg_px",
+        headerName: t(lang, "col.avgPx"),
+        width: 110,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueFormatter: (p) => formatPrice(p.value as string | number | null | undefined, lang),
+      },
+      {
+        colId: "is_bps",
+        headerName: t(lang, "col.isBps"),
+        width: 90,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueGetter: (p) => p.data?.tca?.is_bps,
+        valueFormatter: (p) => formatBps(p.value as number | null | undefined),
+      },
+      {
+        colId: "fee_bps",
+        headerName: t(lang, "col.feeBps"),
+        width: 90,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueGetter: (p) => p.data?.tca?.fee_bps,
+        valueFormatter: (p) => formatBps(p.value as number | null | undefined),
+      },
+      {
+        colId: "refused_qty",
+        headerName: t(lang, "col.refusedQty"),
+        width: 100,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueGetter: (p) => p.data?.tca?.refused_qty,
       },
     ],
     [lang],
@@ -58,7 +130,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div className="ag-theme-uc" style={{ height: 220 }}>
-        <AgGridReact
+        <AgGridReact<OrderRow>
           theme={theme}
           rowData={rows}
           columnDefs={cols}
@@ -66,9 +138,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
-          onRowClicked={(e) =>
-            setId(String((e.data as { order_id?: string | number })?.order_id ?? ""))
-          }
+          onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
         />
       </div>
       {id ? (

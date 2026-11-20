@@ -9,6 +9,38 @@ import type { Lang } from "../state/prefs";
 
 type DqData = { quality?: string };
 
+function Chip({
+  label,
+  value,
+  title,
+  testId,
+}: {
+  label: string;
+  value: string;
+  title?: string;
+  testId?: string;
+}) {
+  return (
+    <span
+      title={title || `${label}: ${value}`}
+      data-testid={testId}
+      style={{
+        display: "inline-flex",
+        gap: 4,
+        maxWidth: 220,
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+        textOverflow: "ellipsis",
+        flexShrink: 1,
+        minWidth: 0,
+      }}
+    >
+      <span style={{ color: "var(--muted)", fontFamily: "var(--font-ui)" }}>{label}</span>
+      <span style={{ fontFamily: "var(--font-mono)" }}>{value}</span>
+    </span>
+  );
+}
+
 export function StatusBar({
   lang,
   date,
@@ -45,13 +77,20 @@ export function StatusBar({
   const hash8 = (data?.engine_config_hash || body?.engine_config_hash || "").slice(0, 8) || "—";
   const neo = data?.neo;
   const ssi = data?.ssi;
-  // Selected session quality: DQ envelope quality for that date (OK for 16..19)
   const sessionDq =
-    dq.data?.body.quality ||
-    dq.data?.body.data?.quality ||
-    data?.dq_status ||
-    "—";
+    dq.data?.body.quality || dq.data?.body.data?.quality || data?.dq_status || "—";
   const dataTime = body?.data_as_of || neo?.last_frame_ts || null;
+  const neoVal = neo?.last_frame_ts
+    ? `${formatMarketTs(neo.last_frame_ts)}${neo.frames_today != null ? ` · ${neo.frames_today}` : ""}`
+    : "—";
+  const ssiVal = ssi?.last_daily_bar_date
+    ? `${ssi.last_daily_bar_date}${ssi.missing_vs_calendar != null ? ` · ${ssi.missing_vs_calendar}` : ""}`
+    : "—";
+  const asOfVal = `${formatMarketTs(dataTime)}${stale ? " STALE" : ""}`;
+  const rtt = q.data ? `${Math.round(q.data.rttMs)} ms` : "—";
+  const refreshed = q.dataUpdatedAt
+    ? formatMarketTs(new Date(q.dataUpdatedAt).toISOString())
+    : "—";
 
   return (
     <footer
@@ -63,45 +102,36 @@ export function StatusBar({
         padding: "0 8px",
         borderTop: "1px solid var(--grid)",
         background: "var(--panel)",
-        fontFamily: "var(--font-mono)",
         fontSize: 11,
+        whiteSpace: "nowrap",
+        overflow: "hidden",
       }}
       data-testid="status-bar"
     >
       {disconnected ? (
-        <span style={{ color: "var(--down)" }}>{t(lang, "status.disconnected")}</span>
+        <span style={{ color: "var(--down)", fontFamily: "var(--font-ui)" }}>
+          {t(lang, "status.disconnected")}
+        </span>
       ) : null}
-      <span>
-        {t(lang, "status.mode")}: {body?.mode || "—"}
-      </span>
-      <span>
-        {t(lang, "status.neo")}: {neo?.last_frame_ts ? formatMarketTs(neo.last_frame_ts) : "—"}
-        {neo?.frames_today != null ? ` · ${t(lang, "status.frames")} ${neo.frames_today}` : ""}
-      </span>
-      <span>
-        {t(lang, "status.ssi")}: {ssi?.last_daily_bar_date || "—"}
-        {ssi?.missing_vs_calendar != null
-          ? ` · ${t(lang, "status.missing")} ${ssi.missing_vs_calendar}`
-          : ""}
-      </span>
-      <span>
-        {t(lang, "status.asOf")}: {formatMarketTs(dataTime)}
-        {stale ? " STALE" : ""}
-      </span>
-      <span data-testid="status-dq">
-        {t(lang, "status.dq")}: {sessionDq}
-      </span>
-      <span title={t(lang, "status.latency")} data-testid="status-latency">
-        {t(lang, "status.latency")}: {q.data ? `${Math.round(q.data.rttMs)} ms` : "—"}
-      </span>
-      <span>
-        {t(lang, "status.hash")}: {hash8}
-      </span>
-      <span>
-        {t(lang, "status.lastRefresh")}:{" "}
-        {q.dataUpdatedAt ? formatMarketTs(new Date(q.dataUpdatedAt).toISOString()) : "—"}
-      </span>
-      <span style={{ marginLeft: "auto" }}>{clock}</span>
+      <Chip label={t(lang, "status.mode")} value={body?.mode || "—"} />
+      <Chip label={t(lang, "status.neo")} value={neoVal} title={`${t(lang, "status.neo")}: ${neoVal}`} />
+      <Chip label={t(lang, "status.ssi")} value={ssiVal} />
+      <Chip label={t(lang, "status.asOf")} value={asOfVal} title={t(lang, "status.asOf.full")} />
+      <Chip
+        label={t(lang, "status.dq")}
+        value={String(sessionDq)}
+        title={t(lang, "status.dq.full")}
+        testId="status-dq"
+      />
+      <Chip
+        label={t(lang, "status.latency")}
+        value={rtt}
+        title={t(lang, "status.latency.full")}
+        testId="status-latency"
+      />
+      <Chip label={t(lang, "status.hash")} value={hash8} title={data?.engine_config_hash || undefined} />
+      <Chip label={t(lang, "status.lastRefresh")} value={refreshed} />
+      <span style={{ marginLeft: "auto", fontFamily: "var(--font-mono)", flexShrink: 0 }}>{clock}</span>
     </footer>
   );
 }

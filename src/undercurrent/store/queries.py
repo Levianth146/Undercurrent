@@ -462,18 +462,34 @@ def list_sim_orders(
     rows = conn.execute(
         text(
             """
-            SELECT order_id, portfolio_id, symbol, side, qty, limit_px,
-                   decision_ts, arrival_ts, status, pretrade, tca, run_id,
-                   research_mode, gate_overall, is_simulated
-            FROM exec.sim_order
-            WHERE order_id > :after AND research_mode = FALSE
-            ORDER BY order_id ASC
+            SELECT o.order_id, o.portfolio_id, o.symbol, o.side, o.qty, o.limit_px,
+                   o.decision_ts, o.arrival_ts, o.status, o.pretrade, o.tca, o.run_id,
+                   o.research_mode, o.gate_overall, o.is_simulated,
+                   coalesce(f.filled_qty, 0)::bigint AS filled_qty,
+                   f.avg_px
+            FROM exec.sim_order o
+            LEFT JOIN LATERAL (
+              SELECT coalesce(sum(qty), 0) AS filled_qty,
+                     CASE WHEN sum(qty) > 0
+                          THEN sum(px * qty) / sum(qty)
+                          ELSE NULL END AS avg_px
+              FROM exec.sim_fill WHERE order_id = o.order_id
+            ) f ON TRUE
+            WHERE o.order_id > :after AND o.research_mode = FALSE
+            ORDER BY o.order_id ASC
             LIMIT :lim
             """
         ),
         {"after": after_id, "lim": limit + 1},
     ).mappings().all()
     items = [dict(r) for r in rows]
+    for it in items:
+        if it.get("avg_px") is not None:
+            it["avg_px"] = str(it["avg_px"])
+        tca = it.get("tca")
+        if isinstance(tca, dict):
+            it["tca"] = tca
+
     next_c = None
     if len(items) > limit:
         items = items[:limit]
@@ -508,23 +524,52 @@ def get_sim_order(conn: Connection, *, order_id: int) -> dict[str, Any] | None:
 def portfolio_snapshot(
     conn: Connection, *, code: str, on_date: date
 ) -> dict[str, Any] | None:
+    """Opening ledger for ``on_date`` = YAML seed + prior fills + T+2 settle.
+
+    Matches F007 ``rebuild_opening`` — not the static risk.portfolio row.
+    """
+    from decimal import Decimal
+
+    from undercurrent.execution.integrity import active_engine_config_hash
+    from undercurrent.execution.pretrade import default_paths
+    from undercurrent.risk.portfolio_ledger import load_provider_for_session
+
     port = conn.execute(
-        text("SELECT portfolio_id, code, name, cash_vnd FROM risk.portfolio WHERE code = :c"),
+        text("SELECT portfolio_id, code, name FROM risk.portfolio WHERE code = :c"),
         {"c": code},
     ).mappings().first()
     if not port:
         return None
-    pid = port["portfolio_id"]
-    positions = conn.execute(
-        text(
-            """
-            SELECT symbol, qty, qty_settled, avg_px,
-                   (qty - qty_settled) AS unsettled_qty
-            FROM risk.position WHERE portfolio_id = :p
-            """
-        ),
-        {"p": pid},
-    ).mappings().all()
+    pid = int(port["portfolio_id"])
+    _, _, init_path = default_paths()
+    eng_hash = active_engine_config_hash()
+    provider = load_provider_for_session(
+        conn,
+        session_date=on_date,
+        config_hash=eng_hash,
+        init_path=init_path,
+        portfolio_id=pid,
+    )
+    view = provider.get()
+    assert view is not None
+    holdings = []
+    for h in view.holdings:
+        holdings.append(
+            {
+                "symbol": h.symbol,
+                "qty": int(h.settled_qty + h.unsettled_qty),
+                "qty_settled": int(h.settled_qty),
+                "unsettled_qty": int(h.unsettled_qty),
+                "avg_px": None,
+            }
+        )
+    buy_res = getattr(provider, "_buy_reserves", {}) or {}
+    sell_res = getattr(provider, "_sell_reserves", {}) or {}
+    buy_total = sum((Decimal(str(v)) for v in buy_res.values()), start=Decimal(0))
+    reserves = {
+        "buy_cash_vnd": str(buy_total),
+        "sell_qty": {str(k): int(v) for k, v in sell_res.items()} if sell_res else {},
+    }
     snap = conn.execute(
         text(
             """
@@ -539,15 +584,16 @@ def portfolio_snapshot(
     return {
         "code": port["code"],
         "name": port["name"],
-        "cash_vnd": str(port["cash_vnd"]),
-        "positions": [
-            {
-                **dict(p),
-                "avg_px": str(p["avg_px"]) if p.get("avg_px") is not None else None,
-            }
-            for p in positions
-        ],
+        "cash_vnd": str(view.cash_vnd),
+        "settled": {
+            h["symbol"]: h["qty_settled"] for h in holdings if h["qty_settled"]
+        },
+        "unsettled": {
+            h["symbol"]: h["unsettled_qty"] for h in holdings if h["unsettled_qty"]
+        },
+        "holdings": holdings,
+        "positions": holdings,
         "snapshot": dict(snap) if snap else None,
         "date": on_date.isoformat(),
-        "reserves": None,
+        "reserves": reserves,
     }

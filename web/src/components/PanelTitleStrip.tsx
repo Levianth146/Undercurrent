@@ -4,6 +4,15 @@ import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { MetricTip } from "./MetricTip";
 
+function shortRunId(runId: string | null | undefined): string {
+  if (!runId) return "—";
+  // Prefer trailing hash-like segment (…-036668624432)
+  const parts = runId.split("-");
+  const last = parts[parts.length - 1] || runId;
+  if (last.length >= 8) return last.slice(0, 12);
+  return runId.length > 16 ? `${runId.slice(0, 14)}…` : runId;
+}
+
 export function PanelTitleStrip({
   lang,
   title,
@@ -26,6 +35,7 @@ export function PanelTitleStrip({
   dqFlags?: string[] | null;
 }) {
   const hash8 = configHash ? configHash.slice(0, 8) : "—";
+  const runShort = shortRunId(runId);
   return (
     <div>
       <div
@@ -38,18 +48,48 @@ export function PanelTitleStrip({
           borderBottom: "1px solid var(--grid)",
           background: "var(--panel)",
           fontSize: 12,
+          whiteSpace: "nowrap",
+          overflow: "hidden",
         }}
       >
-        <strong style={{ fontWeight: 600 }}>{title}</strong>
+        <strong style={{ fontWeight: 600, flexShrink: 0 }}>{title}</strong>
         {dateSlot ? (
-          <span style={{ color: "var(--muted)", fontFamily: "var(--font-mono)" }}>{dateSlot}</span>
+          <span
+            style={{
+              color: "var(--muted)",
+              fontFamily: "var(--font-mono)",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+            title={dateSlot}
+          >
+            {dateSlot}
+          </span>
         ) : null}
         <QualityTag quality={quality} stageHint={stageHint} dqFlags={dqFlags} />
         <MetricTip lang={lang} tipKey="tip.quality" />
-        <span style={{ fontFamily: "var(--font-mono)", color: "var(--muted)" }}>
-          {runId || "—"}
+        <span
+          title={runId || undefined}
+          onClick={() => {
+            if (runId) void navigator.clipboard?.writeText(runId);
+          }}
+          style={{
+            fontFamily: "var(--font-mono)",
+            color: "var(--muted)",
+            cursor: runId ? "pointer" : "default",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            maxWidth: 120,
+          }}
+        >
+          {runShort}
         </span>
-        <span style={{ fontFamily: "var(--font-mono)", color: "var(--muted)" }}>{hash8}</span>
+        <span
+          style={{ fontFamily: "var(--font-mono)", color: "var(--muted)", flexShrink: 0 }}
+          title={configHash || undefined}
+        >
+          {hash8}
+        </span>
       </div>
       {descKey ? (
         <div
@@ -59,7 +99,12 @@ export function PanelTitleStrip({
             fontSize: 11,
             borderBottom: "1px solid var(--grid)",
             background: "var(--panel)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            fontFamily: "var(--font-ui)",
           }}
+          title={t(lang, descKey)}
         >
           {t(lang, descKey)}
         </div>

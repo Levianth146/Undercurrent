@@ -27,13 +27,32 @@ type SessionRow = {
 };
 
 type DqData = {
-  coverage?: { frames?: number; dq_issue_rows?: number };
-  latency?: { p50?: number | null; p95?: number | null; p99?: number | null };
-  feed_reliability?: { disconnects?: number; gaps?: number; conn_events?: number };
-  token_renewals?: number | null;
-  issues?: { issue_type?: string; severity?: string; n?: number }[];
+  coverage?: { frames_seen?: number; frames?: number; dq_issue_rows?: number };
+  latency?: {
+    p50?: number | null;
+    p95?: number | null;
+    p99?: number | null;
+    p50_ms?: number | null;
+    p95_ms?: number | null;
+    p99_ms?: number | null;
+  };
+  feed_reliability?: {
+    disconnects?: number | { length?: number };
+    disconnects_during_cont?: number;
+    gaps?: number;
+    feed_gap_bars?: number;
+    conn_events?: number;
+    token_renewals?: unknown;
+  };
+  token_renewals?: number | unknown[] | null;
+  issues?: { issue_type?: string; severity?: string; n?: number; count?: number }[];
   quality?: string;
 };
+
+function roundMs(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(Number(v))) return "—";
+  return String(Math.round(Number(v)));
+}
 
 export function OverviewPanel({
   lang,
@@ -67,29 +86,37 @@ export function OverviewPanel({
 
   const cols = useMemo<ColDef<SessionRow>[]>(
     () => [
-      { field: "session_date", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
+      { field: "session_date", headerName: t(lang, "col.date"), width: 104, minWidth: 96, flex: 1, cellClass: "uc-num" },
       {
         field: "ssi",
         headerName: t(lang, "col.ssi"),
-        width: 90,
+        width: 64,
+        minWidth: 56,
+        flex: 1,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "ingest",
         headerName: t(lang, "col.ingest"),
-        width: 90,
+        width: 72,
+        minWidth: 64,
+        flex: 1,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "engine",
         headerName: t(lang, "col.engine"),
-        width: 90,
+        width: 72,
+        minWidth: 64,
+        flex: 1,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "quality",
         headerName: t(lang, "col.quality"),
-        width: 110,
+        width: 88,
+        minWidth: 80,
+        flex: 1,
         cellRenderer: (p: { value?: string }) => <QualityTag quality={p.value} />,
       },
     ],
@@ -99,25 +126,42 @@ export function OverviewPanel({
   const d = dq.data?.body.data;
   const latency = d?.latency || {};
   const feed = d?.feed_reliability || {};
+  const frames = d?.coverage?.frames_seen ?? d?.coverage?.frames;
+  const renewalsRaw = d?.token_renewals ?? feed.token_renewals;
+  const renewals =
+    typeof renewalsRaw === "number"
+      ? renewalsRaw
+      : Array.isArray(renewalsRaw)
+        ? renewalsRaw.length
+        : "—";
+  const disconnects =
+    feed.disconnects_during_cont ??
+    (typeof feed.disconnects === "number"
+      ? feed.disconnects
+      : Array.isArray(feed.disconnects)
+        ? feed.disconnects.length
+        : feed.conn_events);
+  const gaps = feed.feed_gap_bars ?? feed.gaps ?? "—";
+
   const dqTable = [
-    { metric: t(lang, "overview.dq.frames"), value: d?.coverage?.frames ?? "—" },
-    { metric: t(lang, "overview.dq.latencyP50"), value: latency.p50 ?? "—" },
-    { metric: t(lang, "overview.dq.latencyP95"), value: latency.p95 ?? "—" },
-    { metric: t(lang, "overview.dq.latencyP99"), value: latency.p99 ?? "—" },
-    {
-      metric: t(lang, "overview.dq.disconnects"),
-      value: feed.disconnects ?? feed.conn_events ?? "—",
-    },
-    { metric: t(lang, "overview.dq.gaps"), value: feed.gaps ?? "—" },
-    { metric: t(lang, "overview.dq.tokenRenewals"), value: d?.token_renewals ?? "—" },
+    { metric: t(lang, "overview.dq.frames"), value: frames ?? "—" },
+    { metric: t(lang, "overview.dq.latencyP50"), value: roundMs(latency.p50_ms ?? latency.p50) },
+    { metric: t(lang, "overview.dq.latencyP95"), value: roundMs(latency.p95_ms ?? latency.p95) },
+    { metric: t(lang, "overview.dq.latencyP99"), value: roundMs(latency.p99_ms ?? latency.p99) },
+    { metric: t(lang, "overview.dq.disconnects"), value: disconnects ?? "—" },
+    { metric: t(lang, "overview.dq.gaps"), value: gaps },
+    { metric: t(lang, "overview.dq.tokenRenewals"), value: renewals },
   ];
   const issueRows = (d?.issues || []).map((i) => ({
     metric: `${i.issue_type || "—"} (${i.severity || ""})`,
-    value: i.n ?? 0,
+    value: i.count ?? i.n ?? 0,
   }));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div
+      style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 520 }}
+      data-testid="overview-panel"
+    >
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.overview")}
@@ -132,16 +176,16 @@ export function OverviewPanel({
       {sessions.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {sessions.isError ? <PanelState lang={lang} kind="error" /> : null}
       <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-          <div style={{ padding: "2px 8px", fontSize: 11, color: "var(--muted)" }}>
+        <div style={{ flex: 1, minWidth: 320, display: "flex", flexDirection: "column" }}>
+          <div style={{ padding: "2px 8px", fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
             {t(lang, "overview.sessions")}
           </div>
-          <div className="ag-theme-uc" style={{ height: 220, width: "100%" }} data-testid="sessions-grid">
+          <div className="ag-theme-uc" style={{ height: 220, width: "100%", minWidth: 320 }} data-testid="sessions-grid">
             <AgGridReact<SessionRow>
               theme={theme}
               rowData={rows}
               columnDefs={cols}
-              defaultColDef={gridDefaultColDef}
+              defaultColDef={{ ...gridDefaultColDef, flex: 0 }}
               localeText={gridLocaleText(lang)}
               headerHeight={24}
               rowHeight={22}
@@ -153,12 +197,12 @@ export function OverviewPanel({
             />
           </div>
         </div>
-        <div style={{ width: 340, borderLeft: "1px solid var(--grid)", overflow: "auto" }}>
+        <div style={{ width: 360, minWidth: 280, borderLeft: "1px solid var(--grid)", overflow: "auto" }}>
           <AlertsFeed lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
         </div>
       </div>
       <div style={{ borderTop: "1px solid var(--grid)", padding: 8 }} data-testid="overview-dq">
-        <strong>
+        <strong style={{ fontFamily: "var(--font-ui)" }}>
           {t(lang, "overview.dq")}
           <MetricTip lang={lang} tipKey="tip.dqLatency" />
         </strong>
@@ -167,15 +211,14 @@ export function OverviewPanel({
             width: "100%",
             borderCollapse: "collapse",
             marginTop: 4,
-            fontFamily: "var(--font-mono)",
           }}
         >
           <thead>
             <tr>
-              <th style={{ textAlign: "left", borderBottom: "1px solid var(--grid)" }}>
+              <th style={{ textAlign: "left", borderBottom: "1px solid var(--grid)", fontFamily: "var(--font-ui)" }}>
                 {t(lang, "col.metric")}
               </th>
-              <th style={{ textAlign: "right", borderBottom: "1px solid var(--grid)" }}>
+              <th style={{ textAlign: "right", borderBottom: "1px solid var(--grid)", fontFamily: "var(--font-ui)" }}>
                 {t(lang, "col.count")}
               </th>
             </tr>
@@ -183,7 +226,7 @@ export function OverviewPanel({
           <tbody>
             {dqTable.map((r) => (
               <tr key={r.metric}>
-                <td style={{ borderBottom: "1px solid var(--grid)", padding: "2px 4px" }}>
+                <td style={{ borderBottom: "1px solid var(--grid)", padding: "2px 4px", fontFamily: "var(--font-ui)" }}>
                   {r.metric}
                 </td>
                 <td
@@ -191,6 +234,7 @@ export function OverviewPanel({
                     borderBottom: "1px solid var(--grid)",
                     padding: "2px 4px",
                     textAlign: "right",
+                    fontFamily: "var(--font-mono)",
                   }}
                 >
                   {r.value}
@@ -199,14 +243,14 @@ export function OverviewPanel({
             ))}
             {issueRows.length ? (
               <tr>
-                <td colSpan={2} style={{ paddingTop: 6, color: "var(--muted)" }}>
+                <td colSpan={2} style={{ paddingTop: 6, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
                   {t(lang, "overview.dq.issues")}
                 </td>
               </tr>
             ) : null}
             {issueRows.map((r) => (
               <tr key={r.metric}>
-                <td style={{ borderBottom: "1px solid var(--grid)", padding: "2px 4px" }}>
+                <td style={{ borderBottom: "1px solid var(--grid)", padding: "2px 4px", fontFamily: "var(--font-mono)" }}>
                   {r.metric}
                 </td>
                 <td
@@ -214,6 +258,7 @@ export function OverviewPanel({
                     borderBottom: "1px solid var(--grid)",
                     padding: "2px 4px",
                     textAlign: "right",
+                    fontFamily: "var(--font-mono)",
                   }}
                 >
                   {r.value}
@@ -222,7 +267,7 @@ export function OverviewPanel({
             ))}
             {!dq.data ? (
               <tr>
-                <td colSpan={2} style={{ color: "var(--muted)" }}>
+                <td colSpan={2} style={{ color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
                   {t(lang, "state.noData")}
                 </td>
               </tr>

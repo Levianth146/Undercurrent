@@ -12,6 +12,14 @@ import type { Lang } from "../../state/prefs";
 import { formatVnd } from "../../format/vnd";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
+type Holding = {
+  symbol?: string;
+  qty?: number;
+  qty_settled?: number;
+  unsettled_qty?: number;
+  avg_px?: string | null;
+};
+
 export function PortfolioPanel({
   lang,
   date,
@@ -26,14 +34,17 @@ export function PortfolioPanel({
     queryKey: ["portfolio", date, refreshKey],
     queryFn: () =>
       apiGet<{
+        cash_vnd?: string;
         cash?: string;
-        holdings?: object[];
-        settled?: unknown;
-        unsettled?: unknown;
-        reserves?: unknown;
+        holdings?: Holding[];
+        positions?: Holding[];
+        settled?: Record<string, number>;
+        unsettled?: Record<string, number>;
+        reserves?: { buy_cash_vnd?: string; sell_qty?: Record<string, number> };
       }>(`/portfolio/sim_default?date=${date}`),
   });
   const d = q.data?.body.data;
+  const holdings = (d?.holdings || d?.positions || []) as Holding[];
   const cols = useMemo<ColDef[]>(
     () => [
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 90, pinned: "left" },
@@ -46,29 +57,50 @@ export function PortfolioPanel({
       },
       {
         field: "qty_settled",
-        headerName: "T+2",
-        width: 110,
+        headerName: t(lang, "portfolio.settled"),
+        width: 120,
         type: "rightAligned",
         cellClass: "uc-num",
       },
       {
-        field: "avg_px",
-        headerName: t(lang, "col.price"),
-        width: 100,
+        field: "unsettled_qty",
+        headerName: t(lang, "portfolio.unsettled"),
+        width: 140,
         type: "rightAligned",
         cellClass: "uc-num",
       },
     ],
     [lang],
   );
+  const cash = d?.cash_vnd ?? d?.cash;
+  const settledText = Object.entries(d?.settled || {})
+    .map(([s, n]) => `${s} ${n}`)
+    .join(" · ");
+  const unsettledText = Object.entries(d?.unsettled || {})
+    .map(([s, n]) => `${s} ${n}`)
+    .join(" · ");
+  const buyReserve = d?.reserves?.buy_cash_vnd;
+  const sellRes = d?.reserves?.sell_qty
+    ? Object.entries(d.reserves.sell_qty)
+        .map(([s, n]) => `${s} ${n}`)
+        .join(" · ")
+    : "";
+
   const summary = [
-    { metric: "Cash", value: formatVnd(d?.cash, lang) },
-    { metric: "Settled", value: d?.settled != null ? String(d.settled) : "—" },
-    { metric: "Unsettled T+2", value: d?.unsettled != null ? String(d.unsettled) : "—" },
-    { metric: "Reserves", value: d?.reserves != null ? String(d.reserves) : "—" },
+    { metric: t(lang, "portfolio.cash"), value: formatVnd(cash, lang) },
+    { metric: t(lang, "portfolio.settled"), value: settledText || "—" },
+    { metric: t(lang, "portfolio.unsettled"), value: unsettledText || "—" },
+    {
+      metric: t(lang, "portfolio.buyReserve"),
+      value: buyReserve && buyReserve !== "0" ? formatVnd(buyReserve, lang) : "—",
+    },
+    {
+      metric: t(lang, "portfolio.reserves"),
+      value: sellRes || "—",
+    },
   ];
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }} data-testid="portfolio-panel">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "portfolio.title")}
@@ -80,12 +112,14 @@ export function PortfolioPanel({
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {q.isError ? <PanelState lang={lang} kind="error" /> : null}
-      <table style={{ margin: 8, borderCollapse: "collapse", fontFamily: "var(--font-mono)" }}>
+      <table style={{ margin: 8, borderCollapse: "collapse" }}>
         <tbody>
           {summary.map((r) => (
             <tr key={r.metric}>
-              <td style={{ padding: "2px 8px 2px 0", color: "var(--muted)" }}>{r.metric}</td>
-              <td style={{ padding: 2, textAlign: "right" }}>{r.value}</td>
+              <td style={{ padding: "2px 8px 2px 0", color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
+                {r.metric}
+              </td>
+              <td style={{ padding: 2, textAlign: "right", fontFamily: "var(--font-mono)" }}>{r.value}</td>
             </tr>
           ))}
         </tbody>
@@ -93,7 +127,7 @@ export function PortfolioPanel({
       <div className="ag-theme-uc" style={{ height: 260 }}>
         <AgGridReact
           theme={theme}
-          rowData={(d?.holdings as object[]) || []}
+          rowData={holdings}
           columnDefs={cols}
           defaultColDef={gridDefaultColDef}
           localeText={gridLocaleText(lang)}
