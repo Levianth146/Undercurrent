@@ -193,13 +193,13 @@ export function DqPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 44, right: 12, top: 16, bottom: 48 },
+      grid: { left: 52, right: 12, top: 16, bottom: 48, containLabel: false },
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
       xAxis: { type: "time" as const, axisLabel: { color: colors.muted, fontSize: 10 } },
       yAxis: {
         type: "value" as const,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: { color: colors.muted, fontSize: 10, margin: 8 },
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
@@ -275,9 +275,9 @@ export function DqPanel({
       </div>
       <div
         className="uc-panel-grow"
-        style={{ display: "flex", gap: 8, flex: "1 1 220px", minHeight: 0 }}
+        style={{ display: "flex", gap: 8, flex: "1 1 220px", minHeight: 200 }}
       >
-        <div className="uc-chart-host">
+        <div className="uc-chart-host" style={{ minHeight: 200, overflow: "hidden" }}>
           <ChartFrame
             lang={lang}
             title={t(lang, "dq.latencyHist")}
@@ -286,7 +286,11 @@ export function DqPanel({
             exportName={`dq-latency-${date}`}
           />
         </div>
-        <div className="uc-chart-host">
+        <div
+          className="uc-chart-host"
+          data-testid="dq-frames-per-min"
+          style={{ minHeight: 200, overflow: "hidden" }}
+        >
           <ChartFrame
             lang={lang}
             title={t(lang, "dq.framesPerMin")}

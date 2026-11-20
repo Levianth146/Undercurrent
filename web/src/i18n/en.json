@@ -182,7 +182,7 @@
   "portfolio.title": "Portfolio",
   "batch.title": "Batch evaluation",
   "method.title": "Method & limits",
-  "bias.note": "Open-loop estimate: simulation does not feed back into the live book.",
+  "bias.note": "Open-loop simulation: realized IS lacks permanent impact so it is usually below the square-root forecast; the only feedback is virtual-book depletion.",
   "tip.sPos": "Positive CUSUM S+; thresholds from configs/analytics.yaml; NEO source.",
   "tip.sNeg": "Negative CUSUM S−; thresholds from configs/analytics.yaml; NEO source.",
   "tip.absZ": "|zA| foreign-flow z-score; prior-session baselines.",

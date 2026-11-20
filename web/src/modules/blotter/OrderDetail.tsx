@@ -129,7 +129,7 @@ export function OrderDetail({
           itemStyle: { color: colorFill },
           barMaxWidth: 4,
           large: false,
-          clip: false,
+          clip: true,
         },
         {
           name: legendCum,
@@ -140,7 +140,7 @@ export function OrderDetail({
           color: colorCum,
           itemStyle: { color: colorCum },
           lineStyle: { width: 2, color: colorCum },
-          clip: false,
+          clip: true,
           sampling: null,
         },
         {
@@ -152,7 +152,7 @@ export function OrderDetail({
           color: colorPx,
           itemStyle: { color: colorPx },
           lineStyle: { width: 1.5, color: colorPx },
-          clip: false,
+          clip: true,
           sampling: null,
           markLine:
             model.arrival_px != null
@@ -205,9 +205,16 @@ export function OrderDetail({
       data-cum-last={lastCumQty}
       data-cum-ts={lastCumTs ?? ""}
     >
-      <div style={{ flex: "0 0 auto" }}>
-        <QuickRead lang={lang} payload={quickRead} />
-        <div style={{ color: "var(--muted)", fontSize: 11 }}>{t(lang, "bias.note")}</div>
+      <div style={{ flex: "0 0 auto", overflow: "hidden" }}>
+        {/* Prefer API quick_read (localized open-loop caveat); fall back to bias.note */}
+        {quickRead ? (
+          <QuickRead lang={lang} payload={quickRead} />
+        ) : (
+          <div className="uc-quick-read" data-testid="quick-read">
+            <strong>{t(lang, "quickRead.title")}</strong>
+            <span className="uc-caveat">{t(lang, "bias.note")}</span>
+          </div>
+        )}
         <div
           style={{
             display: "grid",
@@ -251,7 +258,10 @@ export function OrderDetail({
           </div>
         </div>
       </div>
-      <div className="uc-chart-host" style={{ flex: "1 1 180px", minHeight: 0 }}>
+      <div
+        className="uc-chart-host"
+        style={{ flex: "1 1 300px", minHeight: 300, overflow: "hidden" }}
+      >
         <ChartFrame
           key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
           lang={lang}

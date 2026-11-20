@@ -182,7 +182,7 @@
   "portfolio.title": "Danh mục",
   "batch.title": "Đánh giá batch",
   "method.title": "Phương pháp & giới hạn",
-  "bias.note": "Ước lượng open-loop: mô phỏng không phản hồi lại sổ lệnh thị trường.",
+  "bias.note": "Mô phỏng open-loop: IS thực hiện thiếu tác động vĩnh viễn nên thường thấp hơn dự báo căn bậc hai; chỉ có phản hồi qua việc tiêu hao sổ ảo.",
   "tip.sPos": "CUSUM dương S+; ngưỡng từ configs/analytics.yaml; nguồn NEO.",
   "tip.sNeg": "CUSUM âm S−; ngưỡng từ configs/analytics.yaml; nguồn NEO.",
   "tip.absZ": "|zA| z-score bất thường dòng ngoại; baseline phiên trước.",

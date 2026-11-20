@@ -17,6 +17,9 @@ import { fetchAllOrderFills } from "./fetchOrderFills";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { cssChartColors, monoTooltip } from "../../charts/ucChart";
 import { resolveForecastBps } from "./orderDetailModel";
+import { isChartYRange } from "./isChartYRange";
+
+export { isChartYRange } from "./isChartYRange";
 
 type TcaBlob = {
   is_bps?: number;
@@ -82,7 +85,6 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     ? raw
     : (raw as { items?: OrderRow[] })?.items || [];
 
-  // Auto-select most recent order (highest order_id)
   useEffect(() => {
     if (autoPicked || !rows.length) return;
     let best: OrderRow | null = null;
@@ -211,13 +213,14 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       const b = resolveForecastBps(r.pretrade || {}, r.tca || {});
       return b ? b[1] : null;
     });
+    const y = isChartYRange(isPts, loPts, hiPts);
     const isName = t(lang, "blotter.isRealized");
     const loName = t(lang, "blotter.forecastLo");
     const hiName = t(lang, "blotter.forecastHi");
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 48, right: 16, top: 28, bottom: 36 },
+      grid: { left: 48, right: 12, top: 28, bottom: 32, containLabel: false },
       tooltip: monoTooltip(colors),
       legend: {
         data: [isName, loName, hiName],
@@ -232,6 +235,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       yAxis: {
         type: "value" as const,
         name: "bps",
+        min: y.min,
+        max: y.max,
+        scale: false,
         axisLabel: { color: colors.muted, fontSize: 10 },
         splitLine: { lineStyle: { color: colors.grid } },
       },
@@ -259,10 +265,13 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           symbolSize: 8,
           itemStyle: { color: colors.accent },
           z: 5,
+          clip: true,
         },
       ],
     };
   }, [rows, colors, lang]);
+
+  const gridH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 160);
 
   return (
     <div className="uc-panel-stack" data-testid="blotter-panel">
@@ -275,45 +284,12 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         configHash={list.data?.body.engine_config_hash}
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div
-        data-testid="blotter-summary"
-        style={{
-          padding: "6px 10px",
-          fontFamily: "var(--font-mono)",
-          fontSize: 12,
-          display: "flex",
-          gap: 16,
-          flexWrap: "wrap",
-          borderBottom: "1px solid var(--grid)",
-        }}
-      >
-        <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
-        <span>
-          {t(lang, "blotter.ordersN")}: {summary.n}
-        </span>
-        <span>
-          {t(lang, "blotter.avgIs")}:{" "}
-          {summary.avgIs == null ? "—" : formatBps(summary.avgIs)}
-        </span>
-        <span>
-          {t(lang, "blotter.forecastBand")}:{" "}
-          {summary.bandLo == null || summary.bandHi == null
-            ? "—"
-            : `${formatBps(summary.bandLo)} … ${formatBps(summary.bandHi)}`}
-        </span>
-        <span>
-          {t(lang, "blotter.refusedShare")}:{" "}
-          {summary.refusedShare == null
-            ? "—"
-            : `${(summary.refusedShare * 100).toFixed(1)}%`}
-        </span>
-      </div>
+
+      {/* 1 — order grid (auto-height, capped) */}
       <div
         className="ag-theme-uc"
-        style={{
-          flex: "0 0 auto",
-          height: Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 140),
-        }}
+        style={{ flex: "0 0 auto", height: gridH, overflow: "hidden" }}
+        data-testid="blotter-grid"
       >
         <AgGridReact<OrderRow>
           theme={theme}
@@ -326,24 +302,83 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
         />
       </div>
+
+      {/* 2 — summary + IS chart side by side ≤ 260px */}
       <div
-        className="uc-chart-host"
-        data-testid="blotter-is-chart"
-        style={{ flex: "1 1 220px", minHeight: 0 }}
+        style={{
+          display: "flex",
+          gap: 8,
+          flex: "0 0 auto",
+          height: 260,
+          maxHeight: 260,
+          minHeight: 180,
+          overflow: "hidden",
+          borderTop: "1px solid var(--grid)",
+          borderBottom: "1px solid var(--grid)",
+        }}
       >
-        <ChartFrame
-          lang={lang}
-          title={t(lang, "blotter.isVsForecast")}
-          option={isChartOpt}
-          fill
-          exportName="blotter-is-forecast"
-        />
+        <div
+          data-testid="blotter-summary"
+          style={{
+            flex: "0 0 240px",
+            padding: "8px 10px",
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            overflow: "hidden",
+            borderRight: "1px solid var(--grid)",
+          }}
+        >
+          <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
+          <span>
+            {t(lang, "blotter.ordersN")}: {summary.n}
+          </span>
+          <span>
+            {t(lang, "blotter.avgIs")}:{" "}
+            {summary.avgIs == null ? "—" : formatBps(summary.avgIs)}
+          </span>
+          <span>
+            {t(lang, "blotter.forecastBand")}:{" "}
+            {summary.bandLo == null || summary.bandHi == null
+              ? "—"
+              : `${formatBps(summary.bandLo)} … ${formatBps(summary.bandHi)}`}
+          </span>
+          <span>
+            {t(lang, "blotter.refusedShare")}:{" "}
+            {summary.refusedShare == null
+              ? "—"
+              : `${(summary.refusedShare * 100).toFixed(1)}%`}
+          </span>
+        </div>
+        <div
+          className="uc-chart-host"
+          data-testid="blotter-is-chart"
+          style={{ flex: 1, minWidth: 0, minHeight: 0, height: "100%", overflow: "hidden" }}
+        >
+          <ChartFrame
+            lang={lang}
+            title={t(lang, "blotter.isVsForecast")}
+            option={isChartOpt}
+            fill
+            exportName="blotter-is-forecast"
+          />
+        </div>
       </div>
+
+      {/* 3 — OrderDetail fills remaining; fills chart ≥ 300px */}
       {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {id && !fillsQ.isLoading ? (
         <div
           className="uc-panel-grow"
-          style={{ flex: "1 1 220px", minHeight: 0, overflow: "hidden" }}
+          style={{
+            flex: "1 1 300px",
+            minHeight: 300,
+            overflow: "hidden",
+            display: "flex",
+            flexDirection: "column",
+          }}
         >
           <OrderDetail
             lang={lang}

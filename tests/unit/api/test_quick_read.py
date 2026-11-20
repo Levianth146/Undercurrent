@@ -145,7 +145,12 @@ def test_order_detail_inside_band() -> None:
     assert "8.50" in out["vi"]
     assert "trong" in out["vi"]
     assert "inside" in out["en"]
-    assert "Open-loop" in out["caveat_vi"] and "Open-loop" in out["caveat_en"]
+    assert "open-loop" in out["caveat_vi"].lower()
+    assert "tác động vĩnh viễn" in out["caveat_vi"]
+    assert "Open-loop" in out["caveat_en"]
+    assert "permanent impact" in out["caveat_en"]
+    # vi caveat must not carry raw English TCA note
+    assert "square-root forecast" not in out["caveat_vi"]
 
 
 def test_order_detail_no_tca() -> None:

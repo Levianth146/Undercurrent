@@ -186,6 +186,13 @@ body,
 .uc-quick-read .uc-caveat {
   color: var(--warn);
   margin-left: 4px;
+  text-decoration: none;
+}
+
+.uc-quick-read .uc-qr-num,
+.uc-quick-read .uc-caveat .uc-qr-num {
+  text-decoration: none;
+  font-style: normal;
 }
 
 .uc-status-bar {

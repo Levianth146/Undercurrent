@@ -353,7 +353,16 @@ def order_detail_quick_read(
             lo, hi = float(band[0]), float(band[1])
         except (TypeError, ValueError):
             lo = hi = None
-    note = str(tca.get("open_loop_bias_note") or "")
+    # Prefer localized open-loop copy (never paste English TCA note into vi).
+    note_vi = (
+        "Mô phỏng open-loop: IS thực hiện thiếu tác động vĩnh viễn nên thường "
+        "thấp hơn dự báo căn bậc hai; chỉ có phản hồi qua việc tiêu hao sổ ảo."
+    )
+    note_en = (
+        "Open-loop simulation: realized IS lacks permanent impact so it is usually "
+        "below the square-root forecast; the only feedback is virtual-book depletion."
+    )
+    has_note = bool(tca.get("open_loop_bias_note"))
     cav_vi = cav_en = ""
     if is_bps is None:
         vi = "Chưa có TCA thực hiện."
@@ -376,8 +385,7 @@ def order_detail_quick_read(
         if not inside:
             cav_vi = "IS ngoài dải dự báo."
             cav_en = "IS outside forecast band."
-    if note:
-        # Open-loop is informational caveat
-        cav_vi = (cav_vi + " " + note).strip()
-        cav_en = (cav_en + " " + note).strip()
+    if has_note:
+        cav_vi = (cav_vi + " " + note_vi).strip()
+        cav_en = (cav_en + " " + note_en).strip()
     return {"vi": vi, "en": en, "caveat_vi": cav_vi, "caveat_en": cav_en}
