@@ -617,6 +617,11 @@ def replace_book_events_for_config(
     payload = []
     for r in rows:
         details = r.get("details")
+        if isinstance(details, str):
+            try:
+                details = json.loads(details)
+            except json.JSONDecodeError:
+                pass
         payload.append(
             {
                 "ts": r["ts"],
@@ -625,11 +630,8 @@ def replace_book_events_for_config(
                 "side": r.get("side"),
                 "price": r.get("price"),
                 "qty": r.get("qty"),
-                "details": (
-                    json.dumps(details)
-                    if details is not None and not isinstance(details, str)
-                    else details
-                ),
+                # Keep as dict for COPY; serialize only on SQL INSERT fallback
+                "details": details,
                 "session_date": r.get("session_date", session_date),
                 "config_hash": r.get("config_hash", config_hash),
                 "run_id": r.get("run_id", run_id),
@@ -651,7 +653,20 @@ def replace_book_events_for_config(
             )
             """
         )
-        return conn.execute(sql, payload).rowcount or 0
+        fallback = []
+        for row in payload:
+            det = row["details"]
+            fallback.append(
+                {
+                    **row,
+                    "details": (
+                        json.dumps(det)
+                        if det is not None and not isinstance(det, str)
+                        else det
+                    ),
+                }
+            )
+        return conn.execute(sql, fallback).rowcount or 0
 
 
 def replace_alerts_for_config(

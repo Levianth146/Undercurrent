@@ -189,6 +189,9 @@ class SymbolBState:
     pulls: list[tuple[int, PullEvent]] = field(default_factory=list)
     exec_at_wall: dict[tuple[BookSide, float], int] = field(default_factory=dict)
     pending_pulls: list[_PendingPull] = field(default_factory=list)
+    # Latch: once a PULL is emitted for (side, price, wall.t0), do not re-emit
+    # until a new wall arms (new t0) at that level.
+    emitted_pull_keys: set[tuple[BookSide, float, datetime]] = field(default_factory=set)
     stale_book_n: int = 0
     virtual_book: VirtualBookState = field(default_factory=VirtualBookState)
     cr_history_bid: list[float] = field(default_factory=list)
@@ -482,6 +485,10 @@ class BookIntegrityModule:
         ts: datetime,
         bronze_refs: list[dict[str, Any]],
     ) -> None:
+        latch_key = (pull.side, float(pull.price), pull.t0)
+        if latch_key in st.emitted_pull_keys:
+            return
+        st.emitted_pull_keys.add(latch_key)
         eid = self._alloc_event()
         st.pulls.append((eid, pull))
         if pull.side is BookSide.BID:
@@ -496,6 +503,7 @@ class BookIntegrityModule:
             "t0": pull.t0.isoformat(),
             "t1": pull.t1.isoformat(),
             "net_cancel": pull.cancel_sum,
+            "wall_qty_t0": pull.qty,
             "bronze_refs": list(bronze_refs),
         }
         if st.walls is not None and st.walls.level_size_warmup:
@@ -672,7 +680,12 @@ class BookIntegrityModule:
                 pending_keys = {(pp.wall.side, pp.wall.price) for pp in st.pending_pulls}
                 for wall in st.walls.armed_walls():
                     key = (wall.side, wall.price)
-                    if ts <= wall.t0 or key in pending_keys:
+                    latch_key = (wall.side, float(wall.price), wall.t0)
+                    if (
+                        ts <= wall.t0
+                        or key in pending_keys
+                        or latch_key in st.emitted_pull_keys
+                    ):
                         continue
                     q_t1 = level_qty_in_window(snap, side=wall.side, price=wall.price)
                     if q_t1 is None:

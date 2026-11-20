@@ -343,8 +343,18 @@ def book_day(
         params,
     ).mappings().all()
 
+    def _unwrap_details(row: dict[str, Any]) -> dict[str, Any]:
+        det = row.get("details")
+        if isinstance(det, str):
+            try:
+                parsed = json.loads(det)
+                row = {**row, "details": parsed}
+            except json.JSONDecodeError:
+                pass
+        return row
+
     out: dict[str, Any] = {
-        "events": [dict(e) for e in events],
+        "events": [_unwrap_details(dict(e)) for e in events],
         "kind_counts": kind_counts,
         "STALE_BOOK_totals": stale_total,
         "at": at,

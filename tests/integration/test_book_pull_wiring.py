@@ -128,6 +128,20 @@ def test_pull_fires_when_armed_wall_cancelled_with_approach() -> None:
     assert d["net_cancel"] >= 800
     assert any(r.get("file") == "neo_test.jsonl.zst" for r in d["bronze_refs"])
 
+    # Residual level stays thin for many frames — must NOT re-emit same wall.t0
+    for i in range(12):
+        _feed(
+            mod,
+            confirmed,
+            ts=t0 + timedelta(seconds=6 + i),
+            cum=1000,
+            last=21150.0,
+            seq=7 + i,
+        )
+    mod.flush_lookahead()
+    pulls2 = [e for e in mod.events if e.get("kind") == "PULL"]
+    assert len(pulls2) == 1, f"PULL latch failed: {len(pulls2)} events"
+
 
 def test_wall_consumed_by_trades_is_not_a_pull() -> None:
     """Wall removed by §B5 exec (Δvol), not net cancel → must NOT emit PULL."""

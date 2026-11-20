@@ -212,13 +212,26 @@ def render_markdown(
                     f"{d.get('why_bid')} | {d.get('why_ask')} | {d.get('stale_book', 0)} |"
                 )
     else:
-        lines.append("| event_id | Mã | Side | t0 | qty_vnd | dist_before | dist_after |")
-        lines.append("|---|---|---|---|---|---|---|")
+        lines.append(
+            "| event_id | Mã | Side | t0 | wall at t0 | pulled (net) | qty_vnd | "
+            "dist_before | dist_after |"
+        )
+        lines.append("|---|---|---|---|---|---|---|---|---|")
         for p in pulls:
             det = p.get("details") or {}
+            if isinstance(det, str):
+                import json
+
+                try:
+                    det = json.loads(det)
+                except json.JSONDecodeError:
+                    det = {}
+            wall_qty = det.get("wall_qty_t0", p.get("qty"))
+            net_c = det.get("net_cancel")
             lines.append(
                 f"| {p.get('event_id')} | {p.get('symbol')} | {p.get('side')} | "
-                f"{det.get('t0', p.get('ts'))} | {det.get('qty_vnd')} | "
+                f"{det.get('t0', p.get('ts'))} | {wall_qty} | {net_c} | "
+                f"{det.get('qty_vnd')} | "
                 f"{det.get('distance_ticks_before')} | {det.get('distance_ticks_after')} |"
             )
     if pull_diagnostics:

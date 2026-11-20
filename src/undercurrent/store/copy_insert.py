@@ -717,8 +717,13 @@ def copy_book_events(conn: Connection, rows: Sequence[dict[str, Any]]) -> int:
     tuples = []
     for r in rows:
         details = r.get("details")
-        if details is not None and not isinstance(details, str):
-            details = _json.dumps(details)
+        # Binary COPY jsonb: pass a Python dict/list. A JSON *string* is stored
+        # as a jsonb string (double-encoded). Parse dumps back to object.
+        if isinstance(details, str):
+            try:
+                details = _json.loads(details)
+            except _json.JSONDecodeError:
+                details = {"raw": details}
         tuples.append(
             (
                 r["ts"],
