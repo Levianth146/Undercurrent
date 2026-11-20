@@ -87,6 +87,8 @@
   "col.qty": "KL",
   "col.qtyTaken": "KL lấy",
   "col.qtyVis": "KL hiện",
+  "col.wallQtyT0": "Wall tại t0",
+  "col.netCancel": "Kéo (net)",
   "col.cumPct": "% tích lũy",
   "col.level": "Mức",
   "col.distance": "Khoảng",

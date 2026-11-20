@@ -87,6 +87,8 @@
   "col.qty": "Qty",
   "col.qtyTaken": "Qty taken",
   "col.qtyVis": "Qty visible",
+  "col.wallQtyT0": "Wall at t0",
+  "col.netCancel": "Pulled (net)",
   "col.cumPct": "Cum %",
   "col.level": "Level",
   "col.distance": "Distance",

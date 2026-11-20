@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
@@ -32,6 +32,15 @@ export function BookPanel({
   const [eventId, setEventId] = useState<number | null>(null);
   const [eventTs, setEventTs] = useState<string | null>(null);
   const [wholeDay, setWholeDay] = useState(false);
+  // E2E / deep-link: window.dispatchEvent(new CustomEvent('uc:open-book-event', {detail:{eventId}}))
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<{ eventId?: number }>).detail?.eventId;
+      if (id != null && Number.isFinite(Number(id))) setEventId(Number(id));
+    };
+    window.addEventListener("uc:open-book-event", onOpen);
+    return () => window.removeEventListener("uc:open-book-event", onOpen);
+  }, []);
   const day = useQuery({
     queryKey: ["book", date, slot, wholeDay, refreshKey],
     queryFn: () =>
@@ -89,6 +98,13 @@ export function BookPanel({
   const eventCols = useMemo<ColDef[]>(
     () => [
       {
+        field: "event_id",
+        headerName: "ID",
+        width: 70,
+        cellClass: "uc-num",
+        type: "rightAligned",
+      },
+      {
         field: "ts",
         headerName: t(lang, "col.time"),
         width: 90,
@@ -109,10 +125,26 @@ export function BookPanel({
       },
       {
         field: "qty",
-        headerName: t(lang, "col.qty"),
-        width: 80,
+        headerName: t(lang, "col.wallQtyT0"),
+        width: 100,
         type: "rightAligned",
         cellClass: "uc-num",
+        valueGetter: (p) => {
+          const det = (p.data?.details || {}) as Record<string, unknown>;
+          return det.wall_qty_t0 ?? p.data?.qty;
+        },
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
+      },
+      {
+        colId: "net_cancel",
+        headerName: t(lang, "col.netCancel"),
+        width: 100,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueGetter: (p) => {
+          const det = (p.data?.details || {}) as Record<string, unknown>;
+          return det.net_cancel ?? null;
+        },
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
       {

@@ -18,12 +18,24 @@ function isThrObj(v: unknown): v is ThrObj {
   return !!v && typeof v === "object" && ("warn" in v || "reject" in v);
 }
 
+function boolWord(v: boolean, lang: Lang): string {
+  if (lang === "en") return v ? "Yes" : "No";
+  return v ? "Có" : "Không";
+}
+
 function fmtScalar(name: string, v: unknown, lang: Lang): string {
   if (v === null || v === undefined || v === "") return "—";
-  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "boolean") return boolWord(v, lang);
   if (Array.isArray(v)) {
     if (v.length === 0) return "—";
     return v.map((x) => String(x)).join(", ");
+  }
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (s.toLowerCase() === "none allowed") {
+      return lang === "en" ? "none allowed" : "không cho phép";
+    }
+    return s;
   }
   const n = typeof v === "number" ? v : Number(v);
   if (!Number.isFinite(n)) return String(v);
@@ -55,8 +67,14 @@ export function formatThreshold(
   lang: Lang,
 ): string {
   if (threshold === null || threshold === undefined || threshold === "") return "—";
-  if (typeof threshold === "boolean") return threshold ? "true" : "false";
-  if (typeof threshold === "string") return threshold;
+  if (typeof threshold === "boolean") return boolWord(threshold, lang);
+  if (typeof threshold === "string") {
+    const s = threshold.trim();
+    if (s.toLowerCase() === "none allowed") {
+      return lang === "en" ? "none allowed" : "không cho phép";
+    }
+    return s;
+  }
   if (isThrObj(threshold)) {
     const w = threshold.warn;
     const r = threshold.reject;

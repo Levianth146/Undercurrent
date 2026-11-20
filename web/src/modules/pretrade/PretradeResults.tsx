@@ -187,7 +187,15 @@ export function PretradeResults({
         />
       </div>
       <strong style={{ display: "block", marginTop: 8 }}>{t(lang, "pretrade.checks")}</strong>
-      <div className="ag-theme-uc" style={{ height: 220, marginTop: 4 }} data-testid="pretrade-checks">
+      <div
+        className="ag-theme-uc"
+        style={{
+          // Auto-height: show every gate row (incl. portfolio POST_TRADE_* / LIQUIDITY_DAYS)
+          height: Math.max(120, 24 + 22 * Math.max(checkRows.length, 1) + 4),
+          marginTop: 4,
+        }}
+        data-testid="pretrade-checks"
+      >
         <AgGridReact
           theme={theme}
           rowData={checkRows}
@@ -196,6 +204,7 @@ export function PretradeResults({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
+          domLayout="normal"
         />
       </div>
       <button

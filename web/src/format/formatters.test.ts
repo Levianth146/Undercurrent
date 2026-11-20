@@ -20,8 +20,10 @@ describe("locale formatters", () => {
     expect(formatPct(0.1861, "en", { asFraction: true })).toBe("18.61%");
   });
 
-  it("formats check measured/threshold without booleans", () => {
-    expect(formatMeasured("SELF_CROSS", false, "vi")).toBe("false");
+  it("formats check measured/threshold without raw tokens", () => {
+    expect(formatMeasured("SELF_CROSS", false, "vi")).toBe("Không");
+    expect(formatMeasured("SELF_CROSS", true, "en")).toBe("Yes");
+    expect(formatThreshold("DATA_QUALITY", "none allowed", "vi")).toBe("không cho phép");
     expect(formatMeasured("ORDER_NOTIONAL_MAX", 10_000_000_000, "vi")).toBe("10.000.000.000");
     expect(formatThreshold("ORDER_NOTIONAL_MAX", { warn: 5e9, reject: 2e10 }, "vi")).toContain(
       "5.000.000.000",

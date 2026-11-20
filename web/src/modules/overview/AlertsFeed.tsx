@@ -12,7 +12,7 @@ import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
-type AlertRow = {
+export type AlertRow = {
   ts?: string;
   symbol?: string;
   module?: string;
@@ -22,6 +22,12 @@ type AlertRow = {
   value?: number | string | null;
   threshold?: number | string | null;
   kind?: string;
+};
+
+type RankRow = {
+  symbol?: string;
+  class?: string;
+  open_alerts?: AlertRow[];
 };
 
 const B_KEEP = new Set(["PULL", "WALL"]);
@@ -39,6 +45,62 @@ function fmtVs(v: unknown, th: unknown, lang: Lang): string {
   return `${fmtOne(v)} / ${fmtOne(th)}`;
 }
 
+/** Normalize foreign GET payload: API returns a ranking list, or `{ranking|rows}`. */
+export function rankingFromForeignData(data: unknown): RankRow[] {
+  if (Array.isArray(data)) return data as RankRow[];
+  if (data && typeof data === "object") {
+    const o = data as { ranking?: RankRow[]; rows?: RankRow[] };
+    return o.ranking || o.rows || [];
+  }
+  return [];
+}
+
+/** Build Overview alert rows from foreign ranking + book PULL/WALL alerts. */
+export function buildOverviewAlerts(
+  foreignData: unknown,
+  bookData: { alerts?: AlertRow[]; ranking?: AlertRow[] } | null | undefined,
+): AlertRow[] {
+  const rows: AlertRow[] = [];
+  for (const r of rankingFromForeignData(foreignData)) {
+    for (const a of r.open_alerts || []) {
+      rows.push({
+        ...a,
+        symbol: r.symbol,
+        class: a.alert_type || a.class || r.class,
+        module: "A",
+        severity: a.severity || "INFO",
+      });
+    }
+  }
+  if (bookData?.alerts?.length) {
+    for (const a of bookData.alerts) {
+      const typ = String(a.alert_type || a.class || a.kind || "").toUpperCase();
+      if (B_KEEP.has(typ)) {
+        rows.push({ ...a, module: "B", class: typ, alert_type: typ });
+      }
+    }
+  }
+  if (bookData?.ranking?.length) {
+    for (const r of bookData.ranking) {
+      const typ = String(r.alert_type || r.class || r.kind || "").toUpperCase();
+      if (B_KEEP.has(typ)) {
+        rows.push({
+          ...r,
+          module: "B",
+          class: typ,
+          alert_type: typ,
+          severity: r.severity || "WARN",
+        });
+      }
+    }
+  }
+  return rows.sort((a, b) => {
+    const ta = a.ts ? Date.parse(a.ts) : 0;
+    const tb = b.ts ? Date.parse(b.ts) : 0;
+    return tb - ta;
+  });
+}
+
 export function AlertsFeed({
   lang,
   date,
@@ -54,75 +116,17 @@ export function AlertsFeed({
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const foreign = useQuery({
     queryKey: ["foreign-alerts", date, slot, refreshKey],
-    queryFn: () =>
-      apiGet<{
-        alerts?: AlertRow[];
-        ranking?: { symbol?: string; open_alerts?: AlertRow[]; class?: string }[];
-      }>(`/foreign/${date}?at=${encodeURIComponent(slot)}`),
+    queryFn: () => apiGet<unknown>(`/foreign/${date}?at=${encodeURIComponent(slot)}`),
   });
   const book = useQuery({
     queryKey: ["book-alerts", date, slot, refreshKey],
     queryFn: () =>
-      apiGet<{ alerts?: AlertRow[]; events?: AlertRow[]; ranking?: AlertRow[] }>(
+      apiGet<{ alerts?: AlertRow[]; ranking?: AlertRow[] }>(
         `/book/${date}?at=${encodeURIComponent(slot)}`,
       ),
   });
 
-  const rows: AlertRow[] = [];
-  const fdata = foreign.data?.body.data;
-  if (fdata?.ranking) {
-    for (const r of fdata.ranking) {
-      for (const a of r.open_alerts || []) {
-        rows.push({
-          ...a,
-          symbol: r.symbol,
-          class: a.alert_type || a.class || r.class,
-          module: "A",
-          severity: a.severity || "INFO",
-        });
-      }
-    }
-  }
-  if (fdata?.alerts?.length) {
-    for (const a of fdata.alerts) {
-      rows.push({ ...a, module: a.module || "A" });
-    }
-  }
-  const bdata = book.data?.body.data;
-  // B: PULL / WALL only (never SWEEP book events)
-  if (bdata?.alerts?.length) {
-    for (const a of bdata.alerts) {
-      const typ = String(a.alert_type || a.class || a.kind || "").toUpperCase();
-      if (B_KEEP.has(typ)) {
-        rows.push({ ...a, module: "B", class: typ, alert_type: typ });
-      }
-    }
-  }
-  if (bdata?.ranking?.length) {
-    for (const r of bdata.ranking) {
-      const typ = String(r.alert_type || r.class || r.kind || "").toUpperCase();
-      if (B_KEEP.has(typ) || typ === "LIQUIDITY_TRAP") {
-        // ranking may surface traps; still exclude SWEEP
-        if (typ === "SWEEP") continue;
-        if (B_KEEP.has(typ)) {
-          rows.push({
-            ...r,
-            module: "B",
-            class: typ,
-            alert_type: typ,
-            severity: r.severity || "WARN",
-          });
-        }
-      }
-    }
-  }
-
-  const sorted = [...rows].sort((a, b) => {
-    const ta = a.ts ? Date.parse(a.ts) : 0;
-    const tb = b.ts ? Date.parse(b.ts) : 0;
-    return tb - ta;
-  });
-
+  const sorted = buildOverviewAlerts(foreign.data?.body.data, book.data?.body.data);
   const filtered =
     severity === "all"
       ? sorted
