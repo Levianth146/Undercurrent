@@ -7,6 +7,7 @@ import { loadPrefs } from "./state/prefs";
 import "./theme/fonts.css";
 import "./theme/tokens.css";
 import "./theme/ag-grid-uc.css";
+import "./theme/layout.css";
 
 const prefs = loadPrefs();
 applyTheme(prefs.theme);

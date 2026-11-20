@@ -4,7 +4,6 @@ import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
 import { gridLocaleText, severityLabel } from "../../i18n/labels";
@@ -151,8 +150,10 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     [lang],
   );
 
+  const quickRead = (d?.quick_read as { vi?: string; en?: string } | undefined) || null;
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="uc-panel-stack">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "blotter.title")}
@@ -176,9 +177,14 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       </div>
       {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {id && !fillsQ.isLoading ? (
-        <OrderDetail lang={lang} fills={fills} tca={tcaRaw} pretrade={pretradeRaw} />
+        <OrderDetail
+          lang={lang}
+          fills={fills}
+          tca={tcaRaw}
+          pretrade={pretradeRaw}
+          quickRead={quickRead}
+        />
       ) : null}
-      <DisclaimerFooter lang={lang} />
     </div>
   );
 }

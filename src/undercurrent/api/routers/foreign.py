@@ -30,8 +30,13 @@ def foreign_ranking(
         raise_duplicate_http(exc)
         raise
     if resolved.quality == "NO_DATA" or not resolved.run_id:
+        from undercurrent.api.quick_read import foreign_quick_read
+
         return wrap(
-            [],
+            {
+                "ranking": [],
+                "quick_read": foreign_quick_read([], quality="NO_DATA"),
+            },
             data_as_of=None,
             mode=resolved.mode,
             source="NEO",
@@ -46,8 +51,15 @@ def foreign_ranking(
         at_minute=at,
         limit=limit,
     )
-    # open_alerts.ts → +07 strings
-    data = normalize_tree(rows)
+    from undercurrent.api.quick_read import foreign_quick_read
+
+    # open_alerts.ts → +07 strings; wrap list as object so quick_read can attach
+    qr = foreign_quick_read(
+        list(rows),
+        quality=resolved.quality,
+        dq_flags=resolved.dq_flags,
+    )
+    data = normalize_tree({"ranking": rows, "quick_read": qr})
     return wrap(
         data,
         data_as_of=as_of,

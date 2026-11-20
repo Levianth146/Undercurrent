@@ -24,37 +24,10 @@ export function DockHost({
 }) {
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-      <div
-        style={{
-          display: "flex",
-          height: 22,
-          borderBottom: "1px solid var(--grid)",
-          background: "var(--panel)",
-        }}
-        data-testid="dock-tabs"
-      >
+      <div className="uc-dock-tabs" data-testid="dock-tabs">
         {open.map((id) => (
-          <div
-            key={id}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              borderRight: "1px solid var(--grid)",
-              borderBottom: active === id ? `2px solid var(--accent)` : "2px solid transparent",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => onFocus(id)}
-              data-testid={`dock-tab-${id}`}
-              style={{
-                border: "none",
-                background: "transparent",
-                color: active === id ? "var(--accent)" : "var(--muted)",
-                cursor: "pointer",
-                height: 22,
-              }}
-            >
+          <div key={id} className="uc-dock-tab" data-active={active === id ? "1" : "0"}>
+            <button type="button" onClick={() => onFocus(id)} data-testid={`dock-tab-${id}`}>
               {t(lang, navKey(id))}
             </button>
             {open.length > 1 ? (
@@ -67,6 +40,7 @@ export function DockHost({
                   background: "transparent",
                   color: "var(--muted)",
                   width: 18,
+                  cursor: "pointer",
                 }}
               >
                 ×
@@ -75,7 +49,7 @@ export function DockHost({
           </div>
         ))}
       </div>
-      <div style={{ flex: 1, display: "flex", minHeight: 0, background: "var(--bg)" }}>
+      <div style={{ flex: 1, display: "flex", minHeight: 0, background: "var(--bg)", gap: 0 }}>
         {open.map((id, i) => (
           <div
             key={id}

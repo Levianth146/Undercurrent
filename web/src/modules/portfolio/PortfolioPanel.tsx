@@ -4,7 +4,6 @@ import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
@@ -139,7 +138,6 @@ export function PortfolioPanel({
           rowHeight={22}
         />
       </div>
-      <DisclaimerFooter lang={lang} />
-    </div>
+</div>
   );
 }

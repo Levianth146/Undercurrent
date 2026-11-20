@@ -34,8 +34,12 @@ def book_day(
         raise_duplicate_http(exc)
         raise
     if resolved.quality == "NO_DATA":
+        from undercurrent.api.quick_read import book_quick_read
+
+        empty = {"at": at, "ranking": [], "events": [], "STALE_BOOK_totals": 0}
+        empty["quick_read"] = book_quick_read(empty, quality="NO_DATA")
         return wrap(
-            {"at": at, "ranking": [], "events": [], "STALE_BOOK_totals": 0},
+            empty,
             data_as_of=None,
             mode=resolved.mode,
             source="NEO",
@@ -51,8 +55,13 @@ def book_day(
         at=at,
         whole_day=whole_day,
     )
+    from undercurrent.api.quick_read import book_quick_read
+
     events = payload.get("events") or []
     last_ts = events[-1]["ts"] if events else None
+    payload["quick_read"] = book_quick_read(
+        payload, quality=resolved.quality, dq_flags=resolved.dq_flags
+    )
     return wrap(
         normalize_tree(payload),
         data_as_of=last_ts,

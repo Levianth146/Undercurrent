@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiPost, ApiError } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
+import { QuickRead } from "../../components/QuickRead";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { canSimSubmit } from "./submitGate";
@@ -9,7 +9,6 @@ import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
 
 function defaultAsOf(date: string, slot: string): string {
-  // Slot is HH:MM; default to second precision for shared context
   return `${date}T${slot}:00+07:00`;
 }
 
@@ -25,13 +24,14 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     portfolio: "sim_default",
     asOf: defaultAsOf(date, slot),
   }));
-  const [result, setResult] = useState<PretradeOut | null>(null);
+  const [result, setResult] = useState<(PretradeOut & { quick_read?: { vi?: string; en?: string } }) | null>(
+    null,
+  );
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [env, setEnv] = useState<{ quality?: string; run_id?: string; hash?: string }>({});
   const defaultAsOfRef = useRef(defaultAsOf(date, slot));
 
-  // Sync as_of from shared context only while ticket still holds the prior default
   useEffect(() => {
     const nextDefault = defaultAsOf(date, slot);
     const prevDefault = defaultAsOfRef.current;
@@ -53,7 +53,9 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       if (ticket.useQty) body.quantity = Number(ticket.qty);
       else body.notional = ticket.notional;
       if (ticket.limit) body.limit = ticket.limit;
-      const { body: envBody } = await apiPost<PretradeOut>("/pretrade", body);
+      const { body: envBody } = await apiPost<
+        PretradeOut & { quick_read?: { vi?: string; en?: string } }
+      >("/pretrade", body);
       setResult(envBody.data);
       setEnv({
         quality: envBody.quality,
@@ -91,7 +93,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="uc-panel-stack">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.pretrade")}
@@ -101,9 +103,16 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         runId={env.run_id}
         configHash={env.hash}
       />
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <QuickRead lang={lang} payload={result?.quick_read} />
+      <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12 }}>
         <div style={{ borderRight: "1px solid var(--grid)" }}>
-          <PretradeForm lang={lang} ticket={ticket} onChange={setTicket} onRun={() => void runPretrade()} busy={busy} />
+          <PretradeForm
+            lang={lang}
+            ticket={ticket}
+            onChange={setTicket}
+            onRun={() => void runPretrade()}
+            busy={busy}
+          />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
@@ -114,7 +123,6 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           )}
         </div>
       </div>
-      <DisclaimerFooter lang={lang} />
     </div>
   );
 }

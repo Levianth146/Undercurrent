@@ -1,17 +1,22 @@
 import { useMemo } from "react";
-import ReactECharts from "echarts-for-react";
+import { connect } from "echarts";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
 import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
 import { formatPrice } from "../../format/price";
+import { QuickRead } from "../../components/QuickRead";
+import { ChartFrame } from "../../components/ChartFrame";
+import { monoTooltip, timeDataZoom } from "../../charts/ucChart";
 import {
   buildOrderDetailModel,
   type FillRow,
   type PretradeBlob,
   type TcaBlob,
 } from "./orderDetailModel";
+
+connect("blotter-module");
 
 function cssVar(name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
@@ -24,11 +29,13 @@ export function OrderDetail({
   fills,
   tca,
   pretrade,
+  quickRead,
 }: {
   lang: Lang;
   fills: FillRow[];
   tca?: TcaBlob;
   pretrade?: PretradeBlob;
+  quickRead?: { vi?: string; en?: string } | null;
 }) {
   const model = useMemo(
     () => buildOrderDetailModel(fills, tca, pretrade),
@@ -45,6 +52,7 @@ export function OrderDetail({
       muted: cssVar("--muted", "#5d6670"),
       accent: cssVar("--accent", "#1f5f99"),
       up: cssVar("--up", "#3fa66b"),
+      down: cssVar("--down", "#d0524b"),
       warn: cssVar("--warn", "#c9a227"),
       grid: cssVar("--grid", "#c9ced4"),
     }),
@@ -54,7 +62,6 @@ export function OrderDetail({
   const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
   const lastCumTs = lastCum?.[0] ?? null;
 
-  // Series colours: bars=accent, cum=up (green), fill px=muted-blue distinct from cum.
   const colorFill = colors.accent;
   const colorCum = colors.up;
   const colorPx = colors.muted;
@@ -64,8 +71,9 @@ export function OrderDetail({
       backgroundColor: "transparent",
       animation: false,
       color: [colorFill, colorCum, colorPx],
-      grid: { left: 56, right: 64, top: 40, bottom: 36 },
-      tooltip: { trigger: "axis" },
+      grid: { left: 56, right: 64, top: 40, bottom: 52 },
+      tooltip: monoTooltip(colors),
+      dataZoom: timeDataZoom(),
       legend: {
         data: [
           { name: legendFill, itemStyle: { color: colorFill } },
@@ -183,14 +191,15 @@ export function OrderDetail({
 
   return (
     <div
-      style={{ padding: 8 }}
+      style={{ padding: 8, display: "flex", flexDirection: "column", gap: 12 }}
       data-testid="order-detail"
       data-fills-n={fills.length}
       data-cum-last={lastCumQty}
       data-cum-ts={lastCumTs ?? ""}
     >
-      <div style={{ color: "var(--muted)", marginBottom: 6 }}>{t(lang, "bias.note")}</div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+      <QuickRead lang={lang} payload={quickRead} />
+      <div style={{ color: "var(--muted)" }}>{t(lang, "bias.note")}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <div>
           <div>{t(lang, "blotter.is")}</div>
           <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.is_bps)}</div>
@@ -224,16 +233,17 @@ export function OrderDetail({
           <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.realized_bps)}</div>
         </div>
       </div>
-      <strong>{legendFill}</strong>
-      <ReactECharts
+      <ChartFrame
         key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
-        style={{ height: 240 }}
-        notMerge
-        lazyUpdate={false}
+        lang={lang}
+        title={legendFill}
         option={option}
+        height={240}
+        group="blotter-module"
+        exportName="order-fills"
       />
       <div
-        style={{ fontFamily: "var(--font-mono)", fontSize: 11, marginTop: 4 }}
+        style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}
         data-testid="order-cum-qty"
       >
         Σ qty {formatQty(lastCumQty, lang)}

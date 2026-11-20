@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
@@ -105,7 +104,6 @@ export function BatchEvalPanel({
           ) : null}
         </div>
       ) : null}
-      <DisclaimerFooter lang={lang} />
-    </div>
+</div>
   );
 }

@@ -41,7 +41,13 @@ async def test_foreign_ranking_matches_report_generator(api_client) -> None:
     body = r.json()
     assert body["data_as_of"] is not None
     assert "+07:00" in body["data_as_of"]
-    got = body["data"]
+    data = body["data"]
+    # F009 round 6: envelope is {ranking, quick_read}
+    assert isinstance(data, dict), data
+    got = data.get("ranking") or []
+    qr = data.get("quick_read") or {}
+    assert isinstance(qr, dict)
+    assert qr.get("vi") and qr.get("en")
     assert len(got) == len(expected)
     for i, (g, e) in enumerate(zip(got, expected, strict=True)):
         assert g["rank"] == e["rank"] == i + 1

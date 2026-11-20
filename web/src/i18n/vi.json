@@ -203,5 +203,14 @@
   "reason.POST_TRADE_WEIGHT": "Trọng số sau giao dịch",
   "reason.POST_TRADE_HHI": "HHI sau giao dịch",
   "reason.POST_TRADE_TOP3": "Top-3 sau giao dịch",
-  "reason.LIQUIDITY_DAYS": "Ngày thanh khoản sau giao dịch"
+  "reason.LIQUIDITY_DAYS": "Ngày thanh khoản sau giao dịch",
+  "nav.group.monitor": "Theo dõi",
+  "nav.group.execution": "Giao dịch",
+  "nav.group.risk": "Rủi ro",
+  "nav.group.docs": "Tài liệu",
+  "quickRead.title": "Đọc nhanh",
+  "chart.exportPng": "Xuất PNG",
+  "market.breadth": "Độ rộng",
+  "market.unchanged": "Không đổi",
+  "market.basis": "Basis"
 }

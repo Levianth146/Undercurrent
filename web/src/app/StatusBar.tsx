@@ -140,6 +140,13 @@ export function StatusBar({
       <Chip label={t(lang, "status.hash")} value={hash8} title={data?.engine_config_hash || undefined} />
       <Chip label={t(lang, "status.lastRefresh")} value={refreshed} />
       <span style={{ marginLeft: "auto", fontFamily: "var(--font-mono)", flexShrink: 0 }}>{clock}</span>
+      <span
+        className="uc-status-disclaimer"
+        data-testid="status-disclaimer"
+        title={t(lang, "disclaimer.footer")}
+      >
+        {t(lang, "disclaimer.footer")}
+      </span>
     </footer>
   );
 }

@@ -203,5 +203,14 @@
   "reason.POST_TRADE_WEIGHT": "Post-trade weight",
   "reason.POST_TRADE_HHI": "Post-trade HHI",
   "reason.POST_TRADE_TOP3": "Post-trade top-3",
-  "reason.LIQUIDITY_DAYS": "Post-trade liquidity days"
+  "reason.LIQUIDITY_DAYS": "Post-trade liquidity days",
+  "nav.group.monitor": "Monitor",
+  "nav.group.execution": "Execution",
+  "nav.group.risk": "Risk",
+  "nav.group.docs": "Docs",
+  "quickRead.title": "Quick read",
+  "chart.exportPng": "Export PNG",
+  "market.breadth": "Breadth",
+  "market.unchanged": "Unch",
+  "market.basis": "Basis"
 }

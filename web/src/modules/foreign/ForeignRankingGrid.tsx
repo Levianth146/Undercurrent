@@ -2,9 +2,11 @@ import { AgGridReact } from "ag-grid-react";
 import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { useMemo } from "react";
 import { t } from "../../i18n";
-import { classLabel, gridLocaleText } from "../../i18n/labels";
+import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { MetricTip } from "../../components/MetricTip";
+import { InCellBar } from "../../components/InCellBar";
+import { SeverityTag } from "../../components/SeverityTag";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 export type ForeignRankRow = {
@@ -20,15 +22,6 @@ export type ForeignRankRow = {
   open_alerts?: unknown[];
 };
 
-function ClassCell({ lang, value }: { lang: Lang; value?: string | null }) {
-  const label = classLabel(lang, value);
-  return (
-    <span title={value || undefined} style={{ fontFamily: "var(--font-ui)" }}>
-      {label}
-    </span>
-  );
-}
-
 function FlagTags({ row }: { row: ForeignRankRow }) {
   const tags: string[] = [];
   if (row.warmup) tags.push("warmup");
@@ -37,15 +30,7 @@ function FlagTags({ row }: { row: ForeignRankRow }) {
   return (
     <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
       {tags.map((tag) => (
-        <span
-          key={tag}
-          style={{
-            borderLeft: "1px solid var(--muted)",
-            paddingLeft: 4,
-            color: "var(--muted)",
-            fontSize: 11,
-          }}
-        >
+        <span key={tag} className="uc-severity-tag stale">
           {tag}
         </span>
       ))}
@@ -63,6 +48,22 @@ export function ForeignRankingGrid({
   onSelect?: (symbol: string) => void;
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
+  const maxS = useMemo(() => {
+    let m = 1;
+    for (const r of rows) {
+      m = Math.max(m, Math.abs(Number(r.s_pos) || 0), Math.abs(Number(r.s_neg) || 0));
+    }
+    return m;
+  }, [rows]);
+  const maxZ = useMemo(() => {
+    let m = 1;
+    for (const r of rows) {
+      const z = r.abs_z ?? (r.z_a != null ? Math.abs(r.z_a) : 0);
+      m = Math.max(m, Number(z) || 0);
+    }
+    return m;
+  }, [rows]);
+
   const cols = useMemo<ColDef<ForeignRankRow>[]>(
     () => [
       {
@@ -79,36 +80,55 @@ export function ForeignRankingGrid({
         flex: 1,
         minWidth: 140,
         cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => (
-          <ClassCell lang={lang} value={p.value as string | null} />
+          <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
         ),
       },
       {
         field: "s_pos",
         headerName: t(lang, "col.sPos"),
-        width: 96,
+        width: 110,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueFormatter: (p) =>
-          p.value == null || Number.isNaN(Number(p.value)) ? "—" : Number(p.value).toFixed(2),
+        headerComponent: () => (
+          <span>
+            {t(lang, "col.sPos")}
+            <MetricTip lang={lang} tipKey="tip.sPos" />
+          </span>
+        ),
+        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
+          const v = p.value as number | null;
+          const text =
+            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+          return <InCellBar value={v} max={maxS} text={text} tone="up" />;
+        },
       },
       {
         field: "s_neg",
         headerName: t(lang, "col.sNeg"),
-        width: 96,
+        width: 110,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueFormatter: (p) =>
-          p.value == null || Number.isNaN(Number(p.value)) ? "—" : Number(p.value).toFixed(2),
+        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
+          const v = p.value as number | null;
+          const text =
+            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+          return <InCellBar value={v} max={maxS} text={text} tone="down" />;
+        },
       },
       {
-        field: "abs_z",
+        colId: "abs_z",
         headerName: t(lang, "col.absZ"),
-        width: 80,
+        width: 100,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueGetter: (p) => p.data?.abs_z ?? (p.data?.z_a != null ? Math.abs(p.data.z_a) : null),
-        valueFormatter: (p) =>
-          p.value == null || Number.isNaN(Number(p.value)) ? "—" : Number(p.value).toFixed(2),
+        valueGetter: (p) =>
+          p.data?.abs_z ?? (p.data?.z_a != null ? Math.abs(p.data.z_a) : null),
+        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
+          const v = p.value as number | null;
+          const text =
+            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+          return <InCellBar value={v} max={maxZ} text={text} tone="accent" />;
+        },
       },
       {
         colId: "flags",
@@ -119,16 +139,13 @@ export function ForeignRankingGrid({
           p.data ? <FlagTags row={p.data} /> : null,
       },
     ],
-    [lang],
+    [lang, maxS, maxZ],
   );
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div style={{ padding: "2px 8px", color: "var(--muted)", fontSize: 11 }}>
         {t(lang, "foreign.ranking")}
-        <MetricTip lang={lang} tipKey="tip.sPos" />
-        <MetricTip lang={lang} tipKey="tip.sNeg" />
-        <MetricTip lang={lang} tipKey="tip.absZ" />
       </div>
       <div className="ag-theme-uc" style={{ flex: 1, minHeight: 180 }} data-testid="foreign-ranking-grid">
         <AgGridReact<ForeignRankRow>
@@ -139,10 +156,9 @@ export function ForeignRankingGrid({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
-          suppressCellFocus
           onRowClicked={(e) => {
-            const sym = e.data?.symbol;
-            if (sym && onSelect) onSelect(sym);
+            const s = e.data?.symbol;
+            if (s && onSelect) onSelect(s);
           }}
         />
       </div>

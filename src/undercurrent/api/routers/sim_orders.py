@@ -245,7 +245,12 @@ def get_order(
             pretrade = json.loads(pretrade)
         except json.JSONDecodeError:
             pretrade = {}
+    from undercurrent.api.quick_read import order_detail_quick_read
+
     pch = pretrade.get("config_hash") if isinstance(pretrade, dict) else None
+    tca = row.get("tca") if isinstance(row.get("tca"), dict) else {}
+    pre_d = pretrade if isinstance(pretrade, dict) else {}
+    row = {**row, "quick_read": order_detail_quick_read(tca, pre_d)}
     return wrap(
         normalize_tree(row),
         data_as_of=row.get("decision_ts"),

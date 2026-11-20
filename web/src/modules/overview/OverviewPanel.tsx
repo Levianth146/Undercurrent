@@ -5,7 +5,6 @@ import type { ColDef } from "ag-grid-community";
 import { ModuleRegistry, AllCommunityModule } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
 import { MetricTip } from "../../components/MetricTip";
 import { QualityTag } from "../../components/QualityTag";
@@ -13,6 +12,7 @@ import { t } from "../../i18n";
 import { gridLocaleText, stageLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { AlertsFeed } from "./AlertsFeed";
+import { MarketStrip } from "./MarketStrip";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -166,7 +166,8 @@ export function OverviewPanel({
 
   return (
     <div
-      style={{ display: "flex", flexDirection: "column", height: "100%", minWidth: 520 }}
+      className="uc-panel-stack"
+      style={{ minWidth: 520 }}
       data-testid="overview-panel"
     >
       <PanelTitleStrip
@@ -180,9 +181,10 @@ export function OverviewPanel({
         stageHint={sessions.data?.body.stage_hint}
         dqFlags={sessions.data?.body.dq_flags}
       />
+      <MarketStrip lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {sessions.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {sessions.isError ? <PanelState lang={lang} kind="error" /> : null}
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12 }}>
         <div style={{ flex: 1, minWidth: 320, display: "flex", flexDirection: "column" }}>
           <div style={{ padding: "2px 8px", fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
             {t(lang, "overview.sessions")}
@@ -282,7 +284,6 @@ export function OverviewPanel({
           </tbody>
         </table>
       </div>
-      <DisclaimerFooter lang={lang} />
-    </div>
+</div>
   );
 }

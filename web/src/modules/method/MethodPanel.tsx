@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import viMd from "../../../content/method.vi.md?raw";
@@ -26,7 +25,6 @@ export function MethodPanel({ lang }: { lang: Lang }) {
       >
         {text}
       </pre>
-      <DisclaimerFooter lang={lang} />
-    </div>
+</div>
   );
 }

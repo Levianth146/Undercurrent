@@ -2,6 +2,13 @@ import { MODULES, type ModuleId } from "./moduleRegistry";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 
+const GROUPS: { headerKey: string; ids: ModuleId[] }[] = [
+  { headerKey: "nav.group.monitor", ids: ["overview", "foreign", "book"] },
+  { headerKey: "nav.group.execution", ids: ["pretrade", "blotter"] },
+  { headerKey: "nav.group.risk", ids: ["portfolio", "batch"] },
+  { headerKey: "nav.group.docs", ids: ["method"] },
+];
+
 export function ModuleTree({
   lang,
   active,
@@ -12,38 +19,30 @@ export function ModuleTree({
   onOpen: (id: ModuleId) => void;
 }) {
   return (
-    <nav
-      style={{
-        width: 200,
-        borderRight: "1px solid var(--grid)",
-        background: "var(--panel)",
-        overflow: "auto",
-      }}
-      data-testid="module-tree"
-    >
-      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-        {MODULES.map((m) => (
-          <li key={m.id}>
-            <button
-              type="button"
-              onClick={() => onOpen(m.id)}
-              data-testid={`nav-${m.id}`}
-              style={{
-                width: "100%",
-                textAlign: "left",
-                border: "none",
-                borderBottom: "1px solid var(--grid)",
-                background: active === m.id ? "var(--bg)" : "transparent",
-                color: active === m.id ? "var(--accent)" : "var(--text)",
-                height: 22,
-                cursor: "pointer",
-              }}
-            >
-              {t(lang, m.navKey)}
-            </button>
-          </li>
-        ))}
-      </ul>
+    <nav className="uc-module-tree" data-testid="module-tree">
+      {GROUPS.map((g) => (
+        <div key={g.headerKey}>
+          <div className="uc-module-tree-group">{t(lang, g.headerKey)}</div>
+          <ul>
+            {g.ids.map((id) => {
+              const m = MODULES.find((x) => x.id === id);
+              if (!m) return null;
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen(id)}
+                    data-testid={`nav-${id}`}
+                    data-active={active === id ? "1" : "0"}
+                  >
+                    {t(lang, m.navKey)}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 }

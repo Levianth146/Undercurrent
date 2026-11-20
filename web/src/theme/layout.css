@@ -1,0 +1,238 @@
+/* F009 round 6 — spacing / hierarchy (docs/DESIGN.md) */
+
+.uc-dock-tabs {
+  display: flex;
+  height: 22px;
+  gap: 2px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--grid);
+  background: var(--panel);
+  align-items: stretch;
+}
+
+.uc-dock-tab {
+  display: flex;
+  align-items: center;
+  border-right: 1px solid var(--grid);
+  border-bottom: 2px solid transparent;
+}
+
+.uc-dock-tab[data-active="1"] {
+  border-bottom-color: var(--accent);
+}
+
+.uc-dock-tab button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  height: 22px;
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.uc-dock-tab[data-active="1"] > button:first-child {
+  color: var(--accent);
+}
+
+.uc-module-tree {
+  width: 200px;
+  border-right: 1px solid var(--grid);
+  background: var(--panel);
+  overflow: auto;
+}
+
+.uc-module-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.uc-module-tree-group {
+  padding: 8px 10px 2px;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  text-transform: none;
+}
+
+.uc-module-tree button {
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--grid);
+  background: transparent;
+  color: var(--text);
+  height: 26px;
+  padding: 0 10px;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.uc-module-tree button[data-active="1"] {
+  background: var(--bg);
+  color: var(--accent);
+}
+
+.uc-panel-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 12px;
+}
+
+.uc-panel-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.uc-quick-read {
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-family: var(--font-ui);
+  color: var(--text);
+  background: var(--panel);
+  border-bottom: 1px solid var(--grid);
+}
+
+.uc-quick-read strong {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.uc-quick-read .uc-caveat {
+  color: var(--warn);
+}
+
+.uc-market-strip {
+  display: flex;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--grid);
+  background: var(--panel);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.uc-market-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 110px;
+  padding-right: 10px;
+  border-right: 1px solid var(--grid);
+}
+
+.uc-market-chip:last-child {
+  border-right: none;
+}
+
+.uc-market-chip .uc-sym {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-ui);
+}
+
+.uc-market-chip .uc-last {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.uc-market-chip .uc-chg.up {
+  color: var(--up);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.uc-market-chip .uc-chg.down {
+  color: var(--down);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.uc-in-cell-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.uc-in-cell-bar > i {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.uc-severity-tag {
+  display: inline-block;
+  padding-left: 6px;
+  border-left: 1px solid var(--muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.uc-severity-tag.info {
+  border-left-color: var(--muted);
+  color: var(--muted);
+}
+
+.uc-severity-tag.warn {
+  border-left-color: var(--warn);
+  color: var(--text);
+}
+
+.uc-severity-tag.alert {
+  border-left-color: var(--down);
+  color: var(--down);
+}
+
+.uc-severity-tag.stale {
+  border-left-color: var(--stale);
+  color: var(--stale);
+}
+
+.uc-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--grid);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-ui);
+}
+
+.uc-chart-toolbar button {
+  border: 1px solid var(--grid);
+  background: var(--bg);
+  color: var(--text);
+  height: 20px;
+  padding: 0 8px;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.uc-status-disclaimer {
+  color: var(--muted);
+  font-size: 10px;
+  font-family: var(--font-ui);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  margin-left: 8px;
+}

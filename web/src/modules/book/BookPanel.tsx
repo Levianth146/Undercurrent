@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
-import type { ColDef } from "ag-grid-community";
-import ReactECharts from "echarts-for-react";
+import type { ColDef, ICellRendererParams } from "ag-grid-community";
+import { connect } from "echarts";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
+import { QuickRead } from "../../components/QuickRead";
+import { ChartFrame } from "../../components/ChartFrame";
+import { InCellBar } from "../../components/InCellBar";
+import { SeverityTag } from "../../components/SeverityTag";
 import { t } from "../../i18n";
-import { gridLocaleText, severityLabel } from "../../i18n/labels";
+import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
 import { formatVnd } from "../../format/vnd";
@@ -16,6 +19,18 @@ import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
 import { BookEventInspector } from "./BookEventInspector";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { cssChartColors, monoTooltip, timeDataZoom } from "../../charts/ucChart";
+
+connect("book-module");
+
+type RankRow = {
+  symbol?: string;
+  side?: string;
+  severity?: string;
+  z_cr?: number | null;
+  qty_vnd?: number | null;
+  pulled_vnd?: number | null;
+};
 
 export function BookPanel({
   lang,
@@ -32,7 +47,6 @@ export function BookPanel({
   const [eventId, setEventId] = useState<number | null>(null);
   const [eventTs, setEventTs] = useState<string | null>(null);
   const [wholeDay, setWholeDay] = useState(false);
-  // E2E / deep-link: window.dispatchEvent(new CustomEvent('uc:open-book-event', {detail:{eventId}}))
   useEffect(() => {
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<{ eventId?: number }>).detail?.eventId;
@@ -45,10 +59,11 @@ export function BookPanel({
     queryKey: ["book", date, slot, wholeDay, refreshKey],
     queryFn: () =>
       apiGet<{
-        ranking?: object[];
+        ranking?: RankRow[];
         events?: Record<string, unknown>[];
         STALE_BOOK_totals?: number;
         bars?: { ts?: string; vol?: number }[];
+        quick_read?: { vi?: string; en?: string };
       }>(
         `/book/${date}?at=${encodeURIComponent(slot)}${wholeDay ? "&whole_day=true" : ""}`,
       ),
@@ -67,32 +82,58 @@ export function BookPanel({
     enabled: eventId != null,
   });
   const data = day.data?.body.data;
-  const ranking = data?.ranking || [];
+  const ranking = (data?.ranking || []) as RankRow[];
   const events = (data?.events || []) as Record<string, unknown>[];
   const barItems =
     barsQ.data?.body.data?.items ||
     (data?.bars as { ts?: string; vol?: number; volume?: number }[]) ||
     [];
 
-  const rankCols = useMemo<ColDef[]>(
+  const maxZ = useMemo(() => {
+    let m = 1;
+    for (const r of ranking) m = Math.max(m, Math.abs(Number(r.z_cr) || 0));
+    return m;
+  }, [ranking]);
+  const maxPull = useMemo(() => {
+    let m = 1;
+    for (const e of events) {
+      const det = (e.details || {}) as Record<string, unknown>;
+      const vnd =
+        Number(det.qty_vnd) ||
+        Number(e.price ?? e.px ?? 0) * Number(e.qty ?? 0) ||
+        0;
+      m = Math.max(m, Math.abs(vnd));
+    }
+    return m;
+  }, [events]);
+
+  const rankCols = useMemo<ColDef<RankRow>[]>(
     () => [
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, pinned: "left" },
       { field: "side", headerName: t(lang, "col.side"), width: 70 },
       {
         field: "severity",
         headerName: t(lang, "col.severity"),
-        width: 90,
-        valueFormatter: (p) => severityLabel(lang, p.value as string),
+        width: 100,
+        cellRenderer: (p: ICellRendererParams<RankRow>) => (
+          <SeverityTag lang={lang} value={p.value as string | null} />
+        ),
       },
       {
         field: "z_cr",
         headerName: "|z|",
-        width: 80,
+        width: 100,
         type: "rightAligned",
         cellClass: "uc-num",
+        cellRenderer: (p: ICellRendererParams<RankRow>) => {
+          const v = p.value as number | null;
+          const text =
+            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+          return <InCellBar value={v} max={maxZ} text={text} tone="accent" />;
+        },
       },
     ],
-    [lang],
+    [lang, maxZ],
   );
 
   const eventCols = useMemo<ColDef[]>(
@@ -112,7 +153,14 @@ export function BookPanel({
         valueFormatter: (p) => formatClock(p.value as string),
       },
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
-      { field: "kind", headerName: t(lang, "col.kind"), width: 90 },
+      {
+        field: "kind",
+        headerName: t(lang, "col.kind"),
+        width: 90,
+        cellRenderer: (p: ICellRendererParams) => (
+          <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
+        ),
+      },
       { field: "side", headerName: t(lang, "col.side"), width: 70 },
       {
         field: "price",
@@ -150,21 +198,75 @@ export function BookPanel({
       {
         colId: "value_vnd",
         headerName: t(lang, "col.valueVnd"),
-        width: 120,
+        width: 130,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
+          const det = (p.data?.details || {}) as Record<string, unknown>;
+          if (det.qty_vnd != null) return Number(det.qty_vnd);
           const px = Number(p.data?.price ?? p.data?.px ?? 0);
           const qty = Number(p.data?.qty ?? 0);
-          return px && qty ? formatVnd(px * qty, lang) : "—";
+          return px && qty ? px * qty : null;
+        },
+        cellRenderer: (p: ICellRendererParams) => {
+          const v = p.value as number | null;
+          const text = v == null ? "—" : formatVnd(v, lang);
+          return <InCellBar value={v} max={maxPull} text={text} tone="warn" />;
         },
       },
     ],
-    [lang],
+    [lang, maxPull],
   );
 
+  const colors = useMemo(() => cssChartColors(), []);
+  const chartOption = useMemo(() => {
+    const seriesData = barItems
+      .map((b) => {
+        const ms = b.ts ? Date.parse(b.ts) : NaN;
+        if (!Number.isFinite(ms)) return null;
+        return [ms, b.vol ?? b.volume ?? 0] as [number, number];
+      })
+      .filter(Boolean) as [number, number][];
+    const markMs = eventTs ? Date.parse(eventTs) : NaN;
+    const markY = Number.isFinite(markMs)
+      ? (seriesData.find((d) => Math.abs(d[0] - markMs) < 60_000)?.[1] ?? 0)
+      : 0;
+    return {
+      backgroundColor: "transparent",
+      animation: false,
+      grid: { left: 40, right: 12, top: 16, bottom: 48 },
+      tooltip: monoTooltip(colors),
+      dataZoom: timeDataZoom(),
+      xAxis: {
+        type: "time" as const,
+        axisLabel: { color: colors.muted, fontSize: 10 },
+      },
+      yAxis: {
+        type: "value" as const,
+        axisLabel: { color: colors.muted, fontSize: 10 },
+        splitLine: { lineStyle: { color: colors.grid } },
+      },
+      series: [
+        {
+          type: "bar" as const,
+          data: seriesData,
+          itemStyle: { color: colors.accent },
+          markPoint:
+            Number.isFinite(markMs)
+              ? {
+                  symbol: "triangle",
+                  symbolSize: 10,
+                  itemStyle: { color: colors.warn },
+                  data: [{ name: "evt", coord: [markMs, markY] }],
+                }
+              : undefined,
+        },
+      ],
+    };
+  }, [barItems, eventTs, colors]);
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="uc-panel-stack">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.book")}
@@ -176,8 +278,17 @@ export function BookPanel({
         stageHint={day.data?.body.stage_hint}
         dqFlags={day.data?.body.dq_flags}
       />
+      <QuickRead lang={lang} payload={data?.quick_read} />
       {day.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div style={{ padding: 4, color: "var(--muted)", display: "flex", gap: 12, fontFamily: "var(--font-ui)" }}>
+      <div
+        style={{
+          padding: "0 10px",
+          color: "var(--muted)",
+          display: "flex",
+          gap: 12,
+          fontFamily: "var(--font-ui)",
+        }}
+      >
         <span>
           {t(lang, "book.staleTotal")}:{" "}
           <span style={{ fontFamily: "var(--font-mono)" }}>{data?.STALE_BOOK_totals ?? "—"}</span>
@@ -207,7 +318,7 @@ export function BookPanel({
           rowHeight={22}
         />
       </div>
-      <strong style={{ padding: "4px 8px", fontFamily: "var(--font-ui)" }}>{t(lang, "book.events")}</strong>
+      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>{t(lang, "book.events")}</strong>
       <div className="ag-theme-uc" style={{ height: 160 }}>
         <AgGridReact
           theme={theme}
@@ -225,51 +336,18 @@ export function BookPanel({
       </div>
       {eventId != null ? <BookEventInspector lang={lang} eventId={eventId} /> : null}
       {barItems.length ? (
-        <ReactECharts
-          style={{ height: 140 }}
-          option={{
-            backgroundColor: "transparent",
-            grid: { left: 36, right: 12, top: 12, bottom: 24 },
-            xAxis: {
-              type: "category",
-              data: barItems.map((b) => formatClock(b.ts)),
-              axisLabel: { color: "var(--muted)", fontSize: 10 },
-            },
-            yAxis: {
-              type: "value",
-              axisLabel: { color: "var(--muted)", fontSize: 10 },
-              splitLine: { lineStyle: { color: "var(--grid)" } },
-            },
-            series: [
-              {
-                type: "bar",
-                data: barItems.map((b) => b.vol ?? b.volume ?? 0),
-                itemStyle: { color: "var(--accent)" },
-                markPoint: eventTs
-                  ? {
-                      symbol: "triangle",
-                      symbolSize: 10,
-                      itemStyle: { color: "var(--warn)" },
-                      data: [
-                        {
-                          name: "evt",
-                          coord: [
-                            formatClock(eventTs),
-                            barItems.find((b) => formatClock(b.ts) === formatClock(eventTs))?.vol ??
-                              barItems.find((b) => formatClock(b.ts) === formatClock(eventTs))
-                                ?.volume ??
-                              0,
-                          ],
-                        },
-                      ],
-                    }
-                  : undefined,
-              },
-            ],
+        <ChartFrame
+          lang={lang}
+          title={t(lang, "book.events")}
+          option={chartOption}
+          height={160}
+          group="book-module"
+          exportName={`book-bars-${eventId ?? "day"}`}
+          onClick={() => {
+            /* markPoint click already selected via grid */
           }}
         />
       ) : null}
-      <DisclaimerFooter lang={lang} />
     </div>
   );
 }

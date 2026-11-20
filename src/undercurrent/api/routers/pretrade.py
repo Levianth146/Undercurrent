@@ -128,8 +128,11 @@ def post_pretrade(
     with eng.begin() as wconn:
         record(result, conn=wconn, actor="API", run_context={"source": "api"})
 
+    from undercurrent.api.quick_read import pretrade_quick_read
+
     payload = result_to_json(result)
     payload["result_hash"] = result.result_hash
+    payload["quick_read"] = pretrade_quick_read(payload)
     return wrap(
         payload,
         data_as_of=result.data_as_of,

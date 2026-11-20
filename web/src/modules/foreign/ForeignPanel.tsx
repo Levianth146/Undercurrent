@@ -1,16 +1,21 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import ReactECharts from "echarts-for-react";
+import { connect } from "echarts";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
-import { DisclaimerFooter } from "../../components/DisclaimerFooter";
 import { PanelState } from "../../components/PanelState";
+import { QuickRead } from "../../components/QuickRead";
+import { ChartFrame } from "../../components/ChartFrame";
 import { t } from "../../i18n";
 import { classLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { FIXED_SLOTS, isValidSlot, snapSlot } from "../../state/slot";
 import { formatClock } from "../../format/time";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
+import { cssChartColors, monoTooltip, timeDataZoom } from "../../charts/ucChart";
+
+// Link cursors for charts in this module
+connect("foreign-module");
 
 export function ForeignPanel({
   lang,
@@ -29,9 +34,11 @@ export function ForeignPanel({
   const ranking = useQuery({
     queryKey: ["foreign", date, slot, refreshKey],
     queryFn: () =>
-      apiGet<{ ranking?: ForeignRankRow[]; rows?: ForeignRankRow[] }>(
-        `/foreign/${date}?at=${encodeURIComponent(slot)}`,
-      ),
+      apiGet<{
+        ranking?: ForeignRankRow[];
+        rows?: ForeignRankRow[];
+        quick_read?: { vi?: string; en?: string };
+      }>(`/foreign/${date}?at=${encodeURIComponent(slot)}`),
     enabled: isValidSlot(slot),
   });
   const series = useQuery({
@@ -55,16 +62,94 @@ export function ForeignPanel({
     data?.rows ||
     (Array.isArray(data) ? (data as ForeignRankRow[]) : []);
 
-  const points = series.data?.body.data?.items || [];
+  type SeriesPt = {
+    ts?: string;
+    foreign_net?: number;
+    s_pos?: number;
+    s_neg?: number;
+    alert?: boolean;
+  };
+  const seriesRaw = series.data?.body.data;
+  const points: SeriesPt[] = Array.isArray(seriesRaw)
+    ? (seriesRaw as SeriesPt[])
+    : ((seriesRaw as { items?: SeriesPt[] } | undefined)?.items ?? []);
   const selected = rows.find((r) => r.symbol === symbol);
   const alerts = (selected?.open_alerts || []) as {
     alert_type?: string;
     severity?: string;
     ts?: string;
   }[];
+  const colors = useMemo(() => cssChartColors(), []);
+  const chartOption = useMemo(
+    () => ({
+      backgroundColor: "transparent",
+      animation: false,
+      grid: { left: 44, right: 16, top: 20, bottom: 48 },
+      tooltip: monoTooltip(colors),
+      axisPointer: { link: [{ xAxisIndex: "all" as const }] },
+      dataZoom: timeDataZoom(),
+      xAxis: {
+        type: "time" as const,
+        data: undefined,
+        axisLabel: { color: colors.muted, fontSize: 10 },
+      },
+      yAxis: {
+        type: "value" as const,
+        axisLabel: { color: colors.muted, fontSize: 10 },
+        splitLine: { lineStyle: { color: colors.grid, width: 1 } },
+      },
+      series: [
+        {
+          name: "net",
+          type: "bar" as const,
+          data: points.map((p) => {
+            const ms = p.ts ? Date.parse(p.ts) : NaN;
+            return Number.isFinite(ms) ? [ms, p.foreign_net ?? 0] : null;
+          }),
+          itemStyle: { color: colors.accent },
+          barMaxWidth: 4,
+        },
+        {
+          name: "S+",
+          type: "line" as const,
+          showSymbol: false,
+          data: points.map((p) => {
+            const ms = p.ts ? Date.parse(p.ts) : NaN;
+            return Number.isFinite(ms) ? [ms, p.s_pos ?? null] : null;
+          }),
+          lineStyle: { width: 1, color: colors.up },
+        },
+        {
+          name: "S−",
+          type: "line" as const,
+          showSymbol: false,
+          data: points.map((p) => {
+            const ms = p.ts ? Date.parse(p.ts) : NaN;
+            return Number.isFinite(ms) ? [ms, p.s_neg ?? null] : null;
+          }),
+          lineStyle: { width: 1, color: colors.down },
+        },
+        {
+          name: "alert",
+          type: "scatter" as const,
+          data: points
+            .map((p) => {
+              if (!p.alert || !p.ts) return null;
+              const ms = Date.parse(p.ts);
+              return Number.isFinite(ms) ? [ms, p.foreign_net ?? 0] : null;
+            })
+            .filter(Boolean),
+          symbol: "triangle",
+          symbolSize: 8,
+          itemStyle: { color: colors.warn },
+        },
+      ],
+    }),
+    [points, colors],
+  );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="uc-panel-stack">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.foreign")}
@@ -76,7 +161,8 @@ export function ForeignPanel({
         stageHint={ranking.data?.body.stage_hint}
         dqFlags={ranking.data?.body.dq_flags}
       />
-      <div style={{ padding: 4, display: "flex", gap: 8 }}>
+      <QuickRead lang={lang} payload={data?.quick_read} />
+      <div style={{ padding: "0 10px", display: "flex", gap: 8 }}>
         <label>
           {t(lang, "foreign.slot")}{" "}
           <select
@@ -95,17 +181,18 @@ export function ForeignPanel({
       </div>
       {!isValidSlot(slot) ? <PanelState lang={lang} kind="error" detail="slot" /> : null}
       {ranking.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <ForeignRankingGrid lang={lang} rows={rows} onSelect={setSymbol} />
         </div>
         {symbol ? (
           <div
             style={{
-              width: 360,
+              width: 380,
               borderLeft: "1px solid var(--grid)",
               display: "flex",
               flexDirection: "column",
+              gap: 12,
             }}
           >
             <div style={{ padding: "4px 8px", fontWeight: 600 }}>
@@ -114,60 +201,17 @@ export function ForeignPanel({
                 {classLabel(lang, selected?.class)}
               </span>
             </div>
-            <div style={{ padding: "0 8px", color: "var(--muted)", fontSize: 11 }}>
-              {t(lang, "foreign.chart")}
-            </div>
-            <ReactECharts
-              style={{ height: 200 }}
-              option={{
-                backgroundColor: "transparent",
-                grid: { left: 40, right: 16, top: 16, bottom: 28 },
-                tooltip: { trigger: "axis" },
-                xAxis: {
-                  type: "category",
-                  data: points.map((p) => formatClock(p.ts)),
-                  axisLabel: { color: "var(--muted)", fontSize: 10 },
-                },
-                yAxis: [
-                  {
-                    type: "value",
-                    axisLabel: { color: "var(--muted)", fontSize: 10 },
-                    splitLine: { lineStyle: { color: "var(--grid)", width: 1 } },
-                  },
-                ],
-                series: [
-                  {
-                    name: "net",
-                    type: "bar",
-                    data: points.map((p) => p.foreign_net ?? 0),
-                    itemStyle: { color: "var(--accent)" },
-                    barWidth: 4,
-                  },
-                  {
-                    name: "S+",
-                    type: "line",
-                    showSymbol: false,
-                    data: points.map((p) => p.s_pos ?? null),
-                    lineStyle: { width: 1, color: "var(--up)" },
-                  },
-                  {
-                    name: "S−",
-                    type: "line",
-                    showSymbol: false,
-                    data: points.map((p) => p.s_neg ?? null),
-                    lineStyle: { width: 1, color: "var(--down)" },
-                  },
-                  {
-                    name: "alert",
-                    type: "scatter",
-                    data: points
-                      .map((p, i) => (p.alert ? [i, p.foreign_net ?? 0] : null))
-                      .filter(Boolean),
-                    symbol: "triangle",
-                    symbolSize: 8,
-                    itemStyle: { color: "var(--warn)" },
-                  },
-                ],
+            <ChartFrame
+              lang={lang}
+              title={t(lang, "foreign.chart")}
+              option={chartOption}
+              height={220}
+              group="foreign-module"
+              exportName={`foreign-${symbol}`}
+              onClick={(p) => {
+                if (p.seriesType === "scatter") {
+                  /* alert marker — stay on symbol panel */
+                }
               }}
             />
             <div style={{ padding: 8, borderTop: "1px solid var(--grid)", flex: 1, overflow: "auto" }}>
@@ -189,7 +233,6 @@ export function ForeignPanel({
           </div>
         ) : null}
       </div>
-      <DisclaimerFooter lang={lang} />
     </div>
   );
 }
