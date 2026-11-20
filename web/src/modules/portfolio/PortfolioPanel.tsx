@@ -5,7 +5,7 @@ import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { PanelState } from "../../components/PanelState";
-import { InCellBar } from "../../components/InCellBar";
+import { WeightBar } from "../../components/WeightBar";
 import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
@@ -108,9 +108,7 @@ export function PortfolioPanel({
             w == null || Number.isNaN(Number(w))
               ? "—"
               : formatPct(Number(w) * 100, lang, { asFraction: false, digits: 1 });
-          const tone =
-            w != null && w >= reject ? "down" : w != null && w >= warn ? "warn" : "accent";
-          return <InCellBar value={w} max={reject} text={text} tone={tone} />;
+          return <WeightBar weight={w} warn={warn} reject={reject} text={text} />;
         },
       },
       {
@@ -124,7 +122,8 @@ export function PortfolioPanel({
       {
         field: "unsettled_qty",
         headerName: t(lang, "portfolio.unsettled"),
-        width: 120,
+        width: 150,
+        minWidth: 140,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
@@ -193,8 +192,10 @@ export function PortfolioPanel({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
+          suppressHorizontalScroll={false}
+          alwaysShowHorizontalScroll
           onFirstDataRendered={(e) => {
-            e.api.autoSizeColumns(["weight", "symbol"], false);
+            e.api.autoSizeAllColumns(false);
           }}
         />
       </div>

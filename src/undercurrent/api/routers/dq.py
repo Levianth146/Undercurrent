@@ -62,7 +62,8 @@ def dq_day(
     else:
         report = {**report, "token_renewals": int(renewals)}
 
-    # Charts for DQ module: latency histogram + frames per minute (sampled)
+    # Charts: latency from silver EXCHANGE frames (index; quote has exchange_ts=recv);
+    # frames/min from quote silver (sparse minutes → gaps at pre-open / lunch).
     from sqlalchemy import text
 
     hist_rows = conn.execute(
@@ -73,8 +74,9 @@ def dq_day(
                      0, 2000, 20
                    ) AS bucket,
                    COUNT(*)::int AS n
-            FROM mkt.quote_snapshot
+            FROM mkt.index_snapshot
             WHERE session_date = :d
+              AND ts_source = 'EXCHANGE'
               AND recv_ts IS DISTINCT FROM exchange_ts
               AND extract(epoch from (recv_ts - exchange_ts)) * 1000 BETWEEN 0 AND 2000
             GROUP BY 1
@@ -83,20 +85,27 @@ def dq_day(
         ),
         {"d": session_date},
     ).mappings().all()
+    # Emit bins covering observed range (pad one empty bin each side); skip long empty tail
+    bucket_n = {int(r["bucket"]): int(r["n"]) for r in hist_rows if r["bucket"] is not None}
+    if bucket_n:
+        lo_b = max(1, min(bucket_n) - 1)
+        hi_b = min(20, max(bucket_n) + 1)
+    else:
+        lo_b, hi_b = 1, 10
     latency_histogram = [
         {
-            "bucket": int(r["bucket"]),
-            "lo_ms": (int(r["bucket"]) - 1) * 100,
-            "hi_ms": int(r["bucket"]) * 100,
-            "n": int(r["n"]),
+            "bucket": b,
+            "lo_ms": (b - 1) * 100,
+            "hi_ms": b * 100,
+            "n": bucket_n.get(b, 0),
         }
-        for r in hist_rows
-        if r["bucket"] is not None
+        for b in range(lo_b, hi_b + 1)
     ]
     fpm_rows = conn.execute(
         text(
             """
-            SELECT date_trunc('minute', exchange_ts) AS t, COUNT(*)::int AS n
+            SELECT date_trunc('minute', exchange_ts AT TIME ZONE 'Asia/Ho_Chi_Minh') AS t,
+                   COUNT(*)::int AS n
             FROM mkt.quote_snapshot
             WHERE session_date = :d
             GROUP BY 1
@@ -105,11 +114,11 @@ def dq_day(
         ),
         {"d": session_date},
     ).mappings().all()
-    # Downsample to ≤120 points for the chart
+    # Sparse points only (no zero-fill across 08:00–09:00 / 11:30–13:00)
     fpm = [{"ts": r["t"], "n": int(r["n"])} for r in fpm_rows]
-    if len(fpm) > 120:
-        step = max(1, len(fpm) // 120)
-        fpm = fpm[::step][:120]
+    if len(fpm) > 240:
+        step = max(1, len(fpm) // 240)
+        fpm = fpm[::step][:240]
     report = {
         **report,
         "latency_histogram": latency_histogram,

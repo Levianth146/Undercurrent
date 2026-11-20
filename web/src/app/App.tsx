@@ -21,7 +21,7 @@ import { BatchEvalPanel } from "../modules/batchEval/BatchEvalPanel";
 import { MethodPanel } from "../modules/method/MethodPanel";
 import { DqPanel } from "../modules/dq/DqPanel";
 
-const START_OPEN: ModuleId[] = ["overview", "foreign"];
+const START_OPEN: ModuleId[] = ["overview"];
 
 export function App() {
   const qc = useQueryClient();
@@ -95,12 +95,8 @@ export function App() {
 
   const openModule = (id: ModuleId) => {
     setActive(id);
-    // Keep start layout (overview|foreign) when focusing one of them;
-    // otherwise show the requested panel alone so the dock stays readable.
-    if (id === "overview" || id === "foreign") {
-      setOpen(["overview", "foreign"]);
-      return;
-    }
+    // One module per dock by default so AG Grid headers fit at 1440px.
+    // Multi-pane: use menu / pin or reopen alongside later if needed.
     setOpen([id]);
   };
 

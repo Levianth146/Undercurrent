@@ -84,6 +84,7 @@ export function DqPanel({
 
   const fpmOpt = useMemo(() => {
     const rows = d?.frames_per_minute || [];
+    // Sparse bars only — no connecting line across pre-open / lunch gaps
     const series = rows
       .map((r) => {
         const ms = r.ts ? Date.parse(String(r.ts)) : NaN;
@@ -104,11 +105,11 @@ export function DqPanel({
       },
       series: [
         {
-          type: "line" as const,
-          showSymbol: false,
+          type: "bar" as const,
           data: series,
-          lineStyle: { width: 1, color: colors.accent },
           itemStyle: { color: colors.accent },
+          barMaxWidth: 3,
+          large: true,
         },
       ],
     };

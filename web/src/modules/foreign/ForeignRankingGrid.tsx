@@ -4,7 +4,6 @@ import { useMemo } from "react";
 import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
-import { MetricTip } from "../../components/MetricTip";
 import { InCellBar } from "../../components/InCellBar";
 import { SeverityTag } from "../../components/SeverityTag";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
@@ -94,15 +93,12 @@ export function ForeignRankingGrid({
       {
         field: "s_pos",
         headerName: t(lang, "col.sPos"),
-        width: 110,
+        width: 100,
+        minWidth: 88,
+        flex: 0,
         type: "rightAligned",
         cellClass: "uc-num",
-        headerComponent: () => (
-          <span>
-            {t(lang, "col.sPos")}
-            <MetricTip lang={lang} tipKey="tip.sPos" />
-          </span>
-        ),
+        headerTooltip: t(lang, "tip.sPos"),
         cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
           const v = p.value as number | null;
           const text =
@@ -113,9 +109,12 @@ export function ForeignRankingGrid({
       {
         field: "s_neg",
         headerName: t(lang, "col.sNeg"),
-        width: 110,
+        width: 100,
+        minWidth: 88,
+        flex: 0,
         type: "rightAligned",
         cellClass: "uc-num",
+        headerTooltip: t(lang, "tip.sNeg"),
         cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
           const v = p.value as number | null;
           const text =
@@ -127,6 +126,8 @@ export function ForeignRankingGrid({
         colId: "abs_z",
         headerName: t(lang, "col.absZ"),
         width: 100,
+        minWidth: 90,
+        flex: 0,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) =>
@@ -152,12 +153,17 @@ export function ForeignRankingGrid({
           theme={theme}
           rowData={rows}
           columnDefs={cols}
-          defaultColDef={gridDefaultColDef}
+          defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
+          suppressHorizontalScroll={false}
+          alwaysShowHorizontalScroll
           onFirstDataRendered={(e) => {
-            e.api.autoSizeColumns(["flags", "class", "symbol"], false);
+            e.api.autoSizeColumns(
+              ["flags", "class", "s_pos", "s_neg", "abs_z", "symbol", "rank"],
+              false,
+            );
           }}
           onRowClicked={(e) => {
             const s = e.data?.symbol;

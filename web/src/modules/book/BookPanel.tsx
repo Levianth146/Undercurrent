@@ -172,8 +172,9 @@ export function BookPanel({
       },
       {
         field: "qty",
-        headerName: t(lang, "col.wallQtyT0"),
+        headerName: t(lang, "col.sweepQty"),
         width: 100,
+        minWidth: 88,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
@@ -260,7 +261,7 @@ export function BookPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 48, right: 48, top: 28, bottom: 48 },
+      grid: { left: 52, right: 56, top: 28, bottom: 56 },
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
       legend: {
@@ -274,12 +275,14 @@ export function BookPanel({
       yAxis: [
         {
           type: "value" as const,
+          name: t(lang, "col.price"),
           scale: true,
           axisLabel: { color: colors.muted, fontSize: 10 },
           splitLine: { lineStyle: { color: colors.grid } },
         },
         {
           type: "value" as const,
+          name: t(lang, "book.stalePerMin"),
           axisLabel: { color: colors.muted, fontSize: 10 },
           splitLine: { show: false },
         },
@@ -311,15 +314,16 @@ export function BookPanel({
           type: "bar" as const,
           yAxisIndex: 1,
           data: stale,
-          itemStyle: { color: colors.warn, opacity: 0.45 },
-          barMaxWidth: 4,
+          itemStyle: { color: colors.warn, opacity: 0.55 },
+          barMaxWidth: 5,
+          barGap: "10%",
         },
       ],
     };
   }, [tl, colors, lang]);
 
   return (
-    <div className="uc-panel-stack">
+    <div className="uc-panel-stack" style={{ overflow: "auto" }} data-testid="book-panel">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.book")}
@@ -340,6 +344,7 @@ export function BookPanel({
           display: "flex",
           gap: 12,
           fontFamily: "var(--font-ui)",
+          flexShrink: 0,
         }}
       >
         <span>
@@ -356,7 +361,7 @@ export function BookPanel({
           {wholeDay ? t(lang, "book.wholeDay") : t(lang, "book.slotWindow")}
         </label>
       </div>
-      <div className="ag-theme-uc" style={{ height: 160 }} data-testid="book-ranking">
+      <div className="ag-theme-uc" style={{ height: 120, flexShrink: 0 }} data-testid="book-ranking">
         <AgGridReact
           theme={theme}
           rowData={ranking}
@@ -375,8 +380,10 @@ export function BookPanel({
           }}
         />
       </div>
-      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>{t(lang, "book.events")}</strong>
-      <div className="ag-theme-uc" style={{ height: 160 }} data-testid="book-events">
+      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)", flexShrink: 0 }}>
+        {t(lang, "book.events")}
+      </strong>
+      <div className="ag-theme-uc" style={{ height: 120, flexShrink: 0 }} data-testid="book-events">
         <AgGridReact
           theme={theme}
           rowData={events}
@@ -394,18 +401,20 @@ export function BookPanel({
       </div>
       {eventId != null ? <BookEventInspector lang={lang} eventId={eventId} /> : null}
       {symbol ? (
-        <ChartFrame
-          lang={lang}
-          title={`${t(lang, "book.timeline")} · ${symbol}`}
-          option={chartOption}
-          height={220}
-          group="book-module"
-          exportName={`book-timeline-${symbol}`}
-          onClick={(p) => {
-            const data = p.data as { eventId?: number } | undefined;
-            if (data?.eventId != null) setEventId(Number(data.eventId));
-          }}
-        />
+        <div style={{ flexShrink: 0, minHeight: 260, paddingBottom: 24 }}>
+          <ChartFrame
+            lang={lang}
+            title={`${t(lang, "book.timeline")} · ${symbol}`}
+            option={chartOption}
+            height={260}
+            group="book-module"
+            exportName={`book-timeline-${symbol}`}
+            onClick={(p) => {
+              const data = p.data as { eventId?: number } | undefined;
+              if (data?.eventId != null) setEventId(Number(data.eventId));
+            }}
+          />
+        </div>
       ) : null}
     </div>
   );

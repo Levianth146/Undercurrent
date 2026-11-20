@@ -25,16 +25,9 @@
 .ag-theme-alpine .ag-header-cell-label {
   font-family: var(--font-ui);
   font-size: 12px;
-  overflow: visible;
-  text-overflow: clip;
 }
 
-.ag-theme-uc .ag-header-cell-text,
-.ag-theme-quartz .ag-header-cell-text,
-.ag-theme-alpine .ag-header-cell-text {
-  overflow: visible;
-  text-overflow: clip;
-}
+/* Keep default AG Grid ellipsis — e2e measures text vs cell width */
 
 .ag-theme-uc .ag-cell,
 .ag-theme-quartz .ag-cell,

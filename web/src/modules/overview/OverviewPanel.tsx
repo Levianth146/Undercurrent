@@ -137,22 +137,22 @@ export function OverviewPanel({
       {
         field: "ssi",
         headerName: t(lang, "col.ssi"),
-        width: 64,
-        minWidth: 56,
+        width: 70,
+        minWidth: 64,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "ingest",
         headerName: t(lang, "col.ingest"),
-        width: 72,
-        minWidth: 64,
+        width: 86,
+        minWidth: 80,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "engine",
         headerName: t(lang, "col.engine"),
-        width: 72,
-        minWidth: 64,
+        width: 86,
+        minWidth: 80,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
     ],
@@ -188,17 +188,18 @@ export function OverviewPanel({
           <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
         </div>
       </div>
-      {/* Row 3 — compact sessions + DQ one-liner */}
+      {/* Row 3 — compact sessions + full-width DQ one-liner (no wrap) */}
       <div
         style={{
-          display: "flex",
-          gap: 12,
-          alignItems: "stretch",
           borderTop: "1px solid var(--grid)",
           paddingTop: 4,
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          flexShrink: 0,
         }}
       >
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
           <div
             style={{
               padding: "2px 8px",
@@ -218,18 +219,13 @@ export function OverviewPanel({
               theme={theme}
               rowData={rows}
               columnDefs={cols}
-              defaultColDef={{ ...gridDefaultColDef, flex: 0 }}
+              defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
               localeText={gridLocaleText(lang)}
               headerHeight={24}
               rowHeight={22}
               suppressCellFocus
+              suppressHorizontalScroll={false}
               domLayout="normal"
-              onFirstDataRendered={(e) => {
-                e.api.autoSizeColumns(
-                  ["quality", "session_date", "ssi", "ingest", "engine"],
-                  false,
-                );
-              }}
               onRowClicked={(e) => {
                 const d0 = e.data?.session_date;
                 if (d0 && onSelectDate) onSelectDate(d0);
@@ -243,20 +239,29 @@ export function OverviewPanel({
           title={t(lang, "overview.dqOpen")}
           onClick={() => onOpenDq?.()}
           style={{
-            flex: "0 0 300px",
-            maxWidth: 300,
+            width: "100%",
             textAlign: "left",
             border: "1px solid var(--grid)",
             background: "var(--panel)",
-            padding: "8px 10px",
+            padding: "6px 10px",
             cursor: "pointer",
             fontFamily: "var(--font-ui)",
             fontSize: 12,
             color: "var(--text)",
             lineHeight: 1.35,
+            overflowX: "auto",
           }}
         >
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{dqLine}</span>
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: 12,
+              whiteSpace: "nowrap",
+              display: "inline-block",
+            }}
+          >
+            {dqLine}
+          </span>
         </button>
       </div>
     </div>

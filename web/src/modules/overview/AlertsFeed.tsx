@@ -7,9 +7,6 @@ import { t } from "../../i18n";
 import { alertTypeLabel, gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
-import { formatPct } from "../../format/pct";
-import { formatQty } from "../../format/qty";
-import { formatVnd } from "../../format/vnd";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 export type AlertRow = {
@@ -31,19 +28,6 @@ type RankRow = {
 };
 
 const B_KEEP = new Set(["PULL", "WALL"]);
-
-function fmtVs(v: unknown, th: unknown, lang: Lang): string {
-  const fmtOne = (x: unknown): string => {
-    if (x === null || x === undefined || x === "") return "—";
-    const n = typeof x === "number" ? x : Number(x);
-    if (!Number.isFinite(n)) return String(x);
-    if (Math.abs(n) <= 1.5) return formatPct(n, lang, { asFraction: true });
-    if (Math.abs(n) >= 1000) return formatVnd(n, lang);
-    return formatQty(n, lang);
-  };
-  if (v == null && th == null) return "—";
-  return `${fmtOne(v)} / ${fmtOne(th)}`;
-}
 
 /** Normalize foreign GET payload: API returns a ranking list, or `{ranking|rows}`. */
 export function rankingFromForeignData(data: unknown): RankRow[] {
@@ -137,33 +121,42 @@ export function AlertsFeed({
       {
         field: "ts",
         headerName: t(lang, "col.time"),
-        width: 80,
+        width: 72,
+        minWidth: 68,
+        flex: 0,
         cellClass: "uc-num",
         valueFormatter: (p) => formatClock(p.value as string),
       },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 70 },
-      { field: "module", headerName: t(lang, "col.module"), width: 70 },
+      {
+        field: "symbol",
+        headerName: t(lang, "col.symbol"),
+        width: 64,
+        minWidth: 60,
+        flex: 0,
+      },
+      {
+        field: "module",
+        headerName: t(lang, "col.module"),
+        width: 64,
+        minWidth: 56,
+        flex: 0,
+      },
       {
         field: "class",
         headerName: t(lang, "col.type"),
-        flex: 1.4,
-        minWidth: 160,
-        width: 180,
+        minWidth: 110,
+        width: 130,
+        flex: 1,
         valueGetter: (p) => p.data?.class || p.data?.alert_type || p.data?.kind,
         valueFormatter: (p) => alertTypeLabel(lang, p.value as string),
       },
       {
         field: "severity",
         headerName: t(lang, "col.severity"),
-        width: 80,
+        width: 72,
+        minWidth: 68,
+        flex: 0,
         valueFormatter: (p) => severityLabel(lang, p.value as string),
-      },
-      {
-        colId: "vs",
-        headerName: `${t(lang, "col.value")} / ${t(lang, "col.threshold")}`,
-        width: 140,
-        cellClass: "uc-num",
-        valueGetter: (p) => fmtVs(p.data?.value, p.data?.threshold, lang),
       },
     ],
     [lang],
@@ -202,13 +195,15 @@ export function AlertsFeed({
             theme={theme}
             rowData={filtered.slice(0, 80)}
             columnDefs={cols}
-            defaultColDef={gridDefaultColDef}
+            defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
             localeText={gridLocaleText(lang)}
             headerHeight={24}
             rowHeight={22}
             suppressCellFocus
+            suppressHorizontalScroll={false}
             onFirstDataRendered={(e) => {
-              e.api.autoSizeColumns(["class", "severity"], false);
+              // Size to header text (not cell "OK") so Loại / severity stay readable
+              e.api.autoSizeColumns(["class", "severity", "module", "symbol"], false);
             }}
           />
         </div>

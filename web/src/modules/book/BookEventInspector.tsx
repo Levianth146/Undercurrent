@@ -115,7 +115,11 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
         }}
       >
         <span>
-          {t(lang, "col.wallQtyT0")}: {formatQty(wallQty, lang)}
+          {t(
+            lang,
+            String(d?.kind || "").toUpperCase() === "SWEEP" ? "col.sweepQty" : "col.wallQtyT0",
+          )}
+          : {formatQty(wallQty, lang)}
         </span>
         <span>
           {t(lang, "col.netCancel")}: {formatQty(netCancel, lang)}

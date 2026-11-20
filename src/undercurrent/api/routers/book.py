@@ -121,18 +121,51 @@ def book_timeline(
         ),
         {"d": session_date, "h": resolved.engine_config_hash, "s": sym},
     ).mappings().all()
+    # STALE_BOOK/min from silver L3 A→B→A within 1s (FORMULAS §B8a); not alert rows.
     stale = conn.execute(
         text(
             """
-            SELECT date_trunc('minute', ts) AS t, COUNT(*)::int AS n
-            FROM analytics.alert
-            WHERE session_date = :d AND config_hash = :h AND symbol = :s
-              AND alert_type = 'STALE_BOOK'
+            WITH ordered AS (
+              SELECT exchange_ts,
+                     bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+                     ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3,
+                     lag(exchange_ts) OVER w AS prev_ts,
+                     lag(bid_px_1) OVER w AS p_b1, lag(bid_qty_1) OVER w AS p_bq1,
+                     lag(bid_px_2) OVER w AS p_b2, lag(bid_qty_2) OVER w AS p_bq2,
+                     lag(bid_px_3) OVER w AS p_b3, lag(bid_qty_3) OVER w AS p_bq3,
+                     lag(ask_px_1) OVER w AS p_a1, lag(ask_qty_1) OVER w AS p_aq1,
+                     lag(ask_px_2) OVER w AS p_a2, lag(ask_qty_2) OVER w AS p_aq2,
+                     lag(ask_px_3) OVER w AS p_a3, lag(ask_qty_3) OVER w AS p_aq3,
+                     lead(exchange_ts) OVER w AS next_ts,
+                     lead(bid_px_1) OVER w AS n_b1, lead(bid_qty_1) OVER w AS n_bq1,
+                     lead(bid_px_2) OVER w AS n_b2, lead(bid_qty_2) OVER w AS n_bq2,
+                     lead(bid_px_3) OVER w AS n_b3, lead(bid_qty_3) OVER w AS n_bq3,
+                     lead(ask_px_1) OVER w AS n_a1, lead(ask_qty_1) OVER w AS n_aq1,
+                     lead(ask_px_2) OVER w AS n_a2, lead(ask_qty_2) OVER w AS n_aq2,
+                     lead(ask_px_3) OVER w AS n_a3, lead(ask_qty_3) OVER w AS n_aq3
+              FROM mkt.quote_snapshot
+              WHERE session_date = :d AND symbol = :s
+              WINDOW w AS (ORDER BY exchange_ts)
+            )
+            SELECT date_trunc('minute', exchange_ts) AS t, COUNT(*)::int AS n
+            FROM ordered
+            WHERE prev_ts IS NOT NULL AND next_ts IS NOT NULL
+              AND extract(epoch from (next_ts - prev_ts)) BETWEEN 0 AND 1
+              AND (p_b1, p_bq1, p_b2, p_bq2, p_b3, p_bq3,
+                   p_a1, p_aq1, p_a2, p_aq2, p_a3, p_aq3)
+                IS NOT DISTINCT FROM
+                  (n_b1, n_bq1, n_b2, n_bq2, n_b3, n_bq3,
+                   n_a1, n_aq1, n_a2, n_aq2, n_a3, n_aq3)
+              AND (p_b1, p_bq1, p_b2, p_bq2, p_b3, p_bq3,
+                   p_a1, p_aq1, p_a2, p_aq2, p_a3, p_aq3)
+                IS DISTINCT FROM
+                  (bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+                   ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3)
             GROUP BY 1
             ORDER BY 1
             """
         ),
-        {"d": session_date, "h": resolved.engine_config_hash, "s": sym},
+        {"d": session_date, "s": sym},
     ).mappings().all()
     payload = {
         "symbol": sym,
