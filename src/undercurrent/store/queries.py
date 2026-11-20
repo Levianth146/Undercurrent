@@ -224,28 +224,40 @@ def foreign_series(
     return items, next_c
 
 
-def _book_stale_total(session_date: date, config_hash: str) -> int | None:
-    """Prefer reports/book/<date>.json stale_book_total (pull_diagnostics sum)."""
+def _book_report_stale(
+    session_date: date, config_hash: str
+) -> tuple[int | None, int | None, int | None, list[dict[str, Any]]]:
+    """Return (stale_total, stale_symbols, universe_n, report_pulls) from published report."""
     from pathlib import Path
 
     path = Path("reports/book") / f"{session_date.isoformat()}.json"
     if not path.is_file():
-        return None
+        return None, None, None, []
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return None
-    # Prefer matching config_hash when present; else accept report total
-    report_hash = payload.get("engine_config_hash") or payload.get("config_hash")
-    if report_hash and str(report_hash) != str(config_hash):
-        # Still use total — report is the published day artifact
-        pass
-    if "stale_book_total" in payload:
-        return int(payload.get("stale_book_total") or 0)
+        return None, None, None, []
+    _ = config_hash  # report is the published day artifact
     diags = payload.get("pull_diagnostics") or []
-    if diags:
-        return sum(int(d.get("stale_book") or 0) for d in diags)
-    return None
+    stale_total: int | None
+    if "stale_book_total" in payload:
+        stale_total = int(payload.get("stale_book_total") or 0)
+    elif diags:
+        stale_total = sum(int(d.get("stale_book") or 0) for d in diags)
+    else:
+        stale_total = None
+    stale_syms = (
+        sum(1 for d in diags if int(d.get("stale_book") or 0) > 0) if diags else None
+    )
+    universe_n = len(diags) if diags else None
+    pulls = [dict(p) for p in (payload.get("pulls") or []) if isinstance(p, dict)]
+    return stale_total, stale_syms, universe_n, pulls
+
+
+def _book_stale_total(session_date: date, config_hash: str) -> int | None:
+    """Prefer reports/book/<date>.json stale_book_total (pull_diagnostics sum)."""
+    total, _, _, _ = _book_report_stale(session_date, config_hash)
+    return total
 
 
 def book_day(
@@ -310,7 +322,9 @@ def book_day(
 
     events = conn.execute(text(event_sql), params).mappings().all()
 
-    stale_report = _book_stale_total(session_date, config_hash)
+    stale_report, stale_syms, universe_n, report_pulls = _book_report_stale(
+        session_date, config_hash
+    )
     if stale_report is None:
         stale = conn.execute(
             text(
@@ -353,10 +367,33 @@ def book_day(
                 pass
         return row
 
+    # Day-scope PULLs for quick-read (report first, else DB)
+    day_pulls: list[dict[str, Any]] = [_unwrap_details(p) for p in report_pulls]
+    if not day_pulls:
+        day_rows = conn.execute(
+            text(
+                f"""
+                SELECT event_id, ts, symbol, kind, side, price, qty, details
+                FROM analytics.book_event
+                WHERE session_date = :d AND config_hash = :h {run_filter}
+                  AND kind = 'PULL'
+                ORDER BY ts ASC
+                LIMIT 50
+                """
+            ),
+            params,
+        ).mappings().all()
+        day_pulls = [_unwrap_details(dict(e)) for e in day_rows]
+    day_pull_count = int(kind_counts.get("PULL") or len(day_pulls) or 0)
+
     out: dict[str, Any] = {
         "events": [_unwrap_details(dict(e)) for e in events],
         "kind_counts": kind_counts,
         "STALE_BOOK_totals": stale_total,
+        "STALE_BOOK_symbols": stale_syms,
+        "universe_n": universe_n or 30,
+        "day_pulls": day_pulls,
+        "day_pull_count": day_pull_count,
         "at": at,
         "whole_day": whole_day,
         "ranking": [],

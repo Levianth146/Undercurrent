@@ -114,9 +114,9 @@ export function OverviewPanel({
       {
         field: "quality",
         headerName: t(lang, "col.quality"),
-        width: 88,
-        minWidth: 80,
-        flex: 1,
+        width: 120,
+        minWidth: 112,
+        flex: 1.2,
         cellRenderer: (p: { value?: string }) => <QualityTag quality={p.value} />,
       },
     ],
@@ -199,6 +199,9 @@ export function OverviewPanel({
               headerHeight={24}
               rowHeight={22}
               suppressCellFocus
+              onFirstDataRendered={(e) => {
+                e.api.autoSizeColumns(["quality", "session_date"], false);
+              }}
               onRowClicked={(e) => {
                 const d0 = e.data?.session_date;
                 if (d0 && onSelectDate) onSelectDate(d0);

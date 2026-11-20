@@ -102,10 +102,91 @@
 .uc-quick-read strong {
   font-weight: 600;
   margin-right: 6px;
+  color: var(--text);
+}
+
+.uc-quick-read .uc-qr-body {
+  color: var(--text);
+}
+
+.uc-quick-read .uc-qr-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .uc-quick-read .uc-caveat {
   color: var(--warn);
+  margin-left: 4px;
+}
+
+.uc-status-bar {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-top: 1px solid var(--grid);
+  background: var(--panel);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.uc-status-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.uc-status-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  justify-content: flex-end;
+}
+
+.uc-status-chip {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.uc-status-chip-label {
+  color: var(--muted);
+  font-family: var(--font-ui);
+}
+
+.uc-status-chip-value {
+  font-family: var(--font-mono);
+}
+
+.uc-status-clock {
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.uc-status-disconnected {
+  color: var(--down);
+  font-family: var(--font-ui);
+  flex-shrink: 0;
+}
+
+.uc-status-disclaimer {
+  color: var(--muted);
+  font-size: 10px;
+  font-family: var(--font-ui);
+  max-width: 240px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  margin-left: 4px;
 }
 
 .uc-market-strip {
@@ -225,14 +306,3 @@
   font-size: 11px;
 }
 
-.uc-status-disclaimer {
-  color: var(--muted);
-  font-size: 10px;
-  font-family: var(--font-ui);
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex-shrink: 1;
-  margin-left: 8px;
-}

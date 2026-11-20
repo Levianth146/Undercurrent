@@ -1,7 +1,13 @@
-"""Market strip — index last/change, breadth, optional basis, 1-day sparkline."""
+"""Market strip — index last/change, breadth, VN30F1M basis, 1-day sparkline.
+
+FORMULAS §D2: basis_pts = F − VN30. Front-month = most liquid futures code
+present that session (KRX opaque codes; never parse month from code). When
+ref.instrument.meta carries lastTradingDate, prefer smallest LTD ≥ session_date.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -70,6 +76,154 @@ def _asof_row(
     return dict(row) if row else None
 
 
+def _parse_ltd(raw: Any) -> date | None:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    candidates = [s[:10], s]
+    for cand in candidates:
+        for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+            try:
+                return datetime.strptime(cand, fmt).date()  # noqa: DTZ007
+            except ValueError:
+                continue
+    return None
+
+
+def _front_month_symbol(conn: Connection, *, session_date: date) -> str | None:
+    """Front-month VN30 futures: smallest lastTradingDate ≥ session_date, else most frames."""
+    meta_rows = conn.execute(
+        text(
+            """
+            SELECT symbol, meta
+            FROM ref.instrument
+            WHERE instrument_type = 'FUTURE' AND in_universe IS TRUE
+            """
+        )
+    ).mappings().all()
+    dated: list[tuple[date, str]] = []
+    for r in meta_rows:
+        raw_meta = r.get("meta")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        ltd = _parse_ltd(
+            meta.get("lastTradingDate")
+            or meta.get("last_trading_date")
+            or meta.get("expiry_date")
+        )
+        if ltd is not None and ltd >= session_date:
+            dated.append((ltd, str(r["symbol"])))
+    if dated:
+        dated.sort(key=lambda x: (x[0], x[1]))
+        return dated[0][1]
+    # Fallback: most liquid contract that day (opaque KRX codes)
+    row = conn.execute(
+        text(
+            """
+            SELECT symbol, COUNT(*)::bigint AS n
+            FROM deriv.future_snapshot
+            WHERE session_date = :d AND last_px IS NOT NULL
+            GROUP BY symbol
+            ORDER BY n DESC, symbol ASC
+            LIMIT 1
+            """
+        ),
+        {"d": session_date},
+    ).mappings().first()
+    return str(row["symbol"]) if row else None
+
+
+def _fut_asof(
+    conn: Connection, *, session_date: date, symbol: str, at: datetime | None
+) -> dict[str, Any] | None:
+    params: dict[str, Any] = {"d": session_date, "s": symbol}
+    extra = ""
+    if at is not None:
+        params["at"] = at
+        extra = "AND exchange_ts <= CAST(:at AS timestamptz)"
+    row = conn.execute(
+        text(
+            f"""
+            SELECT exchange_ts, last_px, bid_px_1, ask_px_1
+            FROM deriv.future_snapshot
+            WHERE session_date = :d AND symbol = :s
+              {extra}
+              AND (last_px IS NOT NULL OR (bid_px_1 IS NOT NULL AND ask_px_1 IS NOT NULL))
+            ORDER BY exchange_ts DESC
+            LIMIT 1
+            """
+        ),
+        params,
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def _fut_px(row: Mapping[str, Any] | dict[str, Any] | None) -> float | None:
+    if not row:
+        return None
+    if row.get("last_px") is not None:
+        try:
+            return float(row["last_px"])
+        except (TypeError, ValueError):
+            pass
+    try:
+        b, a = row.get("bid_px_1"), row.get("ask_px_1")
+        if b is not None and a is not None:
+            return (float(b) + float(a)) / 2.0
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _fut_spark(
+    conn: Connection, *, session_date: date, symbol: str, at: datetime | None
+) -> list[float]:
+    params: dict[str, Any] = {"d": session_date, "s": symbol}
+    extra = ""
+    if at is not None:
+        params["at"] = at
+        extra = "AND exchange_ts <= CAST(:at AS timestamptz)"
+    rows = conn.execute(
+        text(
+            f"""
+            SELECT exchange_ts, last_px
+            FROM deriv.future_snapshot
+            WHERE session_date = :d AND symbol = :s AND last_px IS NOT NULL
+              {extra}
+            ORDER BY exchange_ts
+            """
+        ),
+        params,
+    ).mappings().all()
+    vals = [float(r["last_px"]) for r in rows]
+    if len(vals) <= 48:
+        return vals
+    step = max(1, len(vals) // 48)
+    return vals[::step][:48]
+
+
+def _fut_session_open(
+    conn: Connection, *, session_date: date, symbol: str
+) -> float | None:
+    row = conn.execute(
+        text(
+            """
+            SELECT last_px
+            FROM deriv.future_snapshot
+            WHERE session_date = :d AND symbol = :s AND last_px IS NOT NULL
+            ORDER BY exchange_ts ASC
+            LIMIT 1
+            """
+        ),
+        {"d": session_date, "s": symbol},
+    ).mappings().first()
+    if not row or row.get("last_px") is None:
+        return None
+    try:
+        return float(row["last_px"])
+    except (TypeError, ValueError):
+        return None
+
+
 @router.get("/market/{session_date}")
 def market_strip(
     session_date: date,
@@ -89,11 +243,18 @@ def market_strip(
         )
     chips: list[dict[str, Any]] = []
     last_ts = None
+    vn30_last: float | None = None
     for sym in ("VNINDEX", "VN30"):
         row = _asof_row(conn, session_date=session_date, symbol=sym, at=at_ts)
         spark = _spark(conn, session_date=session_date, symbol=sym, at=at_ts)
         if row:
             last_ts = row.get("exchange_ts") or last_ts
+            try:
+                last_v = float(row["index_value"]) if row.get("index_value") is not None else None
+            except (TypeError, ValueError):
+                last_v = None
+            if sym == "VN30":
+                vn30_last = last_v
             chips.append(
                 {
                     "symbol": sym,
@@ -117,19 +278,44 @@ def market_strip(
                     "unchanged": None,
                 }
             )
-    # Basis VN30F1M − VN30: no futures series in sample → explicit no-data chip
-    chips.append(
-        {
-            "symbol": "VN30F1M",
-            "last": None,
-            "change_pct": None,
-            "spark": [],
-            "basis_pts": None,
-            "basis_bps": None,
-            "note": "NO_DATA",
-        }
-    )
-    # Breadth from VNINDEX asof
+
+    # VN30F1M basis: front-month futures last − VN30 (FORMULAS §D2)
+    front = _front_month_symbol(conn, session_date=session_date)
+    if front:
+        frow = _fut_asof(conn, session_date=session_date, symbol=front, at=at_ts)
+        f_px = _fut_px(frow)
+        f_spark = _fut_spark(conn, session_date=session_date, symbol=front, at=at_ts)
+        f_open = _fut_session_open(conn, session_date=session_date, symbol=front)
+        chg: float | None = None
+        if f_px is not None and f_open is not None and f_open != 0:
+            chg = 100.0 * (f_px - f_open) / f_open
+        basis_pts = (f_px - vn30_last) if f_px is not None and vn30_last is not None else None
+        if frow and frow.get("exchange_ts"):
+            last_ts = frow["exchange_ts"] or last_ts
+        chips.append(
+            {
+                "symbol": "VN30F1M",
+                "contract": front,
+                "last": f_px,
+                "change_pct": chg,
+                "spark": f_spark,
+                "basis_pts": basis_pts,
+                "note": None if f_px is not None else "NO_DATA",
+            }
+        )
+    else:
+        chips.append(
+            {
+                "symbol": "VN30F1M",
+                "contract": None,
+                "last": None,
+                "change_pct": None,
+                "spark": [],
+                "basis_pts": None,
+                "note": "NO_DATA",
+            }
+        )
+
     vn = next((c for c in chips if c["symbol"] == "VNINDEX"), {})
     breadth = {
         "advances": vn.get("advances"),

@@ -146,8 +146,9 @@ export function AlertsFeed({
       {
         field: "class",
         headerName: t(lang, "col.type"),
-        flex: 1,
-        minWidth: 100,
+        flex: 1.4,
+        minWidth: 160,
+        width: 180,
         valueGetter: (p) => p.data?.class || p.data?.alert_type || p.data?.kind,
         valueFormatter: (p) => alertTypeLabel(lang, p.value as string),
       },
@@ -206,6 +207,9 @@ export function AlertsFeed({
             headerHeight={24}
             rowHeight={22}
             suppressCellFocus
+            onFirstDataRendered={(e) => {
+              e.api.autoSizeColumns(["class", "severity"], false);
+            }}
           />
         </div>
       )}

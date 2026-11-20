@@ -7,10 +7,12 @@ import { formatPrice } from "../../format/price";
 
 type Chip = {
   symbol?: string;
+  contract?: string | null;
   last?: number | string | null;
   change_pct?: number | string | null;
   spark?: number[];
-  note?: string;
+  basis_pts?: number | string | null;
+  note?: string | null;
 };
 
 type Breadth = {
@@ -71,19 +73,42 @@ export function MarketStrip({
         const chg = c.change_pct == null ? null : Number(c.change_pct);
         const up = chg == null ? true : chg >= 0;
         const isBasis = c.symbol === "VN30F1M";
+        const basis =
+          c.basis_pts == null || c.basis_pts === "" ? null : Number(c.basis_pts);
+        const noData = isBasis && (c.note === "NO_DATA" || c.last == null);
         return (
-          <div key={c.symbol || "chip"} className="uc-market-chip">
+          <div key={c.symbol || "chip"} className="uc-market-chip" data-contract={c.contract || undefined}>
             <span className="uc-sym">
               {isBasis ? `${c.symbol} · ${t(lang, "market.basis")}` : c.symbol}
             </span>
             <span className="uc-last">
-              {isBasis && c.note === "NO_DATA"
-                ? t(lang, "state.noData")
-                : formatPrice(c.last, lang)}
+              {noData ? t(lang, "state.noData") : formatPrice(c.last, lang)}
             </span>
             <span className={`uc-chg ${up ? "up" : "down"}`}>
-              {chg == null || isBasis ? "—" : `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`}
+              {chg == null || noData
+                ? "—"
+                : `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`}
             </span>
+            {isBasis ? (
+              <span
+                className="uc-chg"
+                style={{
+                  color:
+                    basis == null
+                      ? "var(--muted)"
+                      : basis >= 0
+                        ? "var(--up)"
+                        : "var(--down)",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                }}
+                title={c.contract || undefined}
+              >
+                {basis == null || noData
+                  ? `${t(lang, "market.basis")}: —`
+                  : `${t(lang, "market.basis")}: ${basis >= 0 ? "+" : ""}${basis.toFixed(2)}`}
+              </span>
+            ) : null}
             <Spark values={c.spark || []} up={up} />
           </div>
         );
