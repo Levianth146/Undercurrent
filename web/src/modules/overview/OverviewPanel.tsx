@@ -184,7 +184,16 @@ export function OverviewPanel({
         <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <AlertsFeed lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
         </div>
-        <div style={{ flex: 1, minWidth: 320, borderLeft: "1px solid var(--grid)" }}>
+        <div
+          style={{
+            flex: 1,
+            minWidth: 320,
+            minHeight: 0,
+            borderLeft: "1px solid var(--grid)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
           <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
         </div>
       </div>
@@ -240,6 +249,7 @@ export function OverviewPanel({
           onClick={() => onOpenDq?.()}
           style={{
             width: "100%",
+            boxSizing: "border-box",
             textAlign: "left",
             border: "1px solid var(--grid)",
             background: "var(--panel)",
@@ -249,7 +259,8 @@ export function OverviewPanel({
             fontSize: 12,
             color: "var(--text)",
             lineHeight: 1.35,
-            overflowX: "auto",
+            flexShrink: 0,
+            overflow: "visible",
           }}
         >
           <span
@@ -257,7 +268,9 @@ export function OverviewPanel({
               fontFamily: "var(--font-mono)",
               fontSize: 12,
               whiteSpace: "nowrap",
-              display: "inline-block",
+              display: "block",
+              overflowX: "auto",
+              maxWidth: "100%",
             }}
           >
             {dqLine}

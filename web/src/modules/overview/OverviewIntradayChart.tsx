@@ -100,7 +100,7 @@ export function OverviewIntradayChart({
       lang={lang}
       title={t(lang, "overview.intraday")}
       option={option}
-      height={260}
+      fill
       group="overview-module"
       exportName={`overview-intraday-${date}`}
     />

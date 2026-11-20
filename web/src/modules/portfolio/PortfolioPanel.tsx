@@ -5,6 +5,7 @@ import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { PanelState } from "../../components/PanelState";
+import { ChartFrame } from "../../components/ChartFrame";
 import { WeightBar } from "../../components/WeightBar";
 import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
@@ -14,6 +15,7 @@ import { formatQty } from "../../format/qty";
 import { formatPrice } from "../../format/price";
 import { formatPct } from "../../format/pct";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { cssChartColors, monoTooltip } from "../../charts/ucChart";
 
 type Holding = {
   symbol?: string;
@@ -67,6 +69,116 @@ export function PortfolioPanel({
   const warn = d?.weight_warn ?? 0.2;
   const reject = d?.weight_reject ?? 0.3;
   const cal = d?.settlement_calendar || [];
+  const analysis = useQuery({
+    queryKey: ["portfolio-analysis", date, refreshKey],
+    queryFn: () =>
+      apiGet<{
+        nav_history?: { session_date?: string; nav_vnd?: string; cash_vnd?: string }[];
+        weight_history?: Record<string, unknown>[];
+        latest_pnl?: { symbol?: string; pnl_vnd?: string; mtm_vnd?: string }[];
+        cash_ledger?: Record<string, unknown>[];
+      }>(`/portfolio/sim_default/analysis?date=${date}`),
+  });
+  const colors = useMemo(() => cssChartColors(), []);
+  const a = analysis.data?.body.data;
+  const navOpt = useMemo(() => {
+    const pts = a?.nav_history || [];
+    return {
+      backgroundColor: "transparent",
+      animation: false,
+      grid: { left: 56, right: 12, top: 16, bottom: 32 },
+      tooltip: monoTooltip(colors),
+      xAxis: {
+        type: "category" as const,
+        data: pts.map((p) => p.session_date || ""),
+        axisLabel: { color: colors.muted, fontSize: 10 },
+      },
+      yAxis: {
+        type: "value" as const,
+        scale: true,
+        axisLabel: { color: colors.muted, fontSize: 10 },
+        splitLine: { lineStyle: { color: colors.grid } },
+      },
+      series: [
+        {
+          type: "line" as const,
+          showSymbol: false,
+          data: pts.map((p) => Number(p.nav_vnd || 0)),
+          lineStyle: { width: 1.5, color: colors.accent },
+        },
+      ],
+    };
+  }, [a?.nav_history, colors]);
+  const weightOpt = useMemo(() => {
+    const pts = a?.weight_history || [];
+    const syms = new Set<string>();
+    for (const p of pts) {
+      for (const k of Object.keys(p)) {
+        if (k !== "session_date") syms.add(k);
+      }
+    }
+    const xs = pts.map((p) => String(p.session_date || ""));
+    return {
+      backgroundColor: "transparent",
+      animation: false,
+      grid: { left: 44, right: 12, top: 28, bottom: 32 },
+      tooltip: monoTooltip(colors),
+      legend: { textStyle: { color: colors.text, fontSize: 10 } },
+      xAxis: { type: "category" as const, data: xs, axisLabel: { color: colors.muted, fontSize: 10 } },
+      yAxis: {
+        type: "value" as const,
+        axisLabel: {
+          color: colors.muted,
+          fontSize: 10,
+          formatter: (v: number) => `${(v * 100).toFixed(0)}%`,
+        },
+        splitLine: { lineStyle: { color: colors.grid } },
+        max: 0.4,
+      },
+      series: [...syms].slice(0, 6).map((sym) => ({
+        name: sym,
+        type: "line" as const,
+        showSymbol: false,
+        data: pts.map((p) => {
+          const v = p[sym];
+          return typeof v === "number" ? v : v != null ? Number(v) : null;
+        }),
+      })),
+    };
+  }, [a?.weight_history, colors]);
+  const pnlCols = useMemo<ColDef<{ symbol?: string; pnl_vnd?: string; mtm_vnd?: string }>[]>(
+    () => [
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
+      {
+        field: "pnl_vnd",
+        headerName: t(lang, "portfolio.pnl"),
+        flex: 1,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
+      },
+    ],
+    [lang],
+  );
+  const ledgerCols = useMemo<ColDef<Record<string, unknown>>[]>(
+    () => [
+      { field: "kind", headerName: t(lang, "col.type"), width: 110 },
+      { field: "session_date", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
+      { field: "side", headerName: t(lang, "col.side"), width: 70 },
+      {
+        field: "cash_vnd",
+        headerName: t(lang, "portfolio.cash"),
+        width: 130,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueGetter: (p) => p.data?.cash_vnd ?? p.data?.cash_proceeds,
+        valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
+      },
+      { field: "settle_on", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
+    ],
+    [lang],
+  );
 
   const cols = useMemo<ColDef<Holding>[]>(
     () => [
@@ -183,7 +295,11 @@ export function PortfolioPanel({
           {t(lang, "portfolio.weightLimits")}
         </span>
       </div>
-      <div className="ag-theme-uc" style={{ height: 220 }} data-testid="portfolio-holdings">
+      <div
+        className="ag-theme-uc uc-panel-grow"
+        style={{ flex: "0 1 28%", minHeight: 100 }}
+        data-testid="portfolio-holdings"
+      >
         <AgGridReact<Holding>
           theme={theme}
           rowData={holdings}
@@ -193,27 +309,87 @@ export function PortfolioPanel({
           headerHeight={24}
           rowHeight={22}
           suppressHorizontalScroll={false}
-          alwaysShowHorizontalScroll
           onFirstDataRendered={(e) => {
-            e.api.autoSizeAllColumns(false);
+            e.api.autoSizeColumns(["weight", "symbol", "unsettled_qty"], false);
           }}
         />
       </div>
-      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
-        {t(lang, "portfolio.settlementCal")}
-      </strong>
-      <div className="ag-theme-uc" style={{ height: Math.min(24 + 22 * Math.max(cal.length, 1) + 4, 160) }}>
-        <AgGridReact<SettleLot>
-          theme={theme}
-          rowData={cal}
-          columnDefs={calCols}
-          defaultColDef={gridDefaultColDef}
-          localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
-          overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
-        />
+      <div style={{ display: "flex", gap: 8, flex: "1 1 32%", minHeight: 220 }}>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+          <ChartFrame
+            lang={lang}
+            title={t(lang, "portfolio.navHistory")}
+            option={navOpt}
+            fill
+            exportName="portfolio-nav"
+          />
+        </div>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+          <ChartFrame
+            lang={lang}
+            title={t(lang, "portfolio.weightHistory")}
+            option={weightOpt}
+            fill
+            exportName="portfolio-weights"
+          />
+        </div>
       </div>
+      <div style={{ display: "flex", gap: 8, flex: "0 1 26%", minHeight: 100 }}>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
+            {t(lang, "portfolio.dailyPnl")}
+          </strong>
+          <div className="ag-theme-uc" style={{ flex: 1, minHeight: 80 }}>
+            <AgGridReact
+              theme={theme}
+              rowData={a?.latest_pnl || []}
+              columnDefs={pnlCols}
+              defaultColDef={gridDefaultColDef}
+              localeText={gridLocaleText(lang)}
+              headerHeight={24}
+              rowHeight={22}
+              overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
+            />
+          </div>
+        </div>
+        <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
+            {t(lang, "portfolio.cashLedger")}
+          </strong>
+          <div className="ag-theme-uc" style={{ flex: 1, minHeight: 80 }}>
+            <AgGridReact
+              theme={theme}
+              rowData={(a?.cash_ledger || []).slice(-40)}
+              columnDefs={ledgerCols}
+              defaultColDef={gridDefaultColDef}
+              localeText={gridLocaleText(lang)}
+              headerHeight={24}
+              rowHeight={22}
+              overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
+            />
+          </div>
+        </div>
+      </div>
+      {cal.length ? (
+        <>
+          <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
+            {t(lang, "portfolio.settlementCal")}
+          </strong>
+          <div className="ag-theme-uc" style={{ height: Math.min(24 + 22 * cal.length + 4, 100) }}>
+            <AgGridReact<SettleLot>
+              theme={theme}
+              rowData={cal}
+              columnDefs={calCols}
+              defaultColDef={gridDefaultColDef}
+              localeText={gridLocaleText(lang)}
+              headerHeight={24}
+              rowHeight={22}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="uc-empty-one-line">{t(lang, "portfolio.settlementCal")}: {t(lang, "state.noData")}</div>
+      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { canSimSubmit } from "./submitGate";
 import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
 import { PretradeIdleContext } from "./PretradeIdleContext";
+import { PretradeCostCurve } from "./PretradeCostCurve";
 
 function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
@@ -94,7 +95,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   }
 
   return (
-    <div className="uc-panel-stack">
+    <div className="uc-panel-stack" data-testid="pretrade-panel">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.pretrade")}
@@ -113,8 +114,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           portfolio={ticket.portfolio}
         />
       ) : null}
-      <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12 }}>
-        <div style={{ borderRight: "1px solid var(--grid)" }}>
+      <div style={{ display: "flex", flex: "1 1 45%", minHeight: 0, gap: 12 }}>
+        <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto" }}>
           <PretradeForm
             lang={lang}
             ticket={ticket}
@@ -123,7 +124,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             busy={busy}
           />
         </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>
           {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
           {result ? (
             <PretradeResults lang={lang} result={result} onSubmit={() => void submitSim()} />
@@ -132,6 +133,14 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           )}
         </div>
       </div>
+      <PretradeCostCurve
+        lang={lang}
+        symbol={ticket.symbol}
+        side={ticket.side}
+        asOf={ticket.asOf}
+        rho={ticket.rho}
+        currentNotional={ticket.useQty ? null : ticket.notional}
+      />
     </div>
   );
 }

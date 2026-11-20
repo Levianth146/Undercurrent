@@ -49,14 +49,29 @@ export function DockHost({
           </div>
         ))}
       </div>
-      <div style={{ flex: 1, display: "flex", minHeight: 0, background: "var(--bg)", gap: 0 }}>
+      <div
+        style={{
+          flex: 1,
+          display: "flex",
+          minHeight: 0,
+          background: "var(--bg)",
+          gap: 0,
+          overflow: "hidden",
+        }}
+        data-testid="dock-body"
+      >
         {open.map((id, i) => (
           <div
             key={id}
+            className="uc-dock-panel"
+            data-testid={`dock-panel-${id}`}
             style={{
               flex: 1,
               minWidth: 0,
-              overflow: "auto",
+              minHeight: 0,
+              overflow: "hidden",
+              display: "flex",
+              flexDirection: "column",
               borderLeft: i > 0 ? "1px solid var(--grid)" : undefined,
               outline: active === id ? `1px solid var(--accent)` : undefined,
               outlineOffset: -1,

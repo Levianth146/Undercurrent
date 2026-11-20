@@ -129,14 +129,6 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
                 if first_evt.count():
                     first_evt.click()
                     page.wait_for_timeout(900)
-                # Scroll panel so 1m chart is fully in view (not cut by viewport)
-                page.evaluate(
-                    """() => {
-                      const p = document.querySelector('[data-testid="book-panel"]');
-                      if (p) p.scrollTop = p.scrollHeight;
-                    }"""
-                )
-                page.wait_for_timeout(200)
                 _assert_no_clipped_headers(page)
             elif mid == "portfolio":
                 page.wait_for_selector("[data-testid='portfolio-panel']", timeout=15_000)

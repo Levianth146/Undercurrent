@@ -88,6 +88,18 @@ export function BookPanel({
   const events = (data?.events || []) as Record<string, unknown>[];
   const tl = timeline.data?.body.data;
 
+  // Prefer ranking symbol; else first event — keeps 1m chart filling remaining height
+  useEffect(() => {
+    if (symbol) return;
+    const fromRank = ranking[0]?.symbol;
+    if (fromRank) {
+      setSymbol(String(fromRank));
+      return;
+    }
+    const fromEvt = events[0]?.symbol;
+    if (fromEvt) setSymbol(String(fromEvt));
+  }, [ranking, events, symbol]);
+
   const maxZ = useMemo(() => {
     let m = 1;
     for (const r of ranking) m = Math.max(m, Math.abs(Number(r.z_cr) || 0));
@@ -323,7 +335,7 @@ export function BookPanel({
   }, [tl, colors, lang]);
 
   return (
-    <div className="uc-panel-stack" style={{ overflow: "auto" }} data-testid="book-panel">
+    <div className="uc-panel-stack" data-testid="book-panel">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "nav.book")}
@@ -344,7 +356,6 @@ export function BookPanel({
           display: "flex",
           gap: 12,
           fontFamily: "var(--font-ui)",
-          flexShrink: 0,
         }}
       >
         <span>
@@ -361,29 +372,39 @@ export function BookPanel({
           {wholeDay ? t(lang, "book.wholeDay") : t(lang, "book.slotWindow")}
         </label>
       </div>
-      <div className="ag-theme-uc" style={{ height: 120, flexShrink: 0 }} data-testid="book-ranking">
-        <AgGridReact
-          theme={theme}
-          rowData={ranking}
-          columnDefs={rankCols}
-          defaultColDef={gridDefaultColDef}
-          localeText={{
-            ...gridLocaleText(lang),
-            noRowsToShow: t(lang, "book.rankingEmpty"),
-          }}
-          overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "book.rankingEmpty")}</span>`}
-          headerHeight={24}
-          rowHeight={22}
-          onRowClicked={(e) => {
-            const s = (e.data as RankRow | undefined)?.symbol;
-            if (s) setSymbol(s);
-          }}
-        />
-      </div>
-      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)", flexShrink: 0 }}>
+      {ranking.length === 0 ? (
+        <div className="uc-empty-one-line" data-testid="book-ranking">
+          {t(lang, "book.rankingEmpty")}
+        </div>
+      ) : (
+        <div
+          className="ag-theme-uc uc-panel-grow"
+          style={{ flex: "0 1 28%", minHeight: 80 }}
+          data-testid="book-ranking"
+        >
+          <AgGridReact
+            theme={theme}
+            rowData={ranking}
+            columnDefs={rankCols}
+            defaultColDef={gridDefaultColDef}
+            localeText={gridLocaleText(lang)}
+            headerHeight={24}
+            rowHeight={22}
+            onRowClicked={(e) => {
+              const s = (e.data as RankRow | undefined)?.symbol;
+              if (s) setSymbol(s);
+            }}
+          />
+        </div>
+      )}
+      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
         {t(lang, "book.events")}
       </strong>
-      <div className="ag-theme-uc" style={{ height: 120, flexShrink: 0 }} data-testid="book-events">
+      <div
+        className="ag-theme-uc uc-panel-grow"
+        style={{ flex: "1 1 30%", minHeight: 100 }}
+        data-testid="book-events"
+      >
         <AgGridReact
           theme={theme}
           rowData={events}
@@ -399,22 +420,24 @@ export function BookPanel({
           }}
         />
       </div>
-      {eventId != null ? <BookEventInspector lang={lang} eventId={eventId} /> : null}
-      {symbol ? (
-        <div style={{ flexShrink: 0, minHeight: 260, paddingBottom: 24 }}>
-          <ChartFrame
-            lang={lang}
-            title={`${t(lang, "book.timeline")} · ${symbol}`}
-            option={chartOption}
-            height={260}
-            group="book-module"
-            exportName={`book-timeline-${symbol}`}
-            onClick={(p) => {
-              const data = p.data as { eventId?: number } | undefined;
-              if (data?.eventId != null) setEventId(Number(data.eventId));
-            }}
-          />
+      {eventId != null ? (
+        <div style={{ maxHeight: "28%", overflow: "auto", minHeight: 0 }}>
+          <BookEventInspector lang={lang} eventId={eventId} />
         </div>
+      ) : null}
+      {symbol ? (
+        <ChartFrame
+          lang={lang}
+          title={`${t(lang, "book.timeline")} · ${symbol}`}
+          option={chartOption}
+          fill
+          group="book-module"
+          exportName={`book-timeline-${symbol}`}
+          onClick={(p) => {
+            const data = p.data as { eventId?: number } | undefined;
+            if (data?.eventId != null) setEventId(Number(data.eventId));
+          }}
+        />
       ) : null}
     </div>
   );

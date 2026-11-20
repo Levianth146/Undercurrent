@@ -34,6 +34,45 @@ def _load_dq_report(session_iso: str) -> dict[str, Any]:
     return build_report(session_iso)
 
 
+@router.get("/dq/trend")
+def dq_trend(
+    conn: Annotated[Connection, Depends(db_conn)],
+) -> dict[str, Any]:
+    """Cross-session DQ trend: latency p50/p95, frames, disconnects."""
+    _ = conn
+    points: list[dict[str, Any]] = []
+    if _REPORT_DIR.is_dir():
+        for path in sorted(_REPORT_DIR.glob("*.json")):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            lat = raw.get("latency") or {}
+            cov = raw.get("coverage") or {}
+            feed = raw.get("feed_reliability") or {}
+            disc = feed.get("disconnects_during_cont")
+            if disc is None and isinstance(feed.get("disconnects"), list):
+                disc = len(feed["disconnects"])
+            points.append(
+                {
+                    "session_date": raw.get("session_date") or path.stem,
+                    "p50_ms": lat.get("p50_ms"),
+                    "p95_ms": lat.get("p95_ms"),
+                    "frames": cov.get("frames_seen") or cov.get("frames"),
+                    "disconnects": disc if disc is not None else 0,
+                }
+            )
+    return wrap(
+        {"points": points},
+        data_as_of=None,
+        mode="REPLAY",
+        source="NEO",
+        quality="OK" if points else "NO_DATA",
+    )
+
+
 @router.get("/dq/{session_date}")
 def dq_day(
     session_date: date,
@@ -119,10 +158,75 @@ def dq_day(
     if len(fpm) > 240:
         step = max(1, len(fpm) // 240)
         fpm = fpm[::step][:240]
+    # Per-symbol table: frames (dup totals), stale_regress, first foreign frame
+    from collections import defaultdict
+
+    per: dict[str, dict[str, Any]] = defaultdict(lambda: {
+        "symbol": "",
+        "frames": 0,
+        "stale_regress": 0,
+        "first_foreign_ts": None,
+    })
+    for drow in report.get("duplicates") or []:
+        sym = str(drow.get("symbol") or "")
+        if not sym:
+            continue
+        per[sym]["symbol"] = sym
+        per[sym]["frames"] = int(drow.get("total") or 0)
+    issue_rows = conn.execute(
+        text(
+            """
+            SELECT symbol, issue_type,
+                   coalesce((details->>'count')::int, 1) AS n,
+                   details
+            FROM ops.dq_issue
+            WHERE session_date = :d
+              AND issue_type IN ('STALE_REGRESS', 'FOREIGN_SEED_LATE')
+            """
+        ),
+        {"d": session_date},
+    ).mappings().all()
+    for r in issue_rows:
+        sym = str(r["symbol"] or "")
+        if not sym:
+            continue
+        per[sym]["symbol"] = sym
+        if r["issue_type"] == "STALE_REGRESS":
+            per[sym]["stale_regress"] = int(r["n"] or 0)
+        elif r["issue_type"] == "FOREIGN_SEED_LATE":
+            det = r["details"]
+            if isinstance(det, str):
+                try:
+                    det = json.loads(det)
+                except json.JSONDecodeError:
+                    det = {}
+            if isinstance(det, dict):
+                per[sym]["first_foreign_ts"] = det.get("first_ts") or det.get("first_foreign_ts")
+    if not any(v.get("first_foreign_ts") for v in per.values()):
+        # Fallback: min foreign exchange_ts per symbol that day
+        frows = conn.execute(
+            text(
+                """
+                SELECT symbol, min(exchange_ts) AS t
+                FROM flow.foreign_snapshot
+                WHERE session_date = :d
+                GROUP BY symbol
+                """
+            ),
+            {"d": session_date},
+        ).mappings().all()
+        for r in frows:
+            sym = str(r["symbol"] or "")
+            if not sym:
+                continue
+            per[sym]["symbol"] = sym
+            per[sym]["first_foreign_ts"] = r["t"]
+    per_symbol = sorted(per.values(), key=lambda x: (-int(x.get("frames") or 0), str(x["symbol"])))
     report = {
         **report,
         "latency_histogram": latency_histogram,
         "frames_per_minute": fpm,
+        "per_symbol": per_symbol,
         "quality": report.get("quality") or "OK",
     }
     return wrap(

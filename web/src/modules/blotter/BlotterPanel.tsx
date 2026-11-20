@@ -152,8 +152,36 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
 
   const quickRead = (d?.quick_read as { vi?: string; en?: string } | undefined) || null;
 
+  const summary = useMemo(() => {
+    const n = rows.length;
+    const isVals = rows.map((r) => tcaIsBps(r.tca)).filter((v): v is number => v != null);
+    const avgIs = isVals.length ? isVals.reduce((a, b) => a + b, 0) / isVals.length : null;
+    let bandLo: number | null = null;
+    let bandHi: number | null = null;
+    let refusedNum = 0;
+    let refusedDen = 0;
+    for (const r of rows) {
+      const pret = (r as { pretrade?: { impact_bps?: number[] } }).pretrade;
+      const band = pret?.impact_bps;
+      if (Array.isArray(band) && band.length >= 2) {
+        const lo = Number(band[0]);
+        const hi = Number(band[1]);
+        if (Number.isFinite(lo) && Number.isFinite(hi)) {
+          bandLo = bandLo == null ? lo : Math.min(bandLo, lo);
+          bandHi = bandHi == null ? hi : Math.max(bandHi, hi);
+        }
+      }
+      const filled = Number(r.filled_qty ?? 0);
+      const refused = Number(tcaRefusedQty(r.tca) ?? 0);
+      refusedNum += refused;
+      refusedDen += filled + refused;
+    }
+    const refusedShare = refusedDen > 0 ? refusedNum / refusedDen : null;
+    return { n, avgIs, bandLo, bandHi, refusedShare };
+  }, [rows]);
+
   return (
-    <div className="uc-panel-stack">
+    <div className="uc-panel-stack" data-testid="blotter-panel">
       <PanelTitleStrip
         lang={lang}
         title={t(lang, "blotter.title")}
@@ -163,7 +191,42 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         configHash={list.data?.body.engine_config_hash}
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div className="ag-theme-uc" style={{ height: 220 }}>
+      {!id ? (
+        <div
+          data-testid="blotter-summary"
+          style={{
+            padding: "6px 10px",
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            display: "flex",
+            gap: 16,
+            flexWrap: "wrap",
+            borderBottom: "1px solid var(--grid)",
+          }}
+        >
+          <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
+          <span>
+            {t(lang, "blotter.ordersN")}: {summary.n}
+          </span>
+          <span>
+            {t(lang, "blotter.avgIs")}:{" "}
+            {summary.avgIs == null ? "—" : formatBps(summary.avgIs)}
+          </span>
+          <span>
+            {t(lang, "blotter.forecastBand")}:{" "}
+            {summary.bandLo == null || summary.bandHi == null
+              ? "—"
+              : `${formatBps(summary.bandLo)} … ${formatBps(summary.bandHi)}`}
+          </span>
+          <span>
+            {t(lang, "blotter.refusedShare")}:{" "}
+            {summary.refusedShare == null
+              ? "—"
+              : `${(summary.refusedShare * 100).toFixed(1)}%`}
+          </span>
+        </div>
+      ) : null}
+      <div className="ag-theme-uc uc-panel-grow" style={{ flex: 1, minHeight: 160 }}>
         <AgGridReact<OrderRow>
           theme={theme}
           rowData={rows}
@@ -177,13 +240,15 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       </div>
       {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {id && !fillsQ.isLoading ? (
-        <OrderDetail
-          lang={lang}
-          fills={fills}
-          tca={tcaRaw}
-          pretrade={pretradeRaw}
-          quickRead={quickRead}
-        />
+        <div className="uc-panel-grow" style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <OrderDetail
+            lang={lang}
+            fills={fills}
+            tca={tcaRaw}
+            pretrade={pretradeRaw}
+            quickRead={quickRead}
+          />
+        </div>
       ) : null}
     </div>
   );

@@ -193,6 +193,8 @@ export function ForeignPanel({
               display: "flex",
               flexDirection: "column",
               gap: 12,
+              minHeight: 0,
+              height: "100%",
             }}
           >
             <div style={{ padding: "4px 8px", fontWeight: 600 }}>
@@ -201,20 +203,22 @@ export function ForeignPanel({
                 {classLabel(lang, selected?.class)}
               </span>
             </div>
-            <ChartFrame
-              lang={lang}
-              title={t(lang, "foreign.chart")}
-              option={chartOption}
-              height={220}
-              group="foreign-module"
-              exportName={`foreign-${symbol}`}
-              onClick={(p) => {
-                if (p.seriesType === "scatter") {
-                  /* alert marker — stay on symbol panel */
-                }
-              }}
-            />
-            <div style={{ padding: 8, borderTop: "1px solid var(--grid)", flex: 1, overflow: "auto" }}>
+            <div style={{ flex: 1, minHeight: 220, minWidth: 0 }}>
+              <ChartFrame
+                lang={lang}
+                title={t(lang, "foreign.chart")}
+                option={chartOption}
+                fill
+                group="foreign-module"
+                exportName={`foreign-${symbol}`}
+                onClick={(p) => {
+                  if (p.seriesType === "scatter") {
+                    /* alert marker — stay on symbol panel */
+                  }
+                }}
+              />
+            </div>
+            <div style={{ padding: 8, borderTop: "1px solid var(--grid)", flex: "0 1 30%", overflow: "auto", minHeight: 0 }}>
               <strong>{t(lang, "foreign.alerts")}</strong>
               {alerts.length === 0 ? (
                 <div style={{ color: "var(--muted)" }}>{t(lang, "overview.alertsEmpty")}</div>
