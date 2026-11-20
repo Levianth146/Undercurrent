@@ -156,7 +156,7 @@
   "blotter.realized": "Thực hiện",
   "blotter.cumQty": "KL lũy kế",
   "blotter.fillsPx": "Giá khớp",
-  "blotter.arrivalPx": "Giá arrival",
+  "blotter.arrivalPx": "Giá đến (arrival)",
   "blotter.avgPx": "Giá TB khớp",
   "book.rankingEmpty": "Không có bẫy thanh khoản đang mở tại slot này",
   "portfolio.title": "Danh mục",

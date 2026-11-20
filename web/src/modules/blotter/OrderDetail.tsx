@@ -54,14 +54,24 @@ export function OrderDetail({
   const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
   const lastCumTs = lastCum?.[0] ?? null;
 
+  // Series colours: bars=accent, cum=up (green), fill px=muted-blue distinct from cum.
+  const colorFill = colors.accent;
+  const colorCum = colors.up;
+  const colorPx = colors.muted;
+
   const option = useMemo(
     () => ({
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 52, right: 64, top: 36, bottom: 36 },
+      color: [colorFill, colorCum, colorPx],
+      grid: { left: 56, right: 64, top: 40, bottom: 36 },
       tooltip: { trigger: "axis" },
       legend: {
-        data: [legendFill, legendCum, legendPx],
+        data: [
+          { name: legendFill, itemStyle: { color: colorFill } },
+          { name: legendCum, itemStyle: { color: colorCum } },
+          { name: legendPx, itemStyle: { color: colorPx } },
+        ],
         textStyle: { color: colors.text, fontSize: 12 },
         inactiveColor: colors.muted,
       },
@@ -107,7 +117,8 @@ export function OrderDetail({
           type: "bar",
           yAxisIndex: 0,
           data: model.fill_qty_series,
-          itemStyle: { color: colors.accent },
+          color: colorFill,
+          itemStyle: { color: colorFill },
           barMaxWidth: 4,
           large: false,
           clip: false,
@@ -118,7 +129,9 @@ export function OrderDetail({
           yAxisIndex: 0,
           showSymbol: false,
           data: model.cum_qty_series,
-          lineStyle: { width: 2, color: colors.up },
+          color: colorCum,
+          itemStyle: { color: colorCum },
+          lineStyle: { width: 2, color: colorCum },
           clip: false,
           sampling: null,
         },
@@ -128,31 +141,44 @@ export function OrderDetail({
           yAxisIndex: 1,
           showSymbol: false,
           data: model.fill_px_series,
-          lineStyle: { width: 1.5, color: colors.accent },
+          color: colorPx,
+          itemStyle: { color: colorPx },
+          lineStyle: { width: 1.5, color: colorPx },
           clip: false,
           sampling: null,
           markLine:
             model.arrival_px != null
               ? {
                   symbol: "none",
-                  label: { fontSize: 10, color: colors.text },
-                  data: [
-                    {
-                      yAxis: model.arrival_px,
-                      name: legendArrival,
-                      lineStyle: { type: "dashed", width: 1.5, color: colors.warn },
-                      label: {
-                        formatter: () =>
-                          `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
-                      },
-                    },
-                  ],
+                  silent: true,
+                  animation: false,
+                  label: {
+                    show: true,
+                    position: "insideStartTop",
+                    distance: 6,
+                    fontSize: 11,
+                    color: colors.text,
+                    formatter: `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
+                  },
+                  lineStyle: { type: "dashed", width: 1.5, color: colors.warn },
+                  data: [{ yAxis: model.arrival_px, name: legendArrival }],
                 }
               : undefined,
         },
       ],
     }),
-    [model, legendFill, legendCum, legendPx, legendArrival, colors, lang],
+    [
+      model,
+      legendFill,
+      legendCum,
+      legendPx,
+      legendArrival,
+      colors,
+      colorFill,
+      colorCum,
+      colorPx,
+      lang,
+    ],
   );
 
   return (
