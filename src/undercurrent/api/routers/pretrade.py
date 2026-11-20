@@ -11,6 +11,8 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.bars.baseline import adv20_vnd, sigma_d
+from undercurrent.execution.book_freshness import load_session_feed_from_db
 from undercurrent.execution.cli import HCM, _book_from_db, _parse_as_of
 from undercurrent.execution.format_out import result_to_json
 from undercurrent.execution.impact import build_ev_profile
@@ -67,20 +69,31 @@ def post_pretrade(
     qty = body.qty
     limit_px = Decimal(body.limit) if body.limit else None
     try:
-        book = _book_from_db(conn, body.symbol.upper(), as_of)
+        sym = body.symbol.upper()
+        # Same history path as CLI: ADV20 / σ_d from ref.daily_bar baselines
+        adv_f = adv20_vnd(conn, symbol=sym, asof=session_d)
+        sig = sigma_d(conn, symbol=sym, asof=session_d)
+        adv = Decimal(str(adv_f)) if adv_f is not None else None
+        feed_snap = load_session_feed_from_db(
+            conn, session_d.isoformat(), as_of, [sym]
+        )
+        last_r = feed_snap.last_recv_by_symbol.get(sym) if feed_snap else None
+        book = _book_from_db(conn, sym, as_of, last_recv_ts=last_r)
         integ = load_integrity_context(
             conn,
-            symbol=body.symbol.upper(),
+            symbol=sym,
             side=side_u,
             as_of=as_of,
             session_date=session_d,
             config_hash=eng_hash,
         )
-        adv = None
-        sig = None
+        fh = feed_snap.health_for(sym) if feed_snap is not None else None
         adv_shares = 0.0
-        if book and book.asks and book.asks[0].px > 0 and adv:
-            adv_shares = float(adv / book.asks[0].px)
+        if adv and book:
+            if side_u == "BUY" and book.asks and book.asks[0].px > 0:
+                adv_shares = float(adv / book.asks[0].px)
+            elif side_u == "SELL" and book.bids and book.bids[0].px > 0:
+                adv_shares = float(adv / book.bids[0].px)
         ev = build_ev_profile(
             prior_session_slot_vols={},
             n_prior_sessions=0,
@@ -99,11 +112,12 @@ def post_pretrade(
             sigma_d=sig,
             ev=ev,
             integrity=integ or IntegrityContext(available=False),
+            feed_health=fh,
             portfolio=port,
             limits=limits,
             fees=fees,
             portfolio_id=body.portfolio or "sim_default",
-            universe=[body.symbol.upper()],
+            universe=[sym],
         )
     except PretradeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

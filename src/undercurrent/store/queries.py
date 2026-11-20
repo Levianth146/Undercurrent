@@ -66,6 +66,14 @@ def list_session_summaries(
             row = get_stage_run(conn, session_date=d, stage=stage)
             statuses[stage] = str(row["status"]) if row else "missing"
         complete = all(statuses[s] == "ok" for s in ("ssi", "ingest", "engine"))
+        dq = _dq_rollup(conn, d)
+        # Session quality for UI: complete sessions with only INFO issues → OK
+        if complete:
+            quality = "OK"
+        elif statuses.get("engine") == "ok":
+            quality = "DEGRADED"
+        else:
+            quality = "NO_DATA"
         out.append(
             {
                 "session_date": d.isoformat(),
@@ -73,7 +81,8 @@ def list_session_summaries(
                 "ingest": statuses["ingest"],
                 "engine": statuses["engine"],
                 "complete": complete,
-                "dq": _dq_rollup(conn, d),
+                "quality": quality,
+                "dq": dq,
             }
         )
     return out, next_c
@@ -354,6 +363,34 @@ def bars_1m(
     return items, next_c
 
 
+def _latency_percentiles_ms(conn: Connection, session_date: date) -> dict[str, float | None]:
+    """EXCHANGE→recv latency percentiles (ms) from quote_snapshot sample."""
+    rows = conn.execute(
+        text(
+            """
+            SELECT extract(epoch from (recv_ts - exchange_ts)) * 1000 AS ms
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d
+              AND recv_ts IS DISTINCT FROM exchange_ts
+            ORDER BY ms
+            LIMIT 50000
+            """
+        ),
+        {"d": session_date},
+    ).fetchall()
+    vals = [float(r[0]) for r in rows if r[0] is not None]
+    if not vals:
+        return {"p50": None, "p95": None, "p99": None}
+
+    def pct(p: float) -> float:
+        if len(vals) == 1:
+            return vals[0]
+        idx = min(len(vals) - 1, max(0, int(round(p * (len(vals) - 1)))))
+        return round(vals[idx], 2)
+
+    return {"p50": pct(0.50), "p95": pct(0.95), "p99": pct(0.99)}
+
+
 def dq_day_report(conn: Connection, *, session_date: date) -> dict[str, Any] | None:
     n = conn.execute(
         text("SELECT COUNT(*)::int FROM ops.dq_issue WHERE session_date = :d"),
@@ -368,7 +405,11 @@ def dq_day_report(conn: Connection, *, session_date: date) -> dict[str, Any] | N
         ),
         {"d": session_date},
     ).scalar()
-    if not n and not conn_n:
+    frames = conn.execute(
+        text("SELECT COUNT(*)::int FROM mkt.quote_snapshot WHERE session_date = :d"),
+        {"d": session_date},
+    ).scalar()
+    if not n and not conn_n and not frames:
         return None
     issues = conn.execute(
         text(
@@ -381,12 +422,36 @@ def dq_day_report(conn: Connection, *, session_date: date) -> dict[str, Any] | N
         ),
         {"d": session_date},
     ).mappings().all()
+    gaps = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM ops.dq_issue
+            WHERE session_date = :d AND issue_type = 'FEED_GAP'
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    renewals = conn.execute(
+        text(
+            """
+            SELECT COUNT(*)::int FROM ops.dq_issue
+            WHERE session_date = :d AND issue_type ILIKE '%TOKEN%'
+            """
+        ),
+        {"d": session_date},
+    ).scalar()
+    latency = _latency_percentiles_ms(conn, session_date)
     return {
-        "coverage": {"dq_issue_rows": int(n or 0)},
-        "latency": {"p50": None, "p95": None, "p99": None},
+        "coverage": {"dq_issue_rows": int(n or 0), "frames": int(frames or 0)},
+        "latency": latency,
         "issues": [dict(r) for r in issues],
-        "feed_reliability": {"conn_events": int(conn_n or 0)},
-        "token_renewals": None,
+        "feed_reliability": {
+            "conn_events": int(conn_n or 0),
+            "disconnects": int(conn_n or 0),
+            "gaps": int(gaps or 0),
+        },
+        "token_renewals": int(renewals or 0),
+        "quality": "OK",
     }
 
 

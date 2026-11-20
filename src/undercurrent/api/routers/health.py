@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -138,6 +137,10 @@ def get_health(conn: Annotated[Connection, Depends(db_conn)]) -> dict[str, Any]:
         "last_daily_bar_date": None,
         "missing_vs_calendar": None,
     }
+    # data_as_of = last market data time, never wall clock
+    data_as_of = None
+    if neo.get("last_frame_ts"):
+        data_as_of = neo["last_frame_ts"]
     return wrap(
         {
             "db_ok": ok,
@@ -149,7 +152,7 @@ def get_health(conn: Annotated[Connection, Depends(db_conn)]) -> dict[str, Any]:
             "neo": neo,
             "ssi": ssi,
         },
-        data_as_of=datetime.now(_HCM),
+        data_as_of=data_as_of,
         mode="REPLAY",
         source="NEO",
         quality=quality,  # type: ignore[arg-type]
