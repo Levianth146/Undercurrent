@@ -192,13 +192,17 @@ export function BookPanel({
           {wholeDay ? t(lang, "book.wholeDay") : t(lang, "book.slotWindow")}
         </label>
       </div>
-      <div className="ag-theme-uc" style={{ height: 160 }}>
+      <div className="ag-theme-uc" style={{ height: 160 }} data-testid="book-ranking">
         <AgGridReact
           theme={theme}
           rowData={ranking}
           columnDefs={rankCols}
           defaultColDef={gridDefaultColDef}
-          localeText={gridLocaleText(lang)}
+          localeText={{
+            ...gridLocaleText(lang),
+            noRowsToShow: t(lang, "book.rankingEmpty"),
+          }}
+          overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "book.rankingEmpty")}</span>`}
           headerHeight={24}
           rowHeight={22}
         />

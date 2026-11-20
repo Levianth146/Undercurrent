@@ -30,4 +30,21 @@ describe("orderDetailModel (order 42 fixture)", () => {
     expect(m.avg_px).toBeCloseTo(248397.52, 1);
     expect(m.fills.length).toBeGreaterThan(10);
   });
+
+  it("last cumulative time-series point equals 40300", () => {
+    const m = buildOrderDetailModel(fills, tca, pretrade);
+    expect(m.cum_qty_series.length).toBeGreaterThan(0);
+    const last = m.cum_qty_series[m.cum_qty_series.length - 1]!;
+    expect(last[1]).toBe(40300);
+    // Last fill ~14:03 ICT (fixture lands 14:03–14:04)
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(last[0]));
+    const g = (ty: string) => parts.find((p) => p.type === ty)?.value ?? "";
+    const clock = `${g("hour")}:${g("minute")}`;
+    expect(["14:03", "14:04"]).toContain(clock);
+  });
 });

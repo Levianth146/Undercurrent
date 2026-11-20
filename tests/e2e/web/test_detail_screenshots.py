@@ -60,6 +60,10 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         assert "16.18" in forecast and "30.3" in forecast, forecast
         fee = page.get_by_test_id("order-fee").inner_text()
         assert fee not in {"—", "0", ""}, fee
+        detail = page.get_by_test_id("order-detail").inner_text()
+        assert "blotter." not in detail, f"raw i18n key in OrderDetail: {detail[:200]}"
+        cum = page.get_by_test_id("order-cum-qty").inner_text()
+        assert "40.300" in cum or "40300" in cum.replace(".", "").replace(",", ""), cum
         path_od = out / "vi-classic-order-detail-42.png"
         page.screenshot(path=str(path_od), full_page=False)
         assert path_od.is_file() and path_od.stat().st_size > 1000

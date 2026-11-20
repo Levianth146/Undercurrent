@@ -13,4 +13,26 @@ if (missingEn.length || missingVi.length) {
   console.error("i18n key mismatch", { missingEn, missingVi });
   process.exit(1);
 }
+
+/**
+ * Fail if any catalog *value* (rendered UI string) looks like an untranslated
+ * key, e.g. blotter.fillsPx. Pattern: /^[a-z]+\.[a-zA-Z]+$/
+ */
+const KEY_SHAPED = /^[a-z]+\.[a-zA-Z]+$/;
+const keyShapedValues = [];
+for (const [lang, cat] of [
+  ["vi", vi],
+  ["en", en],
+]) {
+  for (const [k, v] of Object.entries(cat)) {
+    if (typeof v === "string" && KEY_SHAPED.test(v.trim())) {
+      keyShapedValues.push({ lang, key: k, value: v });
+    }
+  }
+}
+if (keyShapedValues.length) {
+  console.error("i18n value looks like an untranslated key:", keyShapedValues);
+  process.exit(1);
+}
+
 console.log(`i18n ok (${vk.length} keys)`);

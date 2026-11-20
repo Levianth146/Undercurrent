@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import ReactECharts from "echarts-for-react";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
-import { formatClock } from "../../format/time";
 import { formatBps } from "../../format/bps";
 import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
@@ -30,12 +29,10 @@ export function OrderDetail({
     [fills, tca, pretrade],
   );
   const forecast = model.forecast_bps;
-  const clocks = model.fills.map((f) => formatClock(f.ts));
-  const fillQty = model.fills.map((f) => f.qty || 0);
-  const fillPx = model.fills.map((f) => {
-    const n = typeof f.px === "number" ? f.px : Number(f.px);
-    return Number.isFinite(n) ? n : null;
-  });
+  const legendFill = t(lang, "blotter.fills");
+  const legendCum = t(lang, "blotter.cumQty");
+  const legendPx = t(lang, "blotter.fillsPx");
+  const legendArrival = t(lang, "blotter.arrivalPx");
 
   return (
     <div style={{ padding: 8 }} data-testid="order-detail">
@@ -74,25 +71,33 @@ export function OrderDetail({
           <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.realized_bps)}</div>
         </div>
       </div>
-      <strong>{t(lang, "blotter.fills")}</strong>
+      <strong>{legendFill}</strong>
       <ReactECharts
-        style={{ height: 220 }}
+        style={{ height: 240 }}
         option={{
           backgroundColor: "transparent",
-          grid: { left: 48, right: 56, top: 28, bottom: 28 },
+          grid: { left: 52, right: 64, top: 32, bottom: 36 },
           tooltip: { trigger: "axis" },
           legend: {
-            data: [
-              t(lang, "blotter.fill"),
-              t(lang, "blotter.cumQty"),
-              t(lang, "blotter.fillPx"),
-            ],
+            data: [legendFill, legendCum, legendPx],
             textStyle: { color: "var(--muted)", fontSize: 11 },
           },
           xAxis: {
-            type: "category",
-            data: clocks,
-            axisLabel: { color: "var(--muted)", fontSize: 10 },
+            type: "time",
+            axisLabel: {
+              color: "var(--muted)",
+              fontSize: 10,
+              formatter: (v: number) => {
+                const parts = new Intl.DateTimeFormat("en-GB", {
+                  timeZone: "Asia/Ho_Chi_Minh",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                }).formatToParts(new Date(v));
+                const g = (ty: string) => parts.find((p) => p.type === ty)?.value ?? "";
+                return `${g("hour")}:${g("minute")}`;
+              },
+            },
           },
           yAxis: [
             {
@@ -103,67 +108,51 @@ export function OrderDetail({
             },
             {
               type: "value",
-              name: t(lang, "col.avgPx"),
+              name: legendPx,
+              scale: true,
               axisLabel: { color: "var(--muted)", fontSize: 10 },
               splitLine: { show: false },
             },
           ],
           series: [
             {
-              name: t(lang, "blotter.fill"),
+              name: legendFill,
               type: "bar",
               yAxisIndex: 0,
-              data: fillQty,
+              data: model.fill_qty_series,
               itemStyle: { color: "var(--accent)" },
-              barWidth: 4,
+              barMaxWidth: 6,
             },
             {
-              name: t(lang, "blotter.cumQty"),
+              name: legendCum,
               type: "line",
               yAxisIndex: 0,
               showSymbol: false,
-              data: model.cum_qty,
+              data: model.cum_qty_series,
               lineStyle: { width: 1.5, color: "var(--up)" },
             },
             {
-              name: t(lang, "blotter.fillPx"),
+              name: legendPx,
               type: "line",
               yAxisIndex: 1,
               showSymbol: false,
-              data: fillPx,
+              data: model.fill_px_series,
               lineStyle: { width: 1, color: "var(--muted)" },
               markLine:
-                model.arrival_px != null || model.avg_px != null
+                model.arrival_px != null
                   ? {
                       symbol: "none",
                       label: { fontSize: 10, color: "var(--muted)" },
                       data: [
-                        ...(model.arrival_px != null
-                          ? [
-                              {
-                                yAxis: model.arrival_px,
-                                name: t(lang, "blotter.arrivalPx"),
-                                lineStyle: { type: "dashed", color: "var(--warn)" },
-                                label: {
-                                  formatter: () =>
-                                    `${t(lang, "blotter.arrivalPx")} ${formatPrice(model.arrival_px, lang)}`,
-                                },
-                              },
-                            ]
-                          : []),
-                        ...(model.avg_px != null
-                          ? [
-                              {
-                                yAxis: model.avg_px,
-                                name: t(lang, "blotter.avgPx"),
-                                lineStyle: { type: "solid", color: "var(--up)" },
-                                label: {
-                                  formatter: () =>
-                                    `${t(lang, "blotter.avgPx")} ${formatPrice(model.avg_px, lang)}`,
-                                },
-                              },
-                            ]
-                          : []),
+                        {
+                          yAxis: model.arrival_px,
+                          name: legendArrival,
+                          lineStyle: { type: "dashed", color: "var(--warn)" },
+                          label: {
+                            formatter: () =>
+                              `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
+                          },
+                        },
                       ],
                     }
                   : undefined,
@@ -171,7 +160,10 @@ export function OrderDetail({
           ],
         }}
       />
-      <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, marginTop: 4 }}>
+      <div
+        style={{ fontFamily: "var(--font-mono)", fontSize: 11, marginTop: 4 }}
+        data-testid="order-cum-qty"
+      >
         Σ qty {formatQty(model.cum_qty[model.cum_qty.length - 1] ?? 0, lang)}
       </div>
     </div>

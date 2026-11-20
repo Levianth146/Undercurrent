@@ -10,6 +10,9 @@ export type FillRow = {
 export type TcaBlob = Record<string, unknown> | null | undefined;
 export type PretradeBlob = Record<string, unknown> | null | undefined;
 
+/** ECharts time-axis point: [epoch_ms, value]. */
+export type TimePoint = [number, number];
+
 export type OrderDetailModel = {
   is_bps: number | null;
   fee_vnd: number | null;
@@ -21,7 +24,19 @@ export type OrderDetailModel = {
   avg_px: number | null;
   fills: FillRow[];
   cum_qty: number[];
+  /** Per-fill qty bars on time axis. */
+  fill_qty_series: TimePoint[];
+  /** Cumulative filled qty on time axis (last point = total filled). */
+  cum_qty_series: TimePoint[];
+  /** Per-fill price on right (price) axis. */
+  fill_px_series: TimePoint[];
 };
+
+export function fillTsMs(ts: string | undefined): number | null {
+  if (!ts) return null;
+  const ms = Date.parse(ts);
+  return Number.isFinite(ms) ? ms : null;
+}
 
 function num(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -70,10 +85,20 @@ export function buildOrderDetailModel(
   pretrade: PretradeBlob,
 ): OrderDetailModel {
   const cum: number[] = [];
+  const fill_qty_series: TimePoint[] = [];
+  const cum_qty_series: TimePoint[] = [];
+  const fill_px_series: TimePoint[] = [];
   let running = 0;
   for (const f of fills) {
-    running += f.qty || 0;
+    const ms = fillTsMs(f.ts);
+    const q = f.qty || 0;
+    running += q;
     cum.push(running);
+    if (ms == null) continue;
+    fill_qty_series.push([ms, q]);
+    cum_qty_series.push([ms, running]);
+    const px = num(f.px);
+    if (px != null) fill_px_series.push([ms, px]);
   }
   const isBps = num(tca?.IS_bps ?? tca?.is_bps ?? tca?.realized_bps);
   const refused =
@@ -93,5 +118,8 @@ export function buildOrderDetailModel(
     avg_px: num(tca?.P_exec ?? tca?.p_exec),
     fills,
     cum_qty: cum,
+    fill_qty_series,
+    cum_qty_series,
+    fill_px_series,
   };
 }
