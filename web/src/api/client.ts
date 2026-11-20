@@ -1,4 +1,5 @@
 import type { Envelope } from "./types";
+import { noteRequestTiming } from "./timing";
 
 const base = (import.meta.env.VITE_API_BASE as string) || "/v1";
 const key = (import.meta.env.VITE_UC_API_KEY as string) || "";
@@ -19,6 +20,7 @@ export async function apiGet<T>(path: string): Promise<{ body: Envelope<T>; rttM
   if (key) headers["X-API-Key"] = key;
   const res = await fetch(`${base}${path}`, { headers });
   const rttMs = performance.now() - t0;
+  noteRequestTiming(path, rttMs);
   const body = (await res.json()) as Envelope<T>;
   if (!res.ok) {
     throw new ApiError(`HTTP ${res.status}`, res.status, body);
@@ -42,6 +44,7 @@ export async function apiPost<T>(
     body: JSON.stringify(payload),
   });
   const rttMs = performance.now() - t0;
+  noteRequestTiming(path, rttMs);
   const body = (await res.json()) as Envelope<T>;
   if (!res.ok) {
     throw new ApiError(`HTTP ${res.status}`, res.status, (body as { detail?: unknown }).detail ?? body);

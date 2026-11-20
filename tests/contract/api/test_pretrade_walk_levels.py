@@ -27,4 +27,6 @@ async def test_pretrade_walk_levels_shape(api_client) -> None:
         assert sum(int(x["qty_taken"]) for x in levels) == q_vis
         for row in levels:
             assert "level" in row and "price" in row and "qty_taken" in row
+            assert "qty_visible" in row
             assert isinstance(row["price"], str)
+            assert int(row["qty_visible"]) >= int(row["qty_taken"])

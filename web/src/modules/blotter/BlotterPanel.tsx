@@ -11,8 +11,19 @@ import { gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
 import { formatPrice } from "../../format/price";
+import { formatQty } from "../../format/qty";
 import { OrderDetail } from "./OrderDetail";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+
+type TcaBlob = {
+  is_bps?: number;
+  IS_bps?: number;
+  fee_bps?: number;
+  Fee_bps?: number;
+  refused_qty?: number;
+  phantom_refused_qty?: number;
+  refused_cancel_qty?: number;
+};
 
 type OrderRow = {
   order_id?: string | number;
@@ -23,12 +34,24 @@ type OrderRow = {
   qty?: number;
   filled_qty?: number;
   avg_px?: string | number;
-  tca?: {
-    is_bps?: number;
-    fee_bps?: number;
-    refused_qty?: number;
-  };
+  tca?: TcaBlob | null;
 };
+
+function tcaIsBps(t: TcaBlob | null | undefined): number | null {
+  if (!t) return null;
+  const v = t.is_bps ?? t.IS_bps;
+  return v == null ? null : Number(v);
+}
+function tcaFeeBps(t: TcaBlob | null | undefined): number | null {
+  if (!t) return null;
+  const v = t.fee_bps ?? t.Fee_bps;
+  return v == null ? null : Number(v);
+}
+function tcaRefusedQty(t: TcaBlob | null | undefined): number | null {
+  if (!t) return null;
+  const v = t.refused_qty ?? t.phantom_refused_qty ?? t.refused_cancel_qty;
+  return v == null ? null : Number(v);
+}
 
 export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: number }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
@@ -48,7 +71,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     : (raw as { items?: OrderRow[] })?.items || [];
   const d = detail.data?.body.data;
   const fills = (d?.fills as { ts?: string; qty?: number }[]) || [];
-  const tca = (d?.tca as Record<string, unknown>) || null;
+  const tcaRaw = (d?.tca as (TcaBlob & Record<string, unknown>) | null) || null;
 
   const cols = useMemo<ColDef<OrderRow>[]>(
     () => [
@@ -68,6 +91,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         width: 80,
         type: "rightAligned",
         cellClass: "uc-num",
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
       {
         field: "filled_qty",
@@ -79,6 +103,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           p.data?.filled_qty ??
           (p.data as { filled?: number } | undefined)?.filled ??
           null,
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
       {
         field: "avg_px",
@@ -94,7 +119,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         width: 90,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueGetter: (p) => p.data?.tca?.is_bps,
+        valueGetter: (p) => tcaIsBps(p.data?.tca),
         valueFormatter: (p) => formatBps(p.value as number | null | undefined),
       },
       {
@@ -103,7 +128,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         width: 90,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueGetter: (p) => p.data?.tca?.fee_bps,
+        valueGetter: (p) => tcaFeeBps(p.data?.tca),
         valueFormatter: (p) => formatBps(p.value as number | null | undefined),
       },
       {
@@ -112,7 +137,8 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         width: 100,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueGetter: (p) => p.data?.tca?.refused_qty,
+        valueGetter: (p) => tcaRefusedQty(p.data?.tca),
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
     ],
     [lang],
@@ -146,14 +172,24 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           lang={lang}
           fills={fills}
           tca={
-            tca
+            tcaRaw
               ? {
-                  is_bps: tca.is_bps as number | null | undefined,
-                  fee_vnd: tca.fee_vnd as string | number | null | undefined,
-                  refused_qty: tca.refused_qty as number | null | undefined,
-                  refused_reason: tca.refused_reason as string | null | undefined,
-                  forecast_bps: tca.forecast_bps as [number, number] | null | undefined,
-                  realized_bps: tca.realized_bps as number | null | undefined,
+                  is_bps: tcaIsBps(tcaRaw),
+                  fee_vnd: (tcaRaw.fee_vnd ?? tcaRaw.Fee_vnd) as
+                    | string
+                    | number
+                    | null
+                    | undefined,
+                  refused_qty: tcaRefusedQty(tcaRaw),
+                  refused_reason: (tcaRaw.refused_reason as string | null | undefined) ?? null,
+                  forecast_bps: (tcaRaw.forecast_impact_bps ?? tcaRaw.forecast_bps) as
+                    | [number, number]
+                    | null
+                    | undefined,
+                  realized_bps: (tcaRaw.IS_bps ?? tcaRaw.realized_bps ?? tcaRaw.is_bps) as
+                    | number
+                    | null
+                    | undefined,
                 }
               : null
           }

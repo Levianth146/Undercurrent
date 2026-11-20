@@ -27,6 +27,32 @@ def _neo_block(conn: Connection, session_date: Any) -> dict[str, Any]:
             "feed_gap_bars": None,
             "token_renewals_today": None,
         }
+    # Prefer PIPELINE_STATS (indexed ops.dq_issue) over COUNT(*) on quote_snapshot
+    # which is multi-million rows and dominated status-bar RTT.
+    import json
+
+    stats_row = conn.execute(
+        text(
+            """
+            SELECT details FROM ops.dq_issue
+            WHERE session_date = :d AND issue_type = 'PIPELINE_STATS'
+            ORDER BY detected_at DESC NULLS LAST, issue_id DESC
+            LIMIT 1
+            """
+        ),
+        {"d": session_date},
+    ).mappings().first()
+    frames: int = 0
+    last_ts = None
+    if stats_row and stats_row.get("details") is not None:
+        details = stats_row["details"]
+        if isinstance(details, str):
+            try:
+                details = json.loads(details)
+            except json.JSONDecodeError:
+                details = {}
+        if isinstance(details, dict):
+            frames = int(details.get("frames_seen") or details.get("frames") or 0)
     last_ts = conn.execute(
         text(
             """
@@ -36,15 +62,18 @@ def _neo_block(conn: Connection, session_date: Any) -> dict[str, Any]:
         ),
         {"d": session_date},
     ).scalar()
-    frames = conn.execute(
-        text(
-            """
-            SELECT COUNT(*)::int FROM mkt.quote_snapshot
-            WHERE session_date = :d
-            """
-        ),
-        {"d": session_date},
-    ).scalar()
+    if frames <= 0:
+        # Fallback only when PIPELINE_STATS missing — avoid on the hot path
+        frames_raw = conn.execute(
+            text(
+                """
+                SELECT COUNT(*)::int FROM mkt.quote_snapshot
+                WHERE session_date = :d
+                """
+            ),
+            {"d": session_date},
+        ).scalar()
+        frames = int(frames_raw or 0)
     disconnects = conn.execute(
         text(
             """

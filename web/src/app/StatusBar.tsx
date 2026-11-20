@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
+import { getLastRttMs, subscribeRtt } from "../api/timing";
 import type { HealthData } from "../api/types";
 import { formatMarketTs } from "../format/time";
 import { isLiveStale } from "../format/stale";
@@ -51,10 +52,12 @@ export function StatusBar({
   refreshKey: number;
 }) {
   const [clock, setClock] = useState(() => formatMarketTs(new Date().toISOString()));
+  const [rttMs, setRttMs] = useState(() => getLastRttMs());
   useEffect(() => {
     const id = setInterval(() => setClock(formatMarketTs(new Date().toISOString())), 1000);
     return () => clearInterval(id);
   }, []);
+  useEffect(() => subscribeRtt(setRttMs), []);
 
   const q = useQuery({
     queryKey: ["health", refreshKey],
@@ -87,7 +90,12 @@ export function StatusBar({
     ? `${ssi.last_daily_bar_date}${ssi.missing_vs_calendar != null ? ` · ${ssi.missing_vs_calendar}` : ""}`
     : "—";
   const asOfVal = `${formatMarketTs(dataTime)}${stale ? " STALE" : ""}`;
-  const rtt = q.data ? `${Math.round(q.data.rttMs)} ms` : "—";
+  const rtt =
+    rttMs > 0
+      ? `${Math.round(rttMs)} ms`
+      : q.data
+        ? `${Math.round(q.data.rttMs)} ms`
+        : "—";
   const refreshed = q.dataUpdatedAt
     ? formatMarketTs(new Date(q.dataUpdatedAt).toISOString())
     : "—";

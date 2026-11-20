@@ -143,14 +143,21 @@ export function OverviewPanel({
         : feed.conn_events);
   const gaps = feed.feed_gap_bars ?? feed.gaps ?? "—";
 
+  const fmtCount = (n: unknown) => {
+    if (n === null || n === undefined || n === "—") return "—";
+    const v = typeof n === "number" ? n : Number(n);
+    if (!Number.isFinite(v)) return String(n);
+    const loc = lang === "en" ? "en-US" : "vi-VN";
+    return Math.round(v).toLocaleString(loc);
+  };
   const dqTable = [
-    { metric: t(lang, "overview.dq.frames"), value: frames ?? "—" },
+    { metric: t(lang, "overview.dq.frames"), value: fmtCount(frames) },
     { metric: t(lang, "overview.dq.latencyP50"), value: roundMs(latency.p50_ms ?? latency.p50) },
     { metric: t(lang, "overview.dq.latencyP95"), value: roundMs(latency.p95_ms ?? latency.p95) },
     { metric: t(lang, "overview.dq.latencyP99"), value: roundMs(latency.p99_ms ?? latency.p99) },
-    { metric: t(lang, "overview.dq.disconnects"), value: disconnects ?? "—" },
-    { metric: t(lang, "overview.dq.gaps"), value: gaps },
-    { metric: t(lang, "overview.dq.tokenRenewals"), value: renewals },
+    { metric: t(lang, "overview.dq.disconnects"), value: fmtCount(disconnects) },
+    { metric: t(lang, "overview.dq.gaps"), value: fmtCount(gaps) },
+    { metric: t(lang, "overview.dq.tokenRenewals"), value: fmtCount(renewals) },
   ];
   const issueRows = (d?.issues || []).map((i) => ({
     metric: `${i.issue_type || "—"} (${i.severity || ""})`,

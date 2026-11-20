@@ -4,6 +4,7 @@ import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
 import { formatBps } from "../../format/bps";
+import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
 
 type Fill = { ts?: string; qty?: number; px?: string | number; fee_vnd?: string | number };
@@ -50,7 +51,9 @@ export function OrderDetail({
         </div>
         <div>
           <div>{t(lang, "blotter.refusedQty")}</div>
-          <div style={{ fontFamily: "var(--font-mono)" }}>{tca?.refused_qty ?? "—"}</div>
+          <div style={{ fontFamily: "var(--font-mono)" }}>
+            {formatQty(tca?.refused_qty, lang)}
+          </div>
         </div>
         <div>
           <div>{t(lang, "blotter.refusedReason")}</div>
@@ -115,7 +118,7 @@ export function OrderDetail({
         }}
       />
       <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, marginTop: 4 }}>
-        Σ qty {cum[cum.length - 1] ?? 0}
+        Σ qty {formatQty(cum[cum.length - 1] ?? 0, lang)}
       </div>
     </div>
   );

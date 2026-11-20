@@ -26,7 +26,8 @@ class WalkResult:
     VWAP_vis: Decimal | None
     cost_vis_bps: float | None
     fillable_inside_band: float
-    levels_used: list[tuple[Decimal, int]]
+    # (price, qty_taken, qty_visible_at_level)
+    levels_used: list[tuple[Decimal, int, int]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +88,7 @@ def walk_book(
     q_rem = Q
     filled = 0
     notional = Decimal(0)
-    used: list[tuple[Decimal, int]] = []
+    used: list[tuple[Decimal, int, int]] = []
     for lvl in levels[:3]:
         if q_rem <= 0:
             break
@@ -106,7 +107,7 @@ def walk_book(
         take = min(q_rem, lvl.qty)
         filled += take
         notional += px * take
-        used.append((px, take))
+        used.append((px, take, int(lvl.qty)))
         q_rem -= take
 
     pct = (filled / Q) if Q > 0 else 0.0

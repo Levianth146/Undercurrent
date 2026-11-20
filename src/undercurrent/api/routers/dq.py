@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
@@ -14,15 +17,31 @@ from undercurrent.dq.report import build_report
 
 router = APIRouter(tags=["dq"])
 
+_REPORT_DIR = Path("reports/dq")
+
+
+@lru_cache(maxsize=64)
+def _load_dq_report(session_iso: str) -> dict[str, Any]:
+    """Prefer published reports/dq/<date>.json (fast); else build_report."""
+    path = _REPORT_DIR / f"{session_iso}.json"
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+        except (OSError, json.JSONDecodeError):
+            pass
+    return build_report(session_iso)
+
 
 @router.get("/dq/{session_date}")
 def dq_day(
     session_date: date,
     conn: Annotated[Connection, Depends(db_conn)],
 ) -> dict[str, Any]:
-    # conn kept for dependency/auth consistency; build_report opens its own engine
+    # conn kept for dependency/auth consistency; report uses published JSON or engine
     _ = conn
-    report = build_report(session_date.isoformat())
+    report = dict(_load_dq_report(session_date.isoformat()))
     cov = report.get("coverage") or {}
     frames = int(cov.get("frames_seen") or 0)
     issues = report.get("issues") or []

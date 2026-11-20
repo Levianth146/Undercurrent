@@ -224,6 +224,30 @@ def foreign_series(
     return items, next_c
 
 
+def _book_stale_total(session_date: date, config_hash: str) -> int | None:
+    """Prefer reports/book/<date>.json stale_book_total (pull_diagnostics sum)."""
+    from pathlib import Path
+
+    path = Path("reports/book") / f"{session_date.isoformat()}.json"
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    # Prefer matching config_hash when present; else accept report total
+    report_hash = payload.get("engine_config_hash") or payload.get("config_hash")
+    if report_hash and str(report_hash) != str(config_hash):
+        # Still use total — report is the published day artifact
+        pass
+    if "stale_book_total" in payload:
+        return int(payload.get("stale_book_total") or 0)
+    diags = payload.get("pull_diagnostics") or []
+    if diags:
+        return sum(int(d.get("stale_book") or 0) for d in diags)
+    return None
+
+
 def book_day(
     conn: Connection,
     *,
@@ -231,45 +255,102 @@ def book_day(
     config_hash: str,
     run_id: str | None,
     at: str | None = None,
+    whole_day: bool = False,
 ) -> dict[str, Any]:
-    """Book day payload; when ``at`` set, include server ranking for that slot."""
+    """Book day payload; when ``at`` set, include server ranking for that slot.
+
+    Events are filtered to the 5-minute slot window around ``at`` unless
+    ``whole_day`` is True (then up to 5000 events for the session).
+    ``STALE_BOOK_totals`` comes from the published book report when available
+    (pull_diagnostics sum), not from analytics.alert.
+    """
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+
+    hcm = ZoneInfo("Asia/Ho_Chi_Minh")
     params: dict[str, Any] = {"d": session_date, "h": config_hash}
     run_filter = ""
     if run_id:
         params["r"] = run_id
         run_filter = "AND run_id = :r"
-    events = conn.execute(
+
+    kind_rows = conn.execute(
         text(
             f"""
-            SELECT event_id, ts, symbol, kind, side, price, qty, details
+            SELECT kind, COUNT(*)::int AS n
             FROM analytics.book_event
             WHERE session_date = :d AND config_hash = :h {run_filter}
-            ORDER BY ts ASC
-            LIMIT 500
+            GROUP BY kind
             """
         ),
         params,
     ).mappings().all()
-    kind_counts: dict[str, int] = {}
-    for e in events:
-        k = str(e["kind"])
-        kind_counts[k] = kind_counts.get(k, 0) + 1
-    stale = conn.execute(
+    kind_counts = {str(r["kind"]): int(r["n"]) for r in kind_rows}
+
+    event_sql = f"""
+            SELECT event_id, ts, symbol, kind, side, price, qty, details
+            FROM analytics.book_event
+            WHERE session_date = :d AND config_hash = :h {run_filter}
+    """
+    if at and not whole_day:
+        hh, mm = at.split(":")
+        t0 = datetime(
+            session_date.year,
+            session_date.month,
+            session_date.day,
+            int(hh),
+            int(mm),
+            tzinfo=hcm,
+        )
+        t1 = t0 + timedelta(minutes=5)
+        params["t0"] = t0
+        params["t1"] = t1
+        event_sql += " AND ts >= :t0 AND ts < :t1"
+    event_sql += " ORDER BY ts ASC LIMIT 5000"
+
+    events = conn.execute(text(event_sql), params).mappings().all()
+
+    stale_report = _book_stale_total(session_date, config_hash)
+    if stale_report is None:
+        stale = conn.execute(
+            text(
+                """
+                SELECT COUNT(*)::int FROM analytics.alert
+                WHERE session_date = :d AND config_hash = :h
+                  AND alert_type = 'STALE_BOOK'
+                """
+            ),
+            params,
+        ).scalar()
+        stale_total = int(stale or 0)
+    else:
+        stale_total = stale_report
+
+    # Module-B alerts for overview feed (PULL/WALL — never SWEEP as alert)
+    b_alerts = conn.execute(
         text(
-            """
-            SELECT COUNT(*)::int FROM analytics.alert
-            WHERE session_date = :d AND config_hash = :h
-              AND alert_type = 'STALE_BOOK'
+            f"""
+            SELECT alert_id, ts, ended_at, symbol, alert_type, severity,
+                   explanation, side, module
+            FROM analytics.alert
+            WHERE session_date = :d AND config_hash = :h {run_filter}
+              AND alert_type IN ('PULL', 'WALL', 'LIQUIDITY_TRAP', 'THIN_BOOK',
+                                 'PHANTOM_DEPTH')
+            ORDER BY ts DESC
+            LIMIT 200
             """
         ),
         params,
-    ).scalar()
+    ).mappings().all()
+
     out: dict[str, Any] = {
         "events": [dict(e) for e in events],
         "kind_counts": kind_counts,
-        "STALE_BOOK_totals": int(stale or 0),
+        "STALE_BOOK_totals": stale_total,
         "at": at,
+        "whole_day": whole_day,
         "ranking": [],
+        "alerts": [dict(a) for a in b_alerts],
     }
     if at:
         from undercurrent.analytics.book_report import build_rankings

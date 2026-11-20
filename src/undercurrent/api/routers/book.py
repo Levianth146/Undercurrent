@@ -24,6 +24,7 @@ def book_day(
     conn: Annotated[Connection, Depends(db_conn)],
     at: Annotated[str, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")],
     config_hash: str | None = None,
+    whole_day: Annotated[bool, Query()] = False,
 ) -> dict[str, Any]:
     if not _AT_RE.match(at):
         raise HTTPException(status_code=422, detail="at must be HH:MM")
@@ -34,7 +35,7 @@ def book_day(
         raise
     if resolved.quality == "NO_DATA":
         return wrap(
-            {"at": at, "ranking": [], "events": []},
+            {"at": at, "ranking": [], "events": [], "STALE_BOOK_totals": 0},
             data_as_of=None,
             mode=resolved.mode,
             source="NEO",
@@ -48,6 +49,7 @@ def book_day(
         config_hash=resolved.engine_config_hash or "",
         run_id=resolved.run_id,
         at=at,
+        whole_day=whole_day,
     )
     events = payload.get("events") or []
     last_ts = events[-1]["ts"] if events else None

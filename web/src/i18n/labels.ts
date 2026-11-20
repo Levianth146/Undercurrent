@@ -34,6 +34,24 @@ export function severityLabel(lang: Lang, sev: string | null | undefined): strin
   return v === key ? String(sev) : v;
 }
 
+export function reasonLabel(lang: Lang, checkName: string | null | undefined): string {
+  if (!checkName) return "—";
+  const key = `reason.${String(checkName).toUpperCase()}`;
+  const v = t(lang, key);
+  return v === key ? String(checkName).replaceAll("_", " ") : v;
+}
+
+export function alertTypeLabel(lang: Lang, code: string | null | undefined): string {
+  if (!code) return "—";
+  const upper = String(code).toUpperCase();
+  if (upper.startsWith("STEALTH") || upper.startsWith("AGGRESSIVE")) {
+    return classLabel(lang, upper);
+  }
+  const key = `alert.${upper}`;
+  const v = t(lang, key);
+  return v === key ? upper.replaceAll("_", " ") : v;
+}
+
 export function gridLocaleText(lang: Lang): Record<string, string> {
   return {
     noRowsToShow: t(lang, "grid.noRows"),

@@ -108,8 +108,23 @@ async def test_pretrade_api_matches_cli_vic_10b(api_client) -> None:
     assert data["impact_bps"] == [16.18, 30.35]
     assert data["overall"] == "WARN"
     assert data["result_hash"] == cli.result_hash
-    # Ensure history was present (not the broken DATA_MISSING path)
-    check_names = {c["name"]: c["severity"] for c in data.get("checks") or []}
-    assert check_names.get("PARTICIPATION_ADV") != "REJECT" or "DATA_MISSING" not in str(
-        data.get("checks")
-    )
+    check_by = {c["name"]: c for c in data.get("checks") or []}
+    # Full F006 gate incl. portfolio checks (same names/severities as CLI)
+    for name in (
+        "CASH",
+        "SELLABLE",
+        "RESTRICTED",
+        "POST_TRADE_WEIGHT",
+        "POST_TRADE_HHI",
+        "POST_TRADE_TOP3",
+        "LIQUIDITY_DAYS",
+        "ORDER_NOTIONAL_MAX",
+        "PARTICIPATION_ADV",
+        "DATA_QUALITY",
+    ):
+        assert name in check_by, f"missing check {name}"
+    w = check_by["POST_TRADE_WEIGHT"]
+    assert w["severity"] == "WARN"
+    assert abs(float(w["measured"]) - 0.2119) < 1e-3
+    for c in cli.checks:
+        assert check_by[c.name]["severity"] == c.severity

@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatVnd } from "../../format/vnd";
+import { formatQty } from "../../format/qty";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 type Holding = {
@@ -54,6 +55,7 @@ export function PortfolioPanel({
         width: 100,
         type: "rightAligned",
         cellClass: "uc-num",
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
       {
         field: "qty_settled",
@@ -61,6 +63,7 @@ export function PortfolioPanel({
         width: 120,
         type: "rightAligned",
         cellClass: "uc-num",
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
       {
         field: "unsettled_qty",
@@ -68,6 +71,7 @@ export function PortfolioPanel({
         width: 140,
         type: "rightAligned",
         cellClass: "uc-num",
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
     ],
     [lang],

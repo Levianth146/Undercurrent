@@ -34,11 +34,14 @@ def test_pretrade_vic_10bn_screenshot(web_base_url: str, screenshot_dir: Path) -
 
         page.wait_for_selector("[data-testid='pretrade-results']", timeout=30_000)
         body = page.locator("[data-testid='pretrade-results']").inner_text()
-        assert "40300" in body
-        assert "7500" in body
+        # Locale-formatted (vi): 40300 → 40.300, pct_vis 0.186 → 18,61%
+        assert "40.300" in body
+        assert "7.500" in body
+        assert "18,61%" in body or "18.61%" in body
         assert "16.18" in body
         assert "30.35" in body
         assert "WARN" in body
+        assert "POST TRADE WEIGHT" in body or "POST_TRADE_WEIGHT" in body
 
         path = out / "vi-classic-pretrade-vic10b.png"
         page.screenshot(path=str(path), full_page=False)

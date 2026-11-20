@@ -27,5 +27,5 @@ def test_q_vis_monotone_and_capped(q: int) -> None:
     )
     assert w.Q_vis <= q
     assert w.Q_vis <= 2000  # only L1+L2 within limit 101
-    for px, _qty in w.levels_used:
+    for px, _qty, *_rest in w.levels_used:
         assert px <= Decimal("101")

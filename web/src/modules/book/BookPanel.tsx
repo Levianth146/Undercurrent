@@ -13,21 +13,9 @@ import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
 import { formatVnd } from "../../format/vnd";
 import { formatPrice } from "../../format/price";
+import { formatQty } from "../../format/qty";
 import { BookEventInspector } from "./BookEventInspector";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
-
-function inSlotWindow(ts: string | undefined, slot: string, wholeDay: boolean): boolean {
-  if (wholeDay || !ts || !slot) return true;
-  const clock = formatClock(ts);
-  if (clock === "—") return true;
-  // Slot HH:MM → window [slot, slot+1min) loosely: same HH:MM prefix hour bucket
-  const [sh, sm] = slot.split(":").map(Number);
-  const [th, tm] = clock.split(":").map(Number);
-  if ([sh, sm, th, tm].some((x) => Number.isNaN(x))) return true;
-  const slotMin = sh * 60 + sm;
-  const tMin = th * 60 + tm;
-  return tMin >= slotMin && tMin < slotMin + 5;
-}
 
 export function BookPanel({
   lang,
@@ -45,14 +33,16 @@ export function BookPanel({
   const [eventTs, setEventTs] = useState<string | null>(null);
   const [wholeDay, setWholeDay] = useState(false);
   const day = useQuery({
-    queryKey: ["book", date, slot, refreshKey],
+    queryKey: ["book", date, slot, wholeDay, refreshKey],
     queryFn: () =>
       apiGet<{
         ranking?: object[];
         events?: Record<string, unknown>[];
         STALE_BOOK_totals?: number;
         bars?: { ts?: string; vol?: number }[];
-      }>(`/book/${date}?at=${encodeURIComponent(slot)}`),
+      }>(
+        `/book/${date}?at=${encodeURIComponent(slot)}${wholeDay ? "&whole_day=true" : ""}`,
+      ),
   });
   const barsQ = useQuery({
     queryKey: ["bars", date, eventId, refreshKey],
@@ -69,10 +59,7 @@ export function BookPanel({
   });
   const data = day.data?.body.data;
   const ranking = data?.ranking || [];
-  const eventsAll = (data?.events || []) as Record<string, unknown>[];
-  const events = eventsAll.filter((e) =>
-    inSlotWindow(String(e.ts || ""), slot, wholeDay),
-  );
+  const events = (data?.events || []) as Record<string, unknown>[];
   const barItems =
     barsQ.data?.body.data?.items ||
     (data?.bars as { ts?: string; vol?: number; volume?: number }[]) ||
@@ -126,6 +113,7 @@ export function BookPanel({
         width: 80,
         type: "rightAligned",
         cellClass: "uc-num",
+        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
       {
         colId: "value_vnd",

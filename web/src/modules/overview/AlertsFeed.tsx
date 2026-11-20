@@ -4,9 +4,12 @@ import { AgGridReact } from "ag-grid-react";
 import type { ColDef } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
-import { classLabel, gridLocaleText, severityLabel } from "../../i18n/labels";
+import { alertTypeLabel, gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
+import { formatPct } from "../../format/pct";
+import { formatQty } from "../../format/qty";
+import { formatVnd } from "../../format/vnd";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 type AlertRow = {
@@ -20,6 +23,21 @@ type AlertRow = {
   threshold?: number | string | null;
   kind?: string;
 };
+
+const B_KEEP = new Set(["PULL", "WALL"]);
+
+function fmtVs(v: unknown, th: unknown, lang: Lang): string {
+  const fmtOne = (x: unknown): string => {
+    if (x === null || x === undefined || x === "") return "—";
+    const n = typeof x === "number" ? x : Number(x);
+    if (!Number.isFinite(n)) return String(x);
+    if (Math.abs(n) <= 1.5) return formatPct(n, lang, { asFraction: true });
+    if (Math.abs(n) >= 1000) return formatVnd(n, lang);
+    return formatQty(n, lang);
+  };
+  if (v == null && th == null) return "—";
+  return `${fmtOne(v)} / ${fmtOne(th)}`;
+}
 
 export function AlertsFeed({
   lang,
@@ -52,7 +70,6 @@ export function AlertsFeed({
 
   const rows: AlertRow[] = [];
   const fdata = foreign.data?.body.data;
-  // Always include ranking open_alerts (INFO warmup-capped A alerts)
   if (fdata?.ranking) {
     for (const r of fdata.ranking) {
       for (const a of r.open_alerts || []) {
@@ -72,40 +89,44 @@ export function AlertsFeed({
     }
   }
   const bdata = book.data?.body.data;
+  // B: PULL / WALL only (never SWEEP book events)
   if (bdata?.alerts?.length) {
-    for (const a of bdata.alerts) rows.push({ ...a, module: "B" });
-  }
-  // Module B events as blotter-style alerts when no dedicated alerts array
-  if (bdata?.events?.length) {
-    for (const e of bdata.events.slice(0, 40)) {
-      rows.push({
-        ts: e.ts,
-        symbol: e.symbol,
-        module: "B",
-        alert_type: e.kind || e.alert_type,
-        class: e.kind || e.class,
-        severity: e.severity || "INFO",
-        kind: e.kind,
-      });
+    for (const a of bdata.alerts) {
+      const typ = String(a.alert_type || a.class || a.kind || "").toUpperCase();
+      if (B_KEEP.has(typ)) {
+        rows.push({ ...a, module: "B", class: typ, alert_type: typ });
+      }
     }
   }
   if (bdata?.ranking?.length) {
     for (const r of bdata.ranking) {
-      if (r.severity || r.alert_type) {
-        rows.push({
-          ...r,
-          module: "B",
-          class: r.alert_type || r.class,
-          severity: r.severity || "WARN",
-        });
+      const typ = String(r.alert_type || r.class || r.kind || "").toUpperCase();
+      if (B_KEEP.has(typ) || typ === "LIQUIDITY_TRAP") {
+        // ranking may surface traps; still exclude SWEEP
+        if (typ === "SWEEP") continue;
+        if (B_KEEP.has(typ)) {
+          rows.push({
+            ...r,
+            module: "B",
+            class: typ,
+            alert_type: typ,
+            severity: r.severity || "WARN",
+          });
+        }
       }
     }
   }
 
+  const sorted = [...rows].sort((a, b) => {
+    const ta = a.ts ? Date.parse(a.ts) : 0;
+    const tb = b.ts ? Date.parse(b.ts) : 0;
+    return tb - ta;
+  });
+
   const filtered =
     severity === "all"
-      ? rows
-      : rows.filter((r) => String(r.severity || "").toUpperCase() === severity.toUpperCase());
+      ? sorted
+      : sorted.filter((r) => String(r.severity || "").toUpperCase() === severity.toUpperCase());
 
   const cols = useMemo<ColDef<AlertRow>[]>(
     () => [
@@ -124,15 +145,7 @@ export function AlertsFeed({
         flex: 1,
         minWidth: 100,
         valueGetter: (p) => p.data?.class || p.data?.alert_type || p.data?.kind,
-        valueFormatter: (p) => {
-          const code = String(p.value || "");
-          if (code.startsWith("STEALTH") || code.startsWith("AGGRESSIVE")) {
-            return classLabel(lang, code);
-          }
-          return code.replaceAll("_", " ") || "—";
-        },
-        tooltipValueGetter: (p) =>
-          String(p.data?.class || p.data?.alert_type || p.data?.kind || ""),
+        valueFormatter: (p) => alertTypeLabel(lang, p.value as string),
       },
       {
         field: "severity",
@@ -143,14 +156,9 @@ export function AlertsFeed({
       {
         colId: "vs",
         headerName: `${t(lang, "col.value")} / ${t(lang, "col.threshold")}`,
-        width: 110,
+        width: 140,
         cellClass: "uc-num",
-        valueGetter: (p) => {
-          const v = p.data?.value;
-          const th = p.data?.threshold;
-          if (v == null && th == null) return "—";
-          return `${v ?? "—"} / ${th ?? "—"}`;
-        },
+        valueGetter: (p) => fmtVs(p.data?.value, p.data?.threshold, lang),
       },
     ],
     [lang],
@@ -180,7 +188,11 @@ export function AlertsFeed({
           {t(lang, "overview.alertsEmpty")}
         </div>
       ) : (
-        <div className="ag-theme-uc" style={{ flex: 1, minHeight: 160, marginTop: 4 }}>
+        <div
+          className="ag-theme-uc"
+          style={{ flex: 1, minHeight: 160, marginTop: 4 }}
+          data-testid="alerts-feed"
+        >
           <AgGridReact<AlertRow>
             theme={theme}
             rowData={filtered.slice(0, 80)}
