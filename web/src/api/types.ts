@@ -12,6 +12,7 @@ export type Envelope<T> = {
   stage_hint?: string | null;
   dq_flags?: string[] | null;
   disclaimer?: string;
+  next_cursor?: string | null;
 };
 
 export type HealthData = {

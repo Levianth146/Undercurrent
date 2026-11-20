@@ -256,3 +256,33 @@ def get_order(
         engine_config_hash=active_engine_config_hash(),
         pretrade_config_hash=str(pch) if pch else None,
     )
+
+@router.get("/sim/orders/{order_id}/fills")
+def list_order_fills(
+    order_id: int,
+    conn: Annotated[Connection, Depends(db_conn)],
+    limit: Annotated[int, Query(ge=1, le=5000)] = 2000,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """All sim fills for an order (paginated; follow ``next_cursor`` until null)."""
+    from undercurrent.api.json_fmt import normalize_tree
+
+    exists = conn.execute(
+        text("SELECT 1 FROM exec.sim_order WHERE order_id = :id"),
+        {"id": order_id},
+    ).first()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Unknown order_id")
+    items, next_c = q.list_sim_fills(
+        conn, order_id=order_id, limit=limit, cursor=cursor
+    )
+    last_ts = items[-1].get("ts") if items else None
+    return wrap(
+        normalize_tree({"items": items, "order_id": order_id}),
+        data_as_of=last_ts,
+        mode="REPLAY",
+        source="NEO",
+        quality="OK" if items else "NO_DATA",
+        next_cursor=next_c,
+        engine_config_hash=active_engine_config_hash(),
+    )

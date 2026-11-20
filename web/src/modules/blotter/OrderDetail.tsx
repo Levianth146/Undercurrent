@@ -13,6 +13,12 @@ import {
   type TcaBlob,
 } from "./orderDetailModel";
 
+function cssVar(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
 export function OrderDetail({
   lang,
   fills,
@@ -33,9 +39,130 @@ export function OrderDetail({
   const legendCum = t(lang, "blotter.cumQty");
   const legendPx = t(lang, "blotter.fillsPx");
   const legendArrival = t(lang, "blotter.arrivalPx");
+  const colors = useMemo(
+    () => ({
+      text: cssVar("--text", "#1e2328"),
+      muted: cssVar("--muted", "#5d6670"),
+      accent: cssVar("--accent", "#1f5f99"),
+      up: cssVar("--up", "#3fa66b"),
+      warn: cssVar("--warn", "#c9a227"),
+      grid: cssVar("--grid", "#c9ced4"),
+    }),
+    [],
+  );
+  const lastCum = model.cum_qty_series[model.cum_qty_series.length - 1];
+  const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
+  const lastCumTs = lastCum?.[0] ?? null;
+
+  const option = useMemo(
+    () => ({
+      backgroundColor: "transparent",
+      animation: false,
+      grid: { left: 52, right: 64, top: 36, bottom: 36 },
+      tooltip: { trigger: "axis" },
+      legend: {
+        data: [legendFill, legendCum, legendPx],
+        textStyle: { color: colors.text, fontSize: 12 },
+        inactiveColor: colors.muted,
+      },
+      xAxis: {
+        type: "time",
+        min: "dataMin",
+        max: "dataMax",
+        axisLabel: {
+          color: colors.muted,
+          fontSize: 10,
+          formatter: (v: number) => {
+            const parts = new Intl.DateTimeFormat("en-GB", {
+              timeZone: "Asia/Ho_Chi_Minh",
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            }).formatToParts(new Date(v));
+            const g = (ty: string) => parts.find((p) => p.type === ty)?.value ?? "";
+            return `${g("hour")}:${g("minute")}`;
+          },
+        },
+      },
+      yAxis: [
+        {
+          type: "value",
+          name: t(lang, "col.qty"),
+          nameTextStyle: { color: colors.muted },
+          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitLine: { lineStyle: { color: colors.grid } },
+        },
+        {
+          type: "value",
+          name: legendPx,
+          nameTextStyle: { color: colors.muted },
+          scale: true,
+          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitLine: { show: false },
+        },
+      ],
+      series: [
+        {
+          name: legendFill,
+          type: "bar",
+          yAxisIndex: 0,
+          data: model.fill_qty_series,
+          itemStyle: { color: colors.accent },
+          barMaxWidth: 4,
+          large: false,
+          clip: false,
+        },
+        {
+          name: legendCum,
+          type: "line",
+          yAxisIndex: 0,
+          showSymbol: false,
+          data: model.cum_qty_series,
+          lineStyle: { width: 2, color: colors.up },
+          clip: false,
+          sampling: null,
+        },
+        {
+          name: legendPx,
+          type: "line",
+          yAxisIndex: 1,
+          showSymbol: false,
+          data: model.fill_px_series,
+          lineStyle: { width: 1.5, color: colors.accent },
+          clip: false,
+          sampling: null,
+          markLine:
+            model.arrival_px != null
+              ? {
+                  symbol: "none",
+                  label: { fontSize: 10, color: colors.text },
+                  data: [
+                    {
+                      yAxis: model.arrival_px,
+                      name: legendArrival,
+                      lineStyle: { type: "dashed", width: 1.5, color: colors.warn },
+                      label: {
+                        formatter: () =>
+                          `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
+                      },
+                    },
+                  ],
+                }
+              : undefined,
+        },
+      ],
+    }),
+    [model, legendFill, legendCum, legendPx, legendArrival, colors, lang],
+  );
 
   return (
-    <div style={{ padding: 8 }} data-testid="order-detail">
+    <div
+      style={{ padding: 8 }}
+      data-testid="order-detail"
+      data-fills-n={fills.length}
+      data-cum-last={lastCumQty}
+      data-cum-ts={lastCumTs ?? ""}
+    >
       <div style={{ color: "var(--muted)", marginBottom: 6 }}>{t(lang, "bias.note")}</div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
         <div>
@@ -73,98 +200,17 @@ export function OrderDetail({
       </div>
       <strong>{legendFill}</strong>
       <ReactECharts
+        key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
         style={{ height: 240 }}
-        option={{
-          backgroundColor: "transparent",
-          grid: { left: 52, right: 64, top: 32, bottom: 36 },
-          tooltip: { trigger: "axis" },
-          legend: {
-            data: [legendFill, legendCum, legendPx],
-            textStyle: { color: "var(--muted)", fontSize: 11 },
-          },
-          xAxis: {
-            type: "time",
-            axisLabel: {
-              color: "var(--muted)",
-              fontSize: 10,
-              formatter: (v: number) => {
-                const parts = new Intl.DateTimeFormat("en-GB", {
-                  timeZone: "Asia/Ho_Chi_Minh",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                }).formatToParts(new Date(v));
-                const g = (ty: string) => parts.find((p) => p.type === ty)?.value ?? "";
-                return `${g("hour")}:${g("minute")}`;
-              },
-            },
-          },
-          yAxis: [
-            {
-              type: "value",
-              name: t(lang, "col.qty"),
-              axisLabel: { color: "var(--muted)", fontSize: 10 },
-              splitLine: { lineStyle: { color: "var(--grid)" } },
-            },
-            {
-              type: "value",
-              name: legendPx,
-              scale: true,
-              axisLabel: { color: "var(--muted)", fontSize: 10 },
-              splitLine: { show: false },
-            },
-          ],
-          series: [
-            {
-              name: legendFill,
-              type: "bar",
-              yAxisIndex: 0,
-              data: model.fill_qty_series,
-              itemStyle: { color: "var(--accent)" },
-              barMaxWidth: 6,
-            },
-            {
-              name: legendCum,
-              type: "line",
-              yAxisIndex: 0,
-              showSymbol: false,
-              data: model.cum_qty_series,
-              lineStyle: { width: 1.5, color: "var(--up)" },
-            },
-            {
-              name: legendPx,
-              type: "line",
-              yAxisIndex: 1,
-              showSymbol: false,
-              data: model.fill_px_series,
-              lineStyle: { width: 1, color: "var(--muted)" },
-              markLine:
-                model.arrival_px != null
-                  ? {
-                      symbol: "none",
-                      label: { fontSize: 10, color: "var(--muted)" },
-                      data: [
-                        {
-                          yAxis: model.arrival_px,
-                          name: legendArrival,
-                          lineStyle: { type: "dashed", color: "var(--warn)" },
-                          label: {
-                            formatter: () =>
-                              `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
-                          },
-                        },
-                      ],
-                    }
-                  : undefined,
-            },
-          ],
-        }}
+        notMerge
+        lazyUpdate={false}
+        option={option}
       />
       <div
         style={{ fontFamily: "var(--font-mono)", fontSize: 11, marginTop: 4 }}
         data-testid="order-cum-qty"
       >
-        Σ qty {formatQty(model.cum_qty[model.cum_qty.length - 1] ?? 0, lang)}
+        Σ qty {formatQty(lastCumQty, lang)}
       </div>
     </div>
   );

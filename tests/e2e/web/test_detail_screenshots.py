@@ -56,14 +56,53 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         row42.first.click()
         page.wait_for_selector("[data-testid='order-detail']", timeout=15_000)
         page.wait_for_selector("[data-testid='order-forecast']", timeout=10_000)
+        # Live fills endpoint (follow pages) must cover the full series
+        fills_all: list[dict] = []
+        cursor = None
+        for _ in range(20):
+            q = f"{web_base_url}/v1/sim/orders/42/fills?limit=50"
+            if cursor:
+                q += f"&cursor={cursor}"
+            fr = page.request.get(q)
+            assert fr.ok, fr.status
+            fj = fr.json()
+            fills_all.extend((fj.get("data") or {}).get("items") or [])
+            cursor = fj.get("next_cursor")
+            if not cursor:
+                break
+        assert len(fills_all) >= 200, f"expected ~234 fills, got {len(fills_all)}"
+        assert sum(int(f.get("qty") or 0) for f in fills_all) == 40300
+
+        detail_el = page.get_by_test_id("order-detail")
+        page.wait_for_function(
+            """() => {
+              const el = document.querySelector('[data-testid=order-detail]');
+              return el && Number(el.getAttribute('data-cum-last')) === 40300;
+            }""",
+            timeout=15_000,
+        )
+        cum_last = int(detail_el.get_attribute("data-cum-last") or "0")
+        cum_ts = detail_el.get_attribute("data-cum-ts") or ""
+        fills_n = int(detail_el.get_attribute("data-fills-n") or "0")
+        assert cum_last == 40300, cum_last
+        assert fills_n == len(fills_all), (fills_n, len(fills_all))
+        # Last point ≈14:03 ICT (fixture/DB land 14:03–14:04)
+        assert cum_ts, "missing data-cum-ts"
+        from datetime import UTC, datetime
+        from zoneinfo import ZoneInfo
+
+        ms = int(cum_ts)
+        clock = datetime.fromtimestamp(ms / 1000, tz=UTC).astimezone(
+            ZoneInfo("Asia/Ho_Chi_Minh")
+        )
+        assert clock.hour == 14 and clock.minute in {3, 4}, clock.isoformat()
+
         forecast = page.get_by_test_id("order-forecast").inner_text()
         assert "16.18" in forecast and "30.3" in forecast, forecast
         fee = page.get_by_test_id("order-fee").inner_text()
         assert fee not in {"—", "0", ""}, fee
-        detail = page.get_by_test_id("order-detail").inner_text()
+        detail = detail_el.inner_text()
         assert "blotter." not in detail, f"raw i18n key in OrderDetail: {detail[:200]}"
-        cum = page.get_by_test_id("order-cum-qty").inner_text()
-        assert "40.300" in cum or "40300" in cum.replace(".", "").replace(",", ""), cum
         path_od = out / "vi-classic-order-detail-42.png"
         page.screenshot(path=str(path_od), full_page=False)
         assert path_od.is_file() and path_od.stat().st_size > 1000

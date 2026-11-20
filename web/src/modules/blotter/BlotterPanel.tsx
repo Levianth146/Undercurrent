@@ -13,6 +13,7 @@ import { formatBps } from "../../format/bps";
 import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
 import { OrderDetail } from "./OrderDetail";
+import { fetchAllOrderFills } from "./fetchOrderFills";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 type TcaBlob = {
@@ -65,14 +66,17 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     queryFn: () => apiGet<Record<string, unknown>>(`/sim/orders/${id}`),
     enabled: !!id,
   });
+  const fillsQ = useQuery({
+    queryKey: ["sim-order-fills", id],
+    queryFn: () => fetchAllOrderFills(id!),
+    enabled: !!id,
+  });
   const raw = list.data?.body.data;
   const rows: OrderRow[] = Array.isArray(raw)
     ? raw
     : (raw as { items?: OrderRow[] })?.items || [];
   const d = detail.data?.body.data;
-  const fills =
-    (d?.fills as { ts?: string; qty?: number; px?: string | number; fee_vnd?: string | number }[]) ||
-    [];
+  const fills = fillsQ.data || [];
   const tcaRaw = (d?.tca as (TcaBlob & Record<string, unknown>) | null) || null;
   const pretradeRaw = (d?.pretrade as Record<string, unknown> | null) || null;
 
@@ -170,7 +174,8 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
         />
       </div>
-      {id ? (
+      {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
+      {id && !fillsQ.isLoading ? (
         <OrderDetail lang={lang} fills={fills} tca={tcaRaw} pretrade={pretradeRaw} />
       ) : null}
       <DisclaimerFooter lang={lang} />

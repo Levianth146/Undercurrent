@@ -698,21 +698,63 @@ def get_sim_order(conn: Connection, *, order_id: int) -> dict[str, Any] | None:
     ).mappings().first()
     if not row:
         return None
-    fills = conn.execute(
-        text(
-            """
-            SELECT fill_id, ts, px, qty, fee_vnd, config_hash
-            FROM exec.sim_fill WHERE order_id = :id ORDER BY ts
-            """
-        ),
+    n_fills = conn.execute(
+        text("SELECT count(*)::int FROM exec.sim_fill WHERE order_id = :id"),
         {"id": order_id},
-    ).mappings().all()
+    ).scalar()
     out = dict(row)
-    out["fills"] = [dict(f) for f in fills]
+    # Fills are served by GET /sim/orders/{id}/fills (paginated) — avoid embedding
+    # a truncated page in the order payload.
+    out["fills"] = []
+    out["fills_count"] = int(n_fills or 0)
     tca = out.get("tca")
     if isinstance(tca, dict):
         out["refused_phantom"] = tca.get("PHANTOM_REFUSED") or tca.get("phantom_refused")
     return out
+
+
+def list_sim_fills(
+    conn: Connection,
+    *,
+    order_id: int,
+    limit: int = 2000,
+    cursor: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Paginated fills for one order; cursor on (ts, fill_id)."""
+    cur = decode_cursor(cursor) or {}
+    after_ts = cur.get("ts")
+    after_id = int(cur.get("fill_id") or 0)
+    params: dict[str, Any] = {"oid": order_id, "lim": limit + 1}
+    extra = ""
+    if after_ts:
+        params["ats"] = after_ts
+        params["aid"] = after_id
+        extra = """
+          AND (ts > CAST(:ats AS timestamptz)
+               OR (ts = CAST(:ats AS timestamptz) AND fill_id > :aid))
+        """
+    rows = conn.execute(
+        text(
+            f"""
+            SELECT fill_id, ts, px, qty, fee_vnd, config_hash
+            FROM exec.sim_fill
+            WHERE order_id = :oid
+            {extra}
+            ORDER BY ts ASC, fill_id ASC
+            LIMIT :lim
+            """
+        ),
+        params,
+    ).mappings().all()
+    items = [dict(r) for r in rows]
+    next_c = None
+    if len(items) > limit:
+        items = items[:limit]
+        last = items[-1]
+        ts = last.get("ts")
+        ts_s = ts.isoformat() if isinstance(ts, datetime) else str(ts)
+        next_c = encode_cursor({"ts": ts_s, "fill_id": int(last["fill_id"])})
+    return items, next_c
 
 
 def portfolio_snapshot(
