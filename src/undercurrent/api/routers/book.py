@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
@@ -14,14 +15,18 @@ from undercurrent.api.json_fmt import normalize_tree
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["book"])
+_AT_RE = re.compile(r"^[0-2][0-9]:[0-5][0-9]$")
 
 
 @router.get("/book/{session_date}")
 def book_day(
     session_date: date,
     conn: Annotated[Connection, Depends(db_conn)],
+    at: Annotated[str, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")],
     config_hash: str | None = None,
 ) -> dict[str, Any]:
+    if not _AT_RE.match(at):
+        raise HTTPException(status_code=422, detail="at must be HH:MM")
     try:
         resolved = resolve_run(conn, session_date=session_date, engine_config_hash=config_hash)
     except DuplicateRunsError as exc:
@@ -29,7 +34,7 @@ def book_day(
         raise
     if resolved.quality == "NO_DATA":
         return wrap(
-            {},
+            {"at": at, "ranking": [], "events": []},
             data_as_of=None,
             mode=resolved.mode,
             source="NEO",
@@ -40,8 +45,9 @@ def book_day(
     payload = q.book_day(
         conn,
         session_date=session_date,
-        config_hash=resolved.engine_config_hash,
+        config_hash=resolved.engine_config_hash or "",
         run_id=resolved.run_id,
+        at=at,
     )
     events = payload.get("events") or []
     last_ts = events[-1]["ts"] if events else None

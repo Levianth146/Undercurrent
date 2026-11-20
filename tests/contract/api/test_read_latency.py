@@ -15,7 +15,7 @@ async def test_read_p95_under_300ms(api_client) -> None:
         "/v1/health",
         "/v1/sessions",
         "/v1/foreign/2026-11-16?at=13:04",
-        "/v1/book/2026-11-16",
+        "/v1/book/2026-11-16?at=10:30",
         "/v1/bars/2026-11-16/VIC",
         "/v1/dq/2026-11-16",
         "/v1/sim/orders",

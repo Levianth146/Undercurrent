@@ -169,6 +169,7 @@ class PretradeResult:
     integrity: dict[str, Any]
     result_hash: str
     config_hash: str
+    walk_levels: tuple[tuple[Decimal, int], ...] = ()
 
 
 def _dec(x: Any) -> Decimal:
@@ -758,6 +759,7 @@ def pretrade(
         integrity=integrity_out,
         result_hash=rh,
         config_hash=ch,
+        walk_levels=tuple(walk.levels_used),
     )
 
 

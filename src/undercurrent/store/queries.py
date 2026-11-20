@@ -221,7 +221,9 @@ def book_day(
     session_date: date,
     config_hash: str,
     run_id: str | None,
+    at: str | None = None,
 ) -> dict[str, Any]:
+    """Book day payload; when ``at`` set, include server ranking for that slot."""
     params: dict[str, Any] = {"d": session_date, "h": config_hash}
     run_filter = ""
     if run_id:
@@ -253,11 +255,34 @@ def book_day(
         ),
         params,
     ).scalar()
-    return {
+    out: dict[str, Any] = {
         "events": [dict(e) for e in events],
         "kind_counts": kind_counts,
         "STALE_BOOK_totals": int(stale or 0),
+        "at": at,
+        "ranking": [],
     }
+    if at:
+        from undercurrent.analytics.book_report import build_rankings
+
+        alert_rows = conn.execute(
+            text(
+                f"""
+                SELECT alert_id, ts, ended_at, symbol, alert_type, severity,
+                       explanation, side
+                FROM analytics.alert
+                WHERE session_date = :d AND config_hash = :h {run_filter}
+                  AND alert_type IN ('LIQUIDITY_TRAP', 'PULL', 'WALL', 'SWEEP',
+                                     'THIN_BOOK', 'PHANTOM_DEPTH')
+                """
+            ),
+            params,
+        ).mappings().all()
+        alerts = [dict(a) for a in alert_rows]
+        rankings = build_rankings(alerts, session_date=session_date, extra_at=at)
+        out["ranking"] = rankings.get(at, [])
+        out["rankings_available"] = sorted(rankings.keys())
+    return out
 
 
 def book_event_detail(

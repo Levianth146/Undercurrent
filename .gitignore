@@ -29,3 +29,6 @@ reports/book/
 reports/pretrade/
 reports/tca/
 
+web/node_modules/
+web/dist/
+web/.env.local

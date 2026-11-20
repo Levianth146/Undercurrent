@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from undercurrent.api.security import assert_bind_allowed, require_api_key
 from undercurrent.common.settings import get_settings
@@ -55,6 +58,13 @@ def create_app() -> FastAPI:
         batch_eval,
     ):
         app.include_router(mod.router, prefix="/v1", dependencies=deps)
+
+    dist = Path(settings.uc_web_dist).expanduser()
+    if not dist.is_absolute():
+        dist = Path.cwd() / dist
+    if dist.is_dir() and (dist / "index.html").is_file():
+        # Registered after /v1 routers so API paths keep precedence.
+        app.mount("/", StaticFiles(directory=str(dist), html=True), name="web")
 
     return app
 

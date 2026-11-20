@@ -42,12 +42,17 @@ def result_to_json(r: PretradeResult) -> dict[str, Any]:
     for k in _VND_KEYS:
         if k in integ and integ[k] is not None:
             integ[k] = fmt_vnd(Decimal(str(integ[k])))
+    walk_levels = [
+        {"level": i + 1, "price": fmt_price(px) or str(px), "qty_taken": int(qty)}
+        for i, (px, qty) in enumerate(r.walk_levels)
+    ]
     return {
         "Q": r.Q,
         "Q_vis": r.Q_vis,
         "pct_vis": fmt_pct(r.pct_vis),
         "VWAP_vis": fmt_price(r.VWAP_vis),
         "cost_vis_bps": fmt_bps(r.cost_vis_bps),
+        "walk_levels": walk_levels,
         "impact_bps": [fmt_bps(r.impact_bps[0]), fmt_bps(r.impact_bps[1])],
         "cost_vnd": [fmt_vnd(r.cost_vnd[0]), fmt_vnd(r.cost_vnd[1])],
         "minutes": r.minutes,

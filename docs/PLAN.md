@@ -63,8 +63,8 @@ Tên "Undercurrent / Mạch Ngầm": cả ba câu hỏi cốt lõi đều là th
 │   normalize → DQ → snapshots ─► bars(15s,1m) ─► A Foreign / B Book ─► alerts │
 │                                     └─► sim-order jobs (fills, TCA)          │
 │ db      TimescaleDB pg16 (ref, mkt, flow, deriv, analytics, exec, risk, ops) │
-│ api     FastAPI REST + WS  (pre-trade C computed on request, read models)    │
-│ web     Next.js console (5 screens)                                          │
+│ api     FastAPI REST (pre-trade C on request; static web/dist; no console WS)│
+│ web     Vite + React SPA (8 modules, DESIGN.md; REST + poll)                 │
 │ collector (profile "live" only)                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
 Default for grader: `make demo` = db + engine(REPLAY data_sample/) + api + web
@@ -127,7 +127,7 @@ undercurrent/
 │   ├── recon/                     # neo_vs_ssi.py, session_report.py
 │   ├── engine/                    # main.py (pipeline wiring), state.py
 │   └── api/                       # FastAPI app, routers, schemas, ws
-├── web/                           # Next.js 15 + TS + Tailwind + shadcn/ui + ECharts
+├── web/                           # Vite + React + TS; AG Grid, dockview, ECharts; DESIGN tokens
 ├── tests/
 │   ├── unit/                      # công thức, market rules, mappers (fixtures tính tay)
 │   ├── property/                  # hypothesis: bất biến OBI∈[-1,1], walk_book…
@@ -148,13 +148,13 @@ undercurrent/
 | Ngôn ngữ | Python 3.12 (toàn bộ logic) | Đề yêu cầu Python; frontend TS chỉ là UI |
 | Quản lý gói | uv | `uv sync`, `uv run` |
 | Mô hình dữ liệu | pydantic v2 | validate payload, canonical models |
-| Async / mạng | asyncio, `websockets`, `httpx` | rate limiter token-bucket 5 rps/client NEO |
+| Async / mạng | asyncio, `websockets` (NEO ingest only), `httpx` | rate limiter token-bucket 5 rps/client NEO; console = REST + poll |
 | Số liệu | numpy, pandas | Decimal cho tiền/giá trong canonical; float64 trong analytics |
 | DB | TimescaleDB (pg16), SQLAlchemy 2 Core + psycopg3, Alembic | |
 | Nén | zstandard | bronze `.jsonl.zst` |
 | Log | structlog (JSON) | mỗi log có `provider`, `symbol`, `session_date` |
-| API | FastAPI + uvicorn | REST + WS `/ws/live` |
-| Web | Next.js 15, TypeScript, Tailwind, shadcn/ui, TanStack Query/Table, ECharts | 5 màn hình |
+| API | FastAPI + uvicorn | REST `/v1`; may mount static `web/dist`; no console WebSocket |
+| Web | Vite, React, TypeScript, AG Grid Community, dockview, ECharts, TanStack Query, CSS variables (`docs/DESIGN.md`) | 8 modules; served as static files |
 | Test | pytest, hypothesis, pytest-asyncio, Playwright (UI smoke) | |
 | Chất lượng | ruff (lint+format), mypy (strict cho `analytics/`, `execution/`, `market_rules/`) | pre-commit |
 | CI | GitHub Actions: lint, type, test (không cần secret) | |
@@ -188,7 +188,7 @@ undercurrent/
 | Event study A/B | alert vs baseline cùng giờ không alert: forward return 5/15/30 phút, Δspread, Δdepth | median, n, CI bootstrap; không tuyên bố quá mức |
 | Độ nhạy | ngưỡng z ∈ {2.5,3,3.5}, cửa sổ baseline {5,10 phiên} | số alert, ổn định |
 | C accuracy | 50–100 lệnh giả lập/ngày ngẫu nhiên kích thước 0.5–20 tỷ: dự báo vs sim | MAE bps, % nằm trong khoảng [κ0.5,κ1.0] |
-| UI | Playwright smoke: 5 màn hình load, trạng thái no-data/disconnected | screenshots |
+| UI | Playwright smoke: đủ modules load, trạng thái no-data/disconnected | screenshots |
 
 ## 9. Lộ trình theo phase (không gắn ngày)
 
@@ -204,7 +204,7 @@ Nguyên tắc:
 | **P2 — Dữ liệu sạch & replay** | Normalize, DQ, store, market rules; bars 15s/1m, baseline theo slot, engine + ReplaySource | F002, F003 | P1 (có ≥ 1 phiên) | Replay mọi phiên đã thu; DQ report mỗi phiên; test determinism xanh; re-ingest không trùng |
 | **P3 — Hai câu hỏi đầu (A, B)** | Foreign Flow Radar; Book Integrity / Liquidity Trap; alert engine + explanation | F004, F005 | P2, ≥ 5 phiên (baseline) | Metrics + alert trên mọi phiên; soát tay ≥ 5 pull event và ≥ 5 alert A khớp dữ liệu thô; ngưỡng chọn trên phiên train |
 | **P4 — Câu hỏi thứ ba (C) & thực thi** | Pre-trade impact + limit gate; simulator, TCA, portfolio risk | F006, F007 | P2 (C dùng baseline volume) | Ví dụ lệnh 10 tỷ khớp tính tay; batch 100 lệnh giả lập ra bảng MAE/bias/coverage |
-| **P5 — Sản phẩm** | API REST + WS; web console 5 màn hình + trang phương pháp; basis VN30F1M | F008, F009 (+ basis trong F004/F009) | P3, P4 | `make demo` trên replay hiển thị đủ 5 màn hình; Playwright smoke xanh; trạng thái NO_DATA/DEGRADED hiển thị đúng |
+| **P5 — Sản phẩm** | API REST `/v1` (+ health/book slot fields); Vite web console 8 modules + phương pháp; basis VN30F1M | F008, F009 (+ basis trong F004/F009) | P3, P4 | `make demo` trên replay hiển thị đủ modules; Playwright smoke xanh; trạng thái NO_DATA/DEGRADED hiển thị đúng |
 | **P6 — Kiểm chứng & bàn giao** | Recon NEO↔SSI, fault injection, event study, độ nhạy, accuracy C; data_sample, README, CI, báo cáo, video | F010, F011 | P5 và ≥ 20 phiên | Đủ mọi bảng/hình kiểm chứng ở §8; máy sạch chạy `make demo` < 5 phút; gitleaks sạch; báo cáo 8–12 trang |
 | **P7 — Nâng cao (tùy chọn)** | Hiệu chỉnh κ impact từ dữ liệu (hồi quy Δmid theo OFI/khối lượng có dấu theo bucket kích thước), regime thị trường, VaR/ES lịch sử ngày | thêm F012+ | P6 | Mỗi mục có spec, test, bằng chứng; không làm giảm DoD đã đạt |
 

@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow
+.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow web-lint test-web
 
 DATE ?=
 SPEED ?= 0
@@ -14,9 +14,16 @@ SEED ?= 42
 lint:
 	uv run ruff check src tests
 	uv run mypy src/undercurrent
+	@if [ -f web/package.json ]; then $(MAKE) web-lint; fi
+
+web-lint:
+	cd web && npm run typecheck && npm run check-i18n && npm run check-ui-strings
 
 test:
 	uv run pytest -q -m "not slow"
+
+test-web:
+	cd web && npm test && npm run check-i18n
 
 test-slow:
 	uv run pytest -q -m slow
