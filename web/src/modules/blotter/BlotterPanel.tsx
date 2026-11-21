@@ -21,10 +21,10 @@ import {
   chartLegend,
   cssChartColors,
   monoTooltip,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 import { resolveForecastBps } from "./orderDetailModel";
-import { formatBpsTick, isChartYRange } from "./isChartYRange";
+import { isChartYRange } from "./isChartYRange";
 
 export { formatBpsTick, isChartYRange } from "./isChartYRange";
 
@@ -243,23 +243,15 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       xAxis: {
         type: "category" as const,
         data: xs,
-        name: t(lang, "col.orderId"),
         axisLabel: categoryAxisLabel(colors),
       },
-      yAxis: {
-        type: "value" as const,
-        name: "bps",
+      yAxis: valueAxis(colors, lang, "bps", {
         min: y.min,
         max: y.max,
         interval: y.interval,
         scale: false,
-        splitNumber: 5,
-        axisLabel: {
-          ...valueAxisLabel(colors, lang),
-          formatter: (v: number) => formatBpsTick(v),
-        },
         splitLine: { lineStyle: { color: colors.grid } },
-      },
+      }),
       series: [
         {
           name: bandName,

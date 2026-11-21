@@ -264,16 +264,24 @@ body,
 }
 
 .uc-quick-read .uc-qr-conclusion .uc-qr-body {
+  font-family: var(--font-ui);
   font-weight: 600;
   color: var(--text);
 }
 
 .uc-quick-read .uc-qr-body {
+  font-family: var(--font-ui);
   color: var(--text);
 }
 
-.uc-quick-read .uc-qr-num,
 .uc-quick-read .uc-qr-bold {
+  font-family: var(--font-ui);
+  font-weight: 700;
+  text-decoration: none;
+  font-style: normal;
+}
+
+.uc-quick-read .uc-qr-num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-weight: 700;

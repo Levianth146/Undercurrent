@@ -19,7 +19,7 @@ import {
   cssChartColors,
   monoTooltip,
   timeDataZoom,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 
 // Link cursors for charts in this module
@@ -102,12 +102,9 @@ export function ForeignPanel({
         data: undefined,
         axisLabel: categoryAxisLabel(colors),
       },
-      yAxis: {
-        type: "value" as const,
-        splitNumber: 5,
-        axisLabel: valueAxisLabel(colors, lang),
+      yAxis: valueAxis(colors, lang, "vnd", {
         splitLine: { lineStyle: { color: colors.grid, width: 1 } },
-      },
+      }),
       series: [
         {
           name: "net",
@@ -191,62 +188,61 @@ export function ForeignPanel({
       </div>
       {!isValidSlot(slot) ? <PanelState lang={lang} kind="error" detail="slot" /> : null}
       {ranking.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div style={{ display: "flex", flex: 1, minHeight: 0, gap: 12 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <ForeignRankingGrid lang={lang} rows={rows} onSelect={setSymbol} />
-        </div>
-        {symbol ? (
-          <div
-            style={{
-              width: 380,
-              borderLeft: "1px solid var(--grid)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-              minHeight: 0,
-              height: "100%",
-            }}
-          >
-            <div style={{ padding: "4px 8px", fontWeight: 600 }}>
+      <div
+        className="uc-panel-grow"
+        data-uc-section="foreign-ranking"
+        style={{ flex: "1 1 40%", minHeight: 160, width: "100%" }}
+      >
+        <ForeignRankingGrid lang={lang} rows={rows} onSelect={setSymbol} />
+      </div>
+      {symbol ? (
+        <div
+          className="uc-chart-row"
+          data-uc-section="foreign-detail"
+          style={{ flex: "1 1 260px", minHeight: 220, width: "100%" }}
+        >
+          <div className="uc-chart-host" style={{ flex: "1 1 60%", minWidth: 0 }}>
+            <div style={{ padding: "0 8px 4px", fontWeight: 600, fontFamily: "var(--font-ui)" }}>
               {symbol}{" "}
               <span title={selected?.class || undefined} style={{ color: "var(--muted)" }}>
                 {classLabel(lang, selected?.class)}
               </span>
             </div>
-            <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0, minWidth: 0 }}>
-              <ChartFrame
-                lang={lang}
-                title={t(lang, "foreign.chart")}
-                option={chartOption}
-                fill
-                group="foreign-module"
-                exportName={`foreign-${symbol}`}
-                onClick={(p) => {
-                  if (p.seriesType === "scatter") {
-                    /* alert marker — stay on symbol panel */
-                  }
-                }}
-              />
-            </div>
-            <div style={{ padding: 8, borderTop: "1px solid var(--grid)", flex: "0 1 30%", overflow: "auto", minHeight: 0 }}>
-              <strong>{t(lang, "foreign.alerts")}</strong>
-              {alerts.length === 0 ? (
-                <div style={{ color: "var(--muted)" }}>{t(lang, "overview.alertsEmpty")}</div>
-              ) : (
-                <ul style={{ margin: "4px 0", paddingLeft: 16 }}>
-                  {alerts.map((a, i) => (
-                    <li key={i} style={{ fontFamily: "var(--font-mono)" }}>
-                      {formatClock(a.ts)} ·{" "}
-                      <span title={a.alert_type}>{classLabel(lang, a.alert_type)}</span> ·{" "}
-                      {a.severity}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <ChartFrame
+              lang={lang}
+              title={t(lang, "foreign.chart")}
+              option={chartOption}
+              fill
+              group="foreign-module"
+              exportName={`foreign-${symbol}`}
+            />
           </div>
-        ) : null}
-      </div>
+          <div
+            style={{
+              flex: "0 0 280px",
+              borderLeft: "1px solid var(--grid)",
+              padding: 8,
+              overflow: "auto",
+              minHeight: 0,
+            }}
+          >
+            <strong>{t(lang, "foreign.alerts")}</strong>
+            {alerts.length === 0 ? (
+              <div style={{ color: "var(--muted)" }}>{t(lang, "overview.alertsEmpty")}</div>
+            ) : (
+              <ul style={{ margin: "4px 0", paddingLeft: 16 }}>
+                {alerts.map((a, i) => (
+                  <li key={i} style={{ fontFamily: "var(--font-mono)" }}>
+                    {formatClock(a.ts)} ·{" "}
+                    <span title={a.alert_type}>{classLabel(lang, a.alert_type)}</span> ·{" "}
+                    {a.severity}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

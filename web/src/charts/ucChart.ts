@@ -13,6 +13,68 @@ export type ChartColors = {
 
 export type CompactLang = "vi" | "en";
 
+export type AxisNumberKind = "price" | "index" | "vnd" | "volume" | "count" | "bps" | "pct" | "ratio";
+
+function axisLocale(lang: CompactLang): string {
+  return lang === "en" ? "en-US" : "vi-VN";
+}
+
+/** Axis tick formatter by semantic kind — no misleading compaction on prices/indices. */
+export function formatAxisNumber(
+  v: number,
+  kind: AxisNumberKind,
+  lang: CompactLang = "vi",
+): string {
+  if (!Number.isFinite(v)) return "";
+  const loc = axisLocale(lang);
+
+  if (kind === "price" || kind === "index") {
+    const frac = Number.isInteger(v) ? 0 : 2;
+    return new Intl.NumberFormat(loc, {
+      maximumFractionDigits: frac,
+      minimumFractionDigits: frac,
+    }).format(v);
+  }
+
+  if (kind === "bps" || kind === "pct" || kind === "ratio") {
+    return new Intl.NumberFormat(loc, {
+      maximumFractionDigits: 2,
+      minimumFractionDigits: 2,
+    }).format(v);
+  }
+
+  const compactKinds: AxisNumberKind[] = ["vnd", "volume", "count"];
+  if (compactKinds.includes(kind)) {
+    const sign = v < 0 ? "-" : "";
+    const abs = Math.abs(v);
+    const fmt = (n: number, d: number) =>
+      n.toLocaleString(loc, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+    if (abs >= 1e12) {
+      return lang === "en"
+        ? `${sign}${fmt(abs / 1e12, 1)}T`
+        : `${sign}${fmt(abs / 1e12, 1)} nghìn tỷ`;
+    }
+    if (abs >= 1e9) {
+      return lang === "en" ? `${sign}${fmt(abs / 1e9, 1)}bn` : `${sign}${fmt(abs / 1e9, 1)} tỷ`;
+    }
+    if (abs >= 1e6) {
+      return lang === "en" ? `${sign}${fmt(abs / 1e6, 1)}M` : `${sign}${fmt(abs / 1e6, 1)} tr`;
+    }
+    if (Number.isInteger(v) || abs >= 100) {
+      return new Intl.NumberFormat(loc, {
+        maximumFractionDigits: 0,
+        minimumFractionDigits: 0,
+      }).format(v);
+    }
+    return new Intl.NumberFormat(loc, {
+      maximumFractionDigits: 1,
+      minimumFractionDigits: 0,
+    }).format(v);
+  }
+
+  return String(v);
+}
+
 export function cssChartColors(): ChartColors {
   const g = (n: string, fb: string) => {
     if (typeof window === "undefined") return fb;
@@ -30,30 +92,9 @@ export function cssChartColors(): ChartColors {
   };
 }
 
-/** Compact axis number: "1,8 tr" / "1.8M", "52,8 tỷ" / "52.8bn". */
+/** @deprecated Prefer formatAxisNumber(v, "vnd", lang). */
 export function compactAxisNumber(v: number, lang: CompactLang = "vi"): string {
-  if (!Number.isFinite(v)) return "";
-  const abs = Math.abs(v);
-  const sign = v < 0 ? "-" : "";
-  const loc = lang === "en" ? "en-US" : "vi-VN";
-  const fmt = (n: number, d: number) =>
-    n.toLocaleString(loc, { maximumFractionDigits: d, minimumFractionDigits: 0 });
-  if (abs >= 1e12) {
-    return lang === "en" ? `${sign}${fmt(abs / 1e12, 1)}T` : `${sign}${fmt(abs / 1e12, 1)} nghìn tỷ`;
-  }
-  if (abs >= 1e9) {
-    return lang === "en" ? `${sign}${fmt(abs / 1e9, 1)}bn` : `${sign}${fmt(abs / 1e9, 1)} tỷ`;
-  }
-  if (abs >= 1e6) {
-    return lang === "en" ? `${sign}${fmt(abs / 1e6, 1)}M` : `${sign}${fmt(abs / 1e6, 1)} tr`;
-  }
-  if (abs >= 1e3) {
-    return lang === "en"
-      ? `${sign}${fmt(abs / 1e3, 1)}k`
-      : `${sign}${fmt(abs / 1e3, 1)} nghìn`;
-  }
-  if (abs >= 100 || Number.isInteger(v)) return `${sign}${fmt(abs, 0)}`;
-  return `${sign}${fmt(abs, 1)}`;
+  return formatAxisNumber(v, "vnd", lang);
 }
 
 export function timeAxisExtras(colors: ChartColors) {
@@ -119,12 +160,13 @@ export function chartGrid(opts?: {
   };
 }
 
-/** Legend on its own top row — never overlaps the plot. */
+/** Legend on its own top row (left) — never overlaps right-axis ticks/names. */
 export function chartLegend(colors: ChartColors, data?: string[]) {
   return {
     ...(data ? { data } : {}),
     top: 4,
-    right: 8,
+    left: 8,
+    right: "auto" as const,
     textStyle: { color: colors.text, fontSize: 10 },
     itemWidth: 12,
     itemHeight: 8,
@@ -132,13 +174,42 @@ export function chartLegend(colors: ChartColors, data?: string[]) {
   };
 }
 
-/** Axis label style with compact formatter (max ~6 ticks via splitNumber). */
-export function valueAxisLabel(colors: ChartColors, lang: CompactLang = "vi") {
+/** Keep auto-ticks from collapsing to identical labels after formatting. */
+export function valueAxisMinInterval(kind: AxisNumberKind): number | undefined {
+  if (kind === "price") return 1;
+  if (kind === "index") return 0.01;
+  if (kind === "bps" || kind === "pct" || kind === "ratio") return 0.01;
+  return undefined;
+}
+
+/** Axis label style with kind-aware formatter (max ~6 ticks via splitNumber). */
+export function valueAxisLabel(
+  colors: ChartColors,
+  lang: CompactLang = "vi",
+  kind: AxisNumberKind = "vnd",
+) {
   return {
     color: colors.muted,
     fontSize: 10,
     hideOverlap: true,
-    formatter: (v: number) => compactAxisNumber(v, lang),
+    formatter: (v: number) => formatAxisNumber(v, kind, lang),
+  };
+}
+
+/** Spread onto a value yAxis: label + splitNumber + minInterval; never set name. */
+export function valueAxis(
+  colors: ChartColors,
+  lang: CompactLang,
+  kind: AxisNumberKind,
+  extra?: Record<string, unknown>,
+) {
+  const minInterval = valueAxisMinInterval(kind);
+  return {
+    type: "value" as const,
+    splitNumber: 5,
+    axisLabel: valueAxisLabel(colors, lang, kind),
+    ...(minInterval != null ? { minInterval } : {}),
+    ...extra,
   };
 }
 
@@ -146,16 +217,18 @@ export function categoryAxisLabel(colors: ChartColors) {
   return { color: colors.muted, fontSize: 10, hideOverlap: true };
 }
 
-/** markLine / annotation label at the line end, inside margin, panel bg. */
+/** markLine label in the right gutter (outside plot). Pair with chartGrid({ right: 96+ }). */
 export function markLineLabelStyle(colors: ChartColors) {
   return {
     show: true,
-    position: "insideEndTop" as const,
-    distance: 4,
+    position: "end" as const,
+    distance: [12, 0] as [number, number],
+    align: "left" as const,
+    verticalAlign: "middle" as const,
     fontSize: 10,
     color: colors.text,
     backgroundColor: colors.panel,
-    padding: [2, 4],
+    padding: [2, 5],
     borderRadius: 2,
   };
 }

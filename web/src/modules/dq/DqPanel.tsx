@@ -17,9 +17,10 @@ import {
   cssChartColors,
   monoTooltip,
   timeDataZoom,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import { dqIssueSentence, isTechnicalIssue } from "./dqCatalog";
 
 type Issue = { issue_type?: string; severity?: string; count?: number; n?: number };
@@ -157,18 +158,20 @@ export function DqPanel({
 
   const symCols = useMemo<ColDef<SymRow>[]>(
     () => [
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 72, pinned: "left" },
+      { field: "symbol", headerName: t(lang, "col.symbol"), minWidth: 72, flex: 1, pinned: "left" },
       {
         field: "frames",
         headerName: t(lang, "dq.frames"),
-        width: 88,
+        minWidth: 88,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
       },
       {
         field: "share_pct",
         headerName: t(lang, "dq.sharePct"),
-        width: 80,
+        minWidth: 80,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) =>
@@ -177,32 +180,37 @@ export function DqPanel({
       {
         field: "stale_regress",
         headerName: t(lang, "dq.staleRegress"),
-        width: 110,
+        minWidth: 110,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
       },
       {
         field: "first_frame_ts",
         headerName: t(lang, "dq.firstFrame"),
-        width: 88,
+        minWidth: 88,
+        flex: 1,
         valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
       },
       {
         field: "last_frame_ts",
         headerName: t(lang, "dq.lastFrame"),
-        width: 88,
+        minWidth: 88,
+        flex: 1,
         valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
       },
       {
         field: "first_foreign_ts",
         headerName: t(lang, "dq.firstForeign"),
-        width: 96,
+        minWidth: 96,
+        flex: 1,
         valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
       },
       {
         field: "median_latency_ms",
         headerName: t(lang, "dq.medianLatency"),
-        width: 96,
+        minWidth: 96,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => fmtMs(p.value as number | null, lang),
@@ -210,7 +218,8 @@ export function DqPanel({
       {
         field: "fpm",
         headerName: t(lang, "dq.fpmSpark"),
-        width: 72,
+        minWidth: 140,
+        flex: 1,
         cellRenderer: SparkCell,
         sortable: false,
         filter: false,
@@ -235,19 +244,12 @@ export function DqPanel({
       ]),
       xAxis: { type: "category" as const, data: xs, axisLabel: categoryAxisLabel(colors) },
       yAxis: [
-        {
-          type: "value" as const,
-          name: "ms",
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
+        valueAxis(colors, lang, "count", {
           splitLine: { lineStyle: { color: colors.grid } },
-        },
-        {
-          type: "value" as const,
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
+        }),
+        valueAxis(colors, lang, "count", {
           splitLine: { show: false },
-        },
+        }),
       ],
       series: [
         {
@@ -293,15 +295,11 @@ export function DqPanel({
       xAxis: {
         type: "category" as const,
         data: rows.map((r) => `${r.lo_ms ?? 0}`),
-        name: "ms",
         axisLabel: categoryAxisLabel(colors),
       },
-      yAxis: {
-        type: "value" as const,
-        splitNumber: 5,
-        axisLabel: valueAxisLabel(colors, lang),
+      yAxis: valueAxis(colors, lang, "count", {
         splitLine: { lineStyle: { color: colors.grid } },
-      },
+      }),
       series: [
         {
           type: "bar" as const,
@@ -328,12 +326,9 @@ export function DqPanel({
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
       xAxis: { type: "time" as const, axisLabel: categoryAxisLabel(colors) },
-      yAxis: {
-        type: "value" as const,
-        splitNumber: 5,
-        axisLabel: valueAxisLabel(colors, lang),
+      yAxis: valueAxis(colors, lang, "count", {
         splitLine: { lineStyle: { color: colors.grid } },
-      },
+      }),
       series: [
         {
           type: "bar" as const,
@@ -491,6 +486,7 @@ export function DqPanel({
       <div
         className="ag-theme-uc"
         data-uc-section="dq-per-symbol"
+        data-testid="dq-per-symbol"
         style={{
           flex: "0 0 auto",
           width: "100%",
@@ -505,6 +501,8 @@ export function DqPanel({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
+          onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
+          onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
         />
       </div>
     </div>

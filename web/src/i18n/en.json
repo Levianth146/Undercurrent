@@ -256,7 +256,7 @@
   "dq.lastFrame": "Last frame",
   "dq.firstForeign": "First foreign",
   "dq.medianLatency": "Median latency",
-  "dq.fpmSpark": "Frames/min",
+  "dq.fpmSpark": "Frames per min",
   "dq.kpi.title": "Session KPIs",
   "dq.kpi.frames": "Frames",
   "dq.kpi.p50": "p50",

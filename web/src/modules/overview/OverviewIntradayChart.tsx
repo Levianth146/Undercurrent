@@ -11,7 +11,7 @@ import {
   cssChartColors,
   monoTooltip,
   timeDataZoom,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 
 type Pt = { ts?: string; value?: number | null; net?: number | null };
@@ -62,20 +62,14 @@ export function OverviewIntradayChart({
         axisLabel: categoryAxisLabel(colors),
       },
       yAxis: [
-        {
-          type: "value" as const,
+        valueAxis(colors, lang, "index", {
           scale: true,
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { lineStyle: { color: colors.grid } },
-        },
-        {
-          type: "value" as const,
+        }),
+        valueAxis(colors, lang, "vnd", {
           scale: true,
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { show: false },
-        },
+        }),
       ],
       series: [
         {

@@ -17,7 +17,12 @@ export type QuickReadPayload =
   | null
   | undefined;
 
-/** Render ⟨n⟩ as bold mono; **word** as bold; plain text stays neutral. */
+/** True if token is mostly numeric (mono); symbols stay UI sans. */
+function looksNumeric(s: string): boolean {
+  return /[\d]/.test(s) && /[\d.,+\-–—%]|tr\b|tỷ\b|bps\b|min\b|phút\b/i.test(s);
+}
+
+/** Render ⟨n⟩ as mono; **nums** mono; **words** UI bold; plain text neutral. */
 export function renderQuickParts(text: string): ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|⟨[^⟩]*⟩)/g).filter((p) => p.length > 0);
   return parts.map((p, i) => {
@@ -29,9 +34,10 @@ export function renderQuickParts(text: string): ReactNode[] {
       );
     }
     if (p.startsWith("**") && p.endsWith("**")) {
+      const inner = p.slice(2, -2);
       return (
-        <strong key={i} className="uc-qr-bold">
-          {p.slice(2, -2)}
+        <strong key={i} className={looksNumeric(inner) ? "uc-qr-num" : "uc-qr-bold"}>
+          {inner}
         </strong>
       );
     }

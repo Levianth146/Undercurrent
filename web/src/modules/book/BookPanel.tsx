@@ -19,6 +19,7 @@ import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
 import { BookEventInspector } from "./BookEventInspector";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import {
   categoryAxisLabel,
   chartGrid,
@@ -26,7 +27,7 @@ import {
   cssChartColors,
   monoTooltip,
   timeDataZoom,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 
 connect("book-module");
@@ -128,12 +129,19 @@ export function BookPanel({
 
   const rankCols = useMemo<ColDef<RankRow>[]>(
     () => [
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, pinned: "left" },
-      { field: "side", headerName: t(lang, "col.side"), width: 70 },
+      {
+        field: "symbol",
+        headerName: t(lang, "col.symbol"),
+        minWidth: 72,
+        flex: 0.8,
+        pinned: "left",
+      },
+      { field: "side", headerName: t(lang, "col.side"), minWidth: 64, flex: 0.6 },
       {
         field: "severity",
         headerName: t(lang, "col.severity"),
-        width: 100,
+        minWidth: 96,
+        flex: 1,
         cellRenderer: (p: ICellRendererParams<RankRow>) => (
           <SeverityTag lang={lang} value={p.value as string | null} />
         ),
@@ -141,7 +149,8 @@ export function BookPanel({
       {
         field: "z_cr",
         headerName: "|z|",
-        width: 100,
+        minWidth: 96,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         cellRenderer: (p: ICellRendererParams<RankRow>) => {
@@ -160,31 +169,35 @@ export function BookPanel({
       {
         field: "event_id",
         headerName: "ID",
-        width: 70,
+        minWidth: 64,
+        flex: 0.5,
         cellClass: "uc-num",
         type: "rightAligned",
       },
       {
         field: "ts",
         headerName: t(lang, "col.time"),
-        width: 90,
+        minWidth: 80,
+        flex: 0.8,
         cellClass: "uc-num",
         valueFormatter: (p) => formatClock(p.value as string),
       },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
+      { field: "symbol", headerName: t(lang, "col.symbol"), minWidth: 72, flex: 0.7 },
       {
         field: "kind",
         headerName: t(lang, "col.kind"),
-        width: 90,
+        minWidth: 88,
+        flex: 1,
         cellRenderer: (p: ICellRendererParams) => (
           <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
         ),
       },
-      { field: "side", headerName: t(lang, "col.side"), width: 70 },
+      { field: "side", headerName: t(lang, "col.side"), minWidth: 64, flex: 0.5 },
       {
         field: "price",
         headerName: t(lang, "col.price"),
-        width: 110,
+        minWidth: 96,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => p.data?.price ?? p.data?.px,
@@ -193,8 +206,8 @@ export function BookPanel({
       {
         field: "qty",
         headerName: t(lang, "col.sweepQty"),
-        width: 100,
         minWidth: 88,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
@@ -206,7 +219,8 @@ export function BookPanel({
       {
         colId: "net_cancel",
         headerName: t(lang, "col.netCancel"),
-        width: 100,
+        minWidth: 88,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
@@ -218,7 +232,8 @@ export function BookPanel({
       {
         colId: "value_vnd",
         headerName: t(lang, "col.valueVnd"),
-        width: 130,
+        minWidth: 110,
+        flex: 1.2,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
@@ -284,31 +299,26 @@ export function BookPanel({
       grid: chartGrid({ bottom: 48 }),
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
-      legend: chartLegend(colors, [t(lang, "col.price"), t(lang, "book.stalePerMin")]),
+      legend: chartLegend(colors, [
+        `${t(lang, "col.price")} (VND)`,
+        t(lang, "book.stalePerMin"),
+      ]),
       xAxis: {
         type: "time" as const,
         axisLabel: categoryAxisLabel(colors),
       },
       yAxis: [
-        {
-          type: "value" as const,
-          name: t(lang, "col.price"),
+        valueAxis(colors, lang, "price", {
           scale: true,
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { lineStyle: { color: colors.grid } },
-        },
-        {
-          type: "value" as const,
-          name: t(lang, "book.stalePerMin"),
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
+        }),
+        valueAxis(colors, lang, "count", {
           splitLine: { show: false },
-        },
+        }),
       ],
       series: [
         {
-          name: t(lang, "col.price"),
+          name: `${t(lang, "col.price")} (VND)`,
           type: "line" as const,
           showSymbol: false,
           yAxisIndex: 0,
@@ -386,7 +396,7 @@ export function BookPanel({
       ) : (
         <div
           className="ag-theme-uc uc-panel-grow"
-          style={{ flex: "0 1 28%", minHeight: 80 }}
+          style={{ flex: "0 1 28%", minHeight: 80, width: "100%" }}
           data-testid="book-ranking"
         >
           <AgGridReact
@@ -397,6 +407,8 @@ export function BookPanel({
             localeText={gridLocaleText(lang)}
             headerHeight={24}
             rowHeight={22}
+            onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
+            onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
             onRowClicked={(e) => {
               const s = (e.data as RankRow | undefined)?.symbol;
               if (s) setSymbol(s);
@@ -409,8 +421,9 @@ export function BookPanel({
       </strong>
       <div
         className="ag-theme-uc uc-panel-grow"
-        style={{ flex: "1 1 30%", minHeight: 100 }}
+        style={{ flex: "1 1 30%", minHeight: 100, width: "100%" }}
         data-testid="book-events"
+        data-uc-section="book-events"
       >
         <AgGridReact
           theme={theme}
@@ -420,6 +433,8 @@ export function BookPanel({
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
+          onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
+          onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
           onRowClicked={(e) => {
             const row = e.data as { event_id?: number; symbol?: string };
             setEventId(Number(row?.event_id));

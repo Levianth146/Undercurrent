@@ -9,7 +9,7 @@ Structured fields: conclusion_*, evidence_*, caveat_*; legacy vi/en = conclusion
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 # Markers for UI: ⟨n⟩ → mono; caveat returned separately (amber only there).
@@ -37,18 +37,37 @@ _WARN_EN = {
 }
 
 
-def _f(n: Any, digits: int = 2) -> str:
+def _f(n: Any, digits: int = 2, *, vi: bool = False) -> str:
+    """Fixed decimals; vi=True → decimal comma (14,01)."""
     try:
-        return f"{float(n):.{digits}f}"
+        s = f"{float(n):.{digits}f}"
     except (TypeError, ValueError):
         return "—"
+    return s.replace(".", ",") if vi else s
 
 
 def _i(n: Any) -> str:
+    """Integer with vi thousands dots (40.300)."""
     try:
         return f"{int(n):,}".replace(",", ".")
     except (TypeError, ValueError):
         return "—"
+
+
+def _compact_vnd(n: Any, *, vi: bool = True) -> str:
+    """15,0 tr / 15.0M style for fee / notional."""
+    try:
+        v = abs(float(n))
+    except (TypeError, ValueError):
+        return "—"
+    sign = "-" if float(n) < 0 else ""
+    if v >= 1e9:
+        body = _f(v / 1e9, 1, vi=vi)
+        return f"{sign}{body} {'tỷ' if vi else 'bn'}"
+    if v >= 1e6:
+        body = _f(v / 1e6, 1, vi=vi)
+        return f"{sign}{body} {'tr' if vi else 'M'}"
+    return f"{sign}{_i(int(round(v)))}" if vi else f"{sign}{int(round(v)):,}"
 
 
 def _mono(s: str) -> str:
@@ -453,10 +472,54 @@ def pretrade_quick_read(result: Mapping[str, Any]) -> dict[str, str]:
 def order_detail_quick_read(
     tca: Mapping[str, Any] | None,
     pretrade: Mapping[str, Any] | None,
+    *,
+    order: Mapping[str, Any] | None = None,
+    fills: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, str]:
-    """Realized IS vs forecast band + open-loop note."""
-    tca = tca or {}
+    """Realized IS vs forecast band + fill evidence + open-loop note."""
+    tca = dict(tca or {})
     pretrade = pretrade or {}
+    order = order or {}
+    fills_list: list[Mapping[str, Any]] = list(fills or [])
+
+    # Enrich TCA from order / fills when fields missing
+    if tca.get("target_qty") is None and order.get("qty") is not None:
+        tca["target_qty"] = order.get("qty")
+    if tca.get("filled_qty") is None and order.get("filled_qty") is not None:
+        tca["filled_qty"] = order.get("filled_qty")
+    if tca.get("rejected_qty") is None:
+        rej = (
+            tca.get("phantom_refused_qty")
+            or tca.get("refused_at_pull_qty")
+            or tca.get("refused_qty")
+        )
+        if rej is not None:
+            tca["rejected_qty"] = rej
+    if tca.get("fee_vnd") is None and fills_list:
+        try:
+            tca["fee_vnd"] = sum(float(f.get("fee_vnd") or 0) for f in fills_list)
+        except (TypeError, ValueError):
+            pass
+    if tca.get("duration_min") is None and len(fills_list) >= 2:
+        try:
+            from datetime import datetime
+
+            ts = sorted(
+                datetime.fromisoformat(str(f["ts"]).replace("Z", "+00:00"))
+                for f in fills_list
+                if f.get("ts")
+            )
+            if len(ts) >= 2:
+                tca["duration_min"] = (ts[-1] - ts[0]).total_seconds() / 60.0
+        except (TypeError, ValueError):
+            pass
+    if tca.get("rejected_pct") is None and tca.get("rejected_qty") is not None:
+        filled = float(tca.get("filled_qty") or 0)
+        rej = float(tca["rejected_qty"])
+        denom = filled + rej
+        if denom > 0:
+            tca["rejected_pct"] = 100.0 * rej / denom
+
     is_bps = tca.get("IS_bps") if tca.get("IS_bps") is not None else tca.get("is_bps")
     band = pretrade.get("impact_bps") or tca.get("forecast_impact_bps")
     lo = hi = None
@@ -465,14 +528,14 @@ def order_detail_quick_read(
             lo, hi = float(band[0]), float(band[1])
         except (TypeError, ValueError):
             lo = hi = None
+    if lo == 0 and hi == 0:
+        lo = hi = None
 
     note_vi = (
-        "Mô phỏng open-loop: IS thực hiện thiếu tác động vĩnh viễn nên thường "
-        "thấp hơn dự báo căn bậc hai; chỉ có phản hồi qua việc tiêu hao sổ ảo."
+        "mô phỏng open-loop không có tác động vĩnh viễn nên kết quả thường lạc quan."
     )
     note_en = (
-        "Open-loop simulation: realized IS lacks permanent impact so it is usually "
-        "below the square-root forecast; the only feedback is virtual-book depletion."
+        "open-loop simulation has no permanent impact so results are usually optimistic."
     )
     has_note = bool(tca.get("open_loop_bias_note"))
     cav_vi = cav_en = ""
@@ -481,42 +544,42 @@ def order_detail_quick_read(
         conclusion_vi = "**Chưa có TCA thực hiện.**"
         conclusion_en = "**No realized TCA yet.**"
         evidence_vi = evidence_en = ""
-    elif lo is None or hi is None or (lo == 0 and hi == 0):
+    elif lo is None or hi is None:
         conclusion_vi = (
-            f"**Chi phí thực hiện {_mono(_f(is_bps))} bps — "
+            f"**Chi phí thực hiện {_bold(_f(is_bps, vi=True))} bps — "
             "chưa gắn dải forecast pretrade.**"
         )
         conclusion_en = (
-            f"**Realized cost {_mono(_f(is_bps))} bps — no attached pretrade forecast band.**"
+            f"**Realized cost {_bold(_f(is_bps))} bps — no attached pretrade forecast band.**"
         )
         evidence_vi, evidence_en = _order_fill_evidence(tca)
     else:
-        inside = lo <= float(is_bps) <= hi
-        if inside:
-            conclusion_vi = (
-                f"**Chi phí thực hiện {_mono(_f(is_bps))} bps — trong dải dự báo "
-                f"{_mono(_f(lo))}–{_mono(_f(hi))} bps.**"
-            )
-            conclusion_en = (
-                f"**Realized cost {_mono(_f(is_bps))} bps — inside forecast band "
-                f"{_mono(_f(lo))}–{_mono(_f(hi))} bps.**"
-            )
+        val = float(is_bps)
+        band_vi = f"{_f(lo, vi=True)}–{_f(hi, vi=True)}"
+        band_en = f"{_f(lo)}–{_f(hi)}"
+        if lo <= val <= hi:
+            rel_vi, rel_en = "trong", "inside"
+        elif val < lo:
+            rel_vi, rel_en = "thấp hơn", "below"
         else:
-            conclusion_vi = (
-                f"**Chi phí thực hiện {_mono(_f(is_bps))} bps — ngoài dải dự báo "
-                f"{_mono(_f(lo))}–{_mono(_f(hi))} bps.**"
-            )
-            conclusion_en = (
-                f"**Realized cost {_mono(_f(is_bps))} bps — outside forecast band "
-                f"{_mono(_f(lo))}–{_mono(_f(hi))} bps.**"
-            )
-            cav_vi = "IS ngoài dải dự báo."
-            cav_en = "IS outside forecast band."
+            rel_vi, rel_en = "cao hơn", "above"
+        conclusion_vi = (
+            f"**Chi phí thực hiện {_bold(_f(is_bps, vi=True))} bps — "
+            f"{rel_vi} dải dự báo {_bold(band_vi)} bps.**"
+        )
+        conclusion_en = (
+            f"**Realized cost {_bold(_f(is_bps))} bps — "
+            f"{rel_en} forecast band {_bold(band_en)} bps.**"
+        )
+        if rel_vi != "trong":
+            cav_vi = f"IS {rel_vi} dải dự báo."
+            cav_en = f"IS {rel_en} forecast band."
         evidence_vi, evidence_en = _order_fill_evidence(tca)
 
     if has_note:
-        cav_vi = (cav_vi + " " + note_vi).strip()
-        cav_en = (cav_en + " " + note_en).strip()
+        # Prefer open-loop caveat; drop the short outside-band line when note present
+        cav_vi = note_vi
+        cav_en = note_en
 
     return _pack(
         conclusion_vi=conclusion_vi,
@@ -529,32 +592,50 @@ def order_detail_quick_read(
 
 
 def _order_fill_evidence(tca: Mapping[str, Any]) -> tuple[str, str]:
-    """Fill stats line when present on TCA."""
-    parts_vi: list[str] = []
-    parts_en: list[str] = []
+    """Fill stats: khớp qty, duration, fee compact, refused share."""
     filled = tca.get("filled_qty")
     target = tca.get("target_qty")
-    if filled is not None or target is not None:
-        parts_vi.append(f"Khớp {_mono(_i(filled))}/{_mono(_i(target))} cp")
-        parts_en.append(f"Filled {_mono(_i(filled))}/{_mono(_i(target))} sh")
+    if target is None and filled is not None:
+        target = filled
+    rej_q = tca.get("rejected_qty")
+    if rej_q is None:
+        rej_q = tca.get("phantom_refused_qty")
+    rej_p = tca.get("rejected_pct")
+    if rej_p is None and rej_q is not None and filled is not None:
+        denom = float(filled) + float(rej_q)
+        if denom > 0:
+            rej_p = 100.0 * float(rej_q) / denom
+
+    if filled is None and target is None and rej_q is None:
+        return "", ""
+
+    fv = _i(filled) if filled is not None else "—"
+    tv = _i(target) if target is not None else "—"
+    vi = f"Khớp {_bold(f'{fv}/{tv}')} cổ"
+    if filled is not None and target is not None:
+        en = f"Filled {_bold(f'{int(filled):,}/{int(target):,}')} sh"
+    else:
+        en = f"Filled {_bold(f'{fv}/{tv}')} sh"
+
     dur = tca.get("duration_min")
     if dur is not None:
-        parts_vi.append(f"thời gian {_mono(_f(dur, 0))} phút")
-        parts_en.append(f"duration {_mono(_f(dur, 0))} min")
+        d_vi = _f(dur, 0, vi=True)
+        d_en = _f(dur, 0)
+        vi += f" trong {_bold(d_vi)} phút"
+        en += f" in {_bold(d_en)} min"
+
     fee = tca.get("fee_vnd")
     if fee is not None:
-        parts_vi.append(f"phí {_mono(_i(fee))} VND")
-        parts_en.append(f"fees {_mono(_i(fee))} VND")
-    rej_q = tca.get("rejected_qty")
-    rej_p = tca.get("rejected_pct")
+        vi += f", phí {_bold(_compact_vnd(fee, vi=True))}"
+        en += f", fees {_bold(_compact_vnd(fee, vi=False))}"
+
     if rej_q is not None:
-        seg_vi = f"từ chối {_mono(_i(rej_q))} cp"
-        seg_en = f"rejected {_mono(_i(rej_q))} sh"
+        seg_vi = f"{_bold(_i(rej_q))} cổ"
+        seg_en = f"{_bold(f'{int(rej_q):,}')} sh"
         if rej_p is not None:
-            seg_vi += f" ({_mono(_f(rej_p, 1))}%)"
-            seg_en += f" ({_mono(_f(rej_p, 1))}%)"
-        parts_vi.append(seg_vi)
-        parts_en.append(seg_en)
-    if not parts_vi:
-        return "", ""
-    return " ".join(parts_vi) + ".", " ".join(parts_en) + "."
+            seg_vi += f" ({_bold(_f(rej_p, 1, vi=True))}%)"
+            seg_en += f" ({_bold(_f(rej_p, 1))}%)"
+        vi += f"; {seg_vi} bị từ chối"
+        en += f"; {seg_en} refused due to cancelled book liquidity"
+
+    return vi + ".", en + "."

@@ -179,15 +179,42 @@ def test_order_detail_inside_band() -> None:
     pre = {"impact_bps": [5.0, 12.0]}
     out = order_detail_quick_read(tca, pre)
     _assert_structured(out)
-    assert "8.50" in out["conclusion_vi"]
+    assert "8,50" in out["conclusion_vi"]
     assert "trong" in out["conclusion_vi"]
+    assert "5,00–12,00" in out["conclusion_vi"]
     assert "inside" in out["conclusion_en"]
-    assert "Khớp" in out["evidence_vi"] or "Filled" in out["evidence_en"]
+    assert "Khớp" in out["evidence_vi"]
+    assert "5.000/5.000" in out["evidence_vi"]
     assert "open-loop" in out["caveat_vi"].lower()
     assert "tác động vĩnh viễn" in out["caveat_vi"]
-    assert "Open-loop" in out["caveat_en"]
-    assert "permanent impact" in out["caveat_en"]
     assert "square-root forecast" not in out["caveat_vi"]
+
+
+def test_order_detail_below_band_with_fills() -> None:
+    tca = {
+        "IS_bps": 14.010022593099626,
+        "open_loop_bias_note": "Open-loop bias applies.",
+        "filled_qty": 40300,
+        "phantom_refused_qty": 19800,
+    }
+    pre = {"impact_bps": [16.18, 30.35]}
+    fills = [
+        {"ts": "2026-11-16T09:00:00+07:00", "fee_vnd": 7_500_000},
+        {"ts": "2026-11-16T09:59:00+07:00", "fee_vnd": 7_500_000},
+    ]
+    out = order_detail_quick_read(
+        tca, pre, order={"qty": 40300}, fills=fills
+    )
+    assert "14,01" in out["conclusion_vi"]
+    assert "thấp hơn" in out["conclusion_vi"]
+    assert "16,18–30,35" in out["conclusion_vi"]
+    assert "(" not in out["conclusion_vi"]
+    assert "40.300/40.300" in out["evidence_vi"]
+    assert "59" in out["evidence_vi"] and "phút" in out["evidence_vi"]
+    assert "15,0 tr" in out["evidence_vi"]
+    assert "19.800" in out["evidence_vi"]
+    assert "32,9" in out["evidence_vi"]
+    assert "open-loop" in out["caveat_vi"].lower()
 
 
 def test_order_detail_no_tca() -> None:

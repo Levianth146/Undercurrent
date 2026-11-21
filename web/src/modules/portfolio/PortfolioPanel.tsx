@@ -21,7 +21,7 @@ import {
   chartLegend,
   cssChartColors,
   monoTooltip,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 
 type Holding = {
@@ -100,13 +100,10 @@ export function PortfolioPanel({
         data: pts.map((p) => p.session_date || ""),
         axisLabel: categoryAxisLabel(colors),
       },
-      yAxis: {
-        type: "value" as const,
+      yAxis: valueAxis(colors, lang, "vnd", {
         scale: true,
-        splitNumber: 5,
-        axisLabel: valueAxisLabel(colors, lang),
         splitLine: { lineStyle: { color: colors.grid } },
-      },
+      }),
       series: [
         {
           type: "line" as const,

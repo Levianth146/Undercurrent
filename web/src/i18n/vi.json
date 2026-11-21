@@ -256,7 +256,7 @@
   "dq.lastFrame": "Khung cuối",
   "dq.firstForeign": "Foreign đầu",
   "dq.medianLatency": "Trễ median",
-  "dq.fpmSpark": "Khung/phút",
+  "dq.fpmSpark": "Khung mỗi phút",
   "dq.kpi.title": "KPI phiên",
   "dq.kpi.frames": "Khung",
   "dq.kpi.p50": "p50",

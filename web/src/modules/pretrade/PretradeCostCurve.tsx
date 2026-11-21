@@ -11,7 +11,7 @@ import {
   cssChartColors,
   markLineLabelStyle,
   monoTooltip,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 
 type Point = {
@@ -61,10 +61,11 @@ export function PretradeCostCurve({
     const warn = Number(d?.warn_notional_vnd || 0) / 1e9;
     const reject = Number(d?.reject_notional_vnd || 0) / 1e9;
     const cur = currentNotional ? Number(currentNotional) / 1e9 : null;
+    const notionalUnit = lang === "en" ? "bn VND" : "tỷ VND";
     const loName = t(lang, "pretrade.impactLo");
     const hiName = t(lang, "pretrade.impactHi");
     const minName = t(lang, "pretrade.estMinutes");
-    const curName = t(lang, "pretrade.currentOrder");
+    const curName = `${t(lang, "pretrade.currentOrder")} (${notionalUnit})`;
     const markLineData = [
       warn > 0
         ? {
@@ -73,6 +74,7 @@ export function PretradeCostCurve({
             lineStyle: { color: colors.warn },
             label: {
               ...markLineLabelStyle(colors),
+              position: "insideEndTop" as const,
               formatter: t(lang, "pretrade.warnNotional"),
             },
           }
@@ -84,6 +86,7 @@ export function PretradeCostCurve({
             lineStyle: { color: colors.down },
             label: {
               ...markLineLabelStyle(colors),
+              position: "insideEndTop" as const,
               formatter: t(lang, "pretrade.rejectNotional"),
             },
           }
@@ -142,27 +145,17 @@ export function PretradeCostCurve({
       legend: chartLegend(colors, [loName, hiName, minName, curName]),
       xAxis: {
         type: "log" as const,
-        name: "bn VND",
         axisLabel: categoryAxisLabel(colors),
         min: 1,
         max: 50,
       },
       yAxis: [
-        {
-          type: "value" as const,
-          name: t(lang, "pretrade.impactBps"),
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
+        valueAxis(colors, lang, "bps", {
           splitLine: { lineStyle: { color: colors.grid } },
-        },
-        {
-          type: "value" as const,
-          name: minName,
-          nameGap: 8,
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
+        }),
+        valueAxis(colors, lang, "count", {
           splitLine: { show: false },
-        },
+        }),
       ],
       series,
     };

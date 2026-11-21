@@ -7,6 +7,7 @@ import type { Lang } from "../../state/prefs";
 import { InCellBar } from "../../components/InCellBar";
 import { SeverityTag } from "../../components/SeverityTag";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 
 export type ForeignRankRow = {
   rank?: number;
@@ -68,23 +69,30 @@ export function ForeignRankingGrid({
       {
         field: "rank",
         headerName: t(lang, "col.rank"),
-        width: 64,
+        minWidth: 56,
+        flex: 0.5,
         type: "rightAligned",
         cellClass: "uc-num",
       },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, pinned: "left" },
+      {
+        field: "symbol",
+        headerName: t(lang, "col.symbol"),
+        minWidth: 72,
+        flex: 0.7,
+        pinned: "left",
+      },
       {
         colId: "flags",
         headerName: t(lang, "col.flags"),
-        width: 88,
-        minWidth: 72,
+        minWidth: 88,
+        flex: 1,
         cellRenderer: (p: ICellRendererParams<ForeignRankRow>) =>
           p.data ? <FlagTags row={p.data} /> : null,
       },
       {
         field: "class",
         headerName: t(lang, "col.class"),
-        flex: 1,
+        flex: 1.4,
         minWidth: 140,
         cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => (
           <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
@@ -93,9 +101,8 @@ export function ForeignRankingGrid({
       {
         field: "s_pos",
         headerName: t(lang, "col.sPos"),
-        width: 100,
         minWidth: 88,
-        flex: 0,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         headerTooltip: t(lang, "tip.sPos"),
@@ -109,9 +116,8 @@ export function ForeignRankingGrid({
       {
         field: "s_neg",
         headerName: t(lang, "col.sNeg"),
-        width: 100,
         minWidth: 88,
-        flex: 0,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         headerTooltip: t(lang, "tip.sNeg"),
@@ -125,9 +131,8 @@ export function ForeignRankingGrid({
       {
         colId: "abs_z",
         headerName: t(lang, "col.absZ"),
-        width: 100,
         minWidth: 90,
-        flex: 0,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) =>
@@ -144,27 +149,25 @@ export function ForeignRankingGrid({
   );
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%" }}>
       <div style={{ padding: "2px 8px", color: "var(--muted)", fontSize: 11 }}>
         {t(lang, "foreign.ranking")}
       </div>
-      <div className="ag-theme-uc" style={{ flex: 1, minHeight: 180 }} data-testid="foreign-ranking-grid">
+      <div
+        className="ag-theme-uc"
+        style={{ flex: 1, minHeight: 180, width: "100%" }}
+        data-testid="foreign-ranking-grid"
+      >
         <AgGridReact<ForeignRankRow>
           theme={theme}
           rowData={rows}
           columnDefs={cols}
-          defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
+          defaultColDef={{ ...gridDefaultColDef, resizable: true }}
           localeText={gridLocaleText(lang)}
           headerHeight={24}
           rowHeight={22}
-          suppressHorizontalScroll={false}
-          alwaysShowHorizontalScroll
-          onFirstDataRendered={(e) => {
-            e.api.autoSizeColumns(
-              ["flags", "class", "s_pos", "s_neg", "abs_z", "symbol", "rank"],
-              false,
-            );
-          }}
+          onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
+          onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
           onRowClicked={(e) => {
             const s = e.data?.symbol;
             if (s && onSelect) onSelect(s);

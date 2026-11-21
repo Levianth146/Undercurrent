@@ -250,7 +250,11 @@ def get_order(
     pch = pretrade.get("config_hash") if isinstance(pretrade, dict) else None
     tca = row.get("tca") if isinstance(row.get("tca"), dict) else {}
     pre_d = pretrade if isinstance(pretrade, dict) else {}
-    row = {**row, "quick_read": order_detail_quick_read(tca, pre_d)}
+    fills, _ = q.list_sim_fills(conn, order_id=order_id, limit=5000)
+    row = {
+        **row,
+        "quick_read": order_detail_quick_read(tca, pre_d, order=row, fills=fills),
+    }
     return wrap(
         normalize_tree(row),
         data_as_of=row.get("decision_ts"),

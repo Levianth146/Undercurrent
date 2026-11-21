@@ -108,25 +108,32 @@ _CHART_TEXT_AUDIT_JS = """() => {
       }
     }
 
-    // Pairwise text overlap in plot interior only (ignore axis band)
-    const plot = {
-      x: gridRect.x + 4,
-      y: gridRect.y + 4,
-      w: gridRect.w - 8,
-      h: gridRect.h - 8,
-    };
-    const interior = texts.filter((tx) => {
+    // Horizontal arrival markLine labels → right gutter (outside plot)
+    const arrivalRe = /(arrival|Giá đến)/i;
+    for (const tx of texts) {
+      if (!arrivalRe.test(tx.label || '')) continue;
       const cx = tx.x + tx.w / 2;
-      const cy = tx.y + tx.h / 2;
-      return cx >= plot.x && cx <= plot.x + plot.w && cy >= plot.y && cy <= plot.y + plot.h;
-    });
-    for (let i = 0; i < interior.length; i++) {
-      for (let j = i + 1; j < interior.length; j++) {
-        const a = interior[i], b = interior[j];
+      const gutterStart = gridRect.x + gridRect.w * 0.92;
+      if (cx < gutterStart) {
+        out.push({
+          title,
+          reason: 'markline_over_series',
+          label: tx.label,
+          cx: Math.round(cx),
+          gutterStart: Math.round(gutterStart),
+        });
+      }
+    }
+
+    // All text vs all other text (legend × axis name, markLine × series labels)
+    for (let i = 0; i < texts.length; i++) {
+      for (let j = i + 1; j < texts.length; j++) {
+        const a = texts[i], b = texts[j];
+        if (a.label && a.label === b.label) continue;
         const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
         const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-        if (ox > 8 && oy > 8) {
-          if (a.label && a.label === b.label) continue;
+        // Severe: substantial area overlap (not just adjacent ticks sharing an edge)
+        if (ox > 12 && oy > 10) {
           out.push({
             title,
             reason: 'text_overlap',
@@ -143,14 +150,41 @@ _CHART_TEXT_AUDIT_JS = """() => {
 }"""
 
 
-_SECTION_WIDTH_JS = """() => {
+# Full-width AG grids named in round 15 (measure .ag-root-wrapper, not flex shell)
+_FULLWIDTH_GRID_TESTIDS = (
+    "foreign-ranking-grid",
+    "book-events",
+    "book-ranking",
+    "dq-per-symbol",
+)
+
+_SECTION_WIDTH_JS = """(fullIds) => {
   const out = [];
   const panels = document.querySelectorAll('[data-testid$="-panel"]');
   for (const panel of panels) {
     const pr = panel.getBoundingClientRect();
     if (pr.width < 200) continue;
+    // Required full-width grids: AG root vs panel
+    for (const id of fullIds) {
+      const host = panel.querySelector('[data-testid=\"' + id + '\"]');
+      if (!host) continue;
+      const root = host.querySelector('.ag-root-wrapper') || host;
+      const r = root.getBoundingClientRect();
+      if (r.height < 40 || r.width < 40) continue;
+      const frac = r.width / pr.width;
+      if (frac < 0.90) {
+        out.push({
+          panel: panel.getAttribute('data-testid'),
+          section: id,
+          frac: Math.round(frac * 1000) / 1000,
+          w: Math.round(r.width),
+          panelW: Math.round(pr.width),
+          kind: 'ag-grid',
+        });
+      }
+    }
+    // Other data-uc-section rows: ≥90% or paired sibling
     const sections = [...panel.querySelectorAll('[data-uc-section]')];
-    // Group by approximate row (same top ± 12px)
     const rows = [];
     for (const el of sections) {
       const r = el.getBoundingClientRect();
@@ -167,7 +201,7 @@ _SECTION_WIDTH_JS = """() => {
       });
     }
     for (const row of rows) {
-      if (row.items.length >= 2) continue; // paired — OK
+      if (row.items.length >= 2) continue;
       const alone = row.items[0];
       if (!alone) continue;
       const frac = alone.w / pr.width;
@@ -229,7 +263,7 @@ def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -
             # Filter soft overlaps (same-axis adjacent ticks) — keep clipped + severe
             severe = []
             for c in clip:
-                if c.get("reason") == "clipped":
+                if c.get("reason") in ("clipped", "markline_over_series"):
                     severe.append(c)
                 elif (
                     c.get("reason") == "text_overlap"
@@ -240,7 +274,9 @@ def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -
             for c in severe:
                 c["module"] = mid
             all_clip.extend(severe)
-            width = page.evaluate(_SECTION_WIDTH_JS)
+            width = page.evaluate(
+                _SECTION_WIDTH_JS, list(_FULLWIDTH_GRID_TESTIDS)
+            )
             for w in width:
                 w["module"] = mid
             all_width.extend(width)

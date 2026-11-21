@@ -16,7 +16,7 @@ import {
   markLineLabelStyle,
   monoTooltip,
   timeDataZoom,
-  valueAxisLabel,
+  valueAxis,
 } from "../../charts/ucChart";
 import {
   buildOrderDetailModel,
@@ -48,6 +48,7 @@ export function OrderDetail({
   const legendFill = t(lang, "blotter.fills");
   const legendCum = t(lang, "blotter.cumQty");
   const legendPx = t(lang, "blotter.fillsPx");
+  const legendPxLegend = `${legendPx} (VND)`;
   const legendArrival = t(lang, "blotter.arrivalPx");
   const colors = useMemo(() => cssChartColors(), []);
   const lastCum = model.cum_qty_series[model.cum_qty_series.length - 1];
@@ -63,7 +64,7 @@ export function OrderDetail({
       backgroundColor: "transparent",
       animation: false,
       color: [colorFill, colorCum, colorPx],
-      grid: chartGrid({ right: 64, bottom: 48 }),
+      grid: chartGrid({ right: 120, bottom: 48 }),
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
       legend: {
@@ -71,7 +72,7 @@ export function OrderDetail({
         data: [
           { name: legendFill, itemStyle: { color: colorFill } },
           { name: legendCum, itemStyle: { color: colorCum } },
-          { name: legendPx, itemStyle: { color: colorPx } },
+          { name: legendPxLegend, itemStyle: { color: colorPx } },
         ],
         inactiveColor: colors.muted,
       },
@@ -94,23 +95,13 @@ export function OrderDetail({
         },
       },
       yAxis: [
-        {
-          type: "value",
-          name: t(lang, "col.qty"),
-          nameTextStyle: { color: colors.muted },
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
+        valueAxis(colors, lang, "volume", {
           splitLine: { lineStyle: { color: colors.grid } },
-        },
-        {
-          type: "value",
-          name: legendPx,
-          nameTextStyle: { color: colors.muted },
+        }),
+        valueAxis(colors, lang, "price", {
           scale: true,
-          splitNumber: 5,
-          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { show: false },
-        },
+        }),
       ],
       series: [
         {
@@ -137,7 +128,7 @@ export function OrderDetail({
           sampling: null,
         },
         {
-          name: legendPx,
+          name: legendPxLegend,
           type: "line",
           yAxisIndex: 1,
           showSymbol: false,
@@ -158,7 +149,15 @@ export function OrderDetail({
                     formatter: `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
                   },
                   lineStyle: { type: "dashed", width: 1.5, color: colors.warn },
-                  data: [{ yAxis: model.arrival_px, name: legendArrival }],
+                  data: [
+                    {
+                      yAxis: model.arrival_px,
+                      label: {
+                        ...markLineLabelStyle(colors),
+                        formatter: `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
+                      },
+                    },
+                  ],
                 }
               : undefined,
         },
@@ -168,7 +167,7 @@ export function OrderDetail({
       model,
       legendFill,
       legendCum,
-      legendPx,
+      legendPxLegend,
       legendArrival,
       colors,
       colorFill,
