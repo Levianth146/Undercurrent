@@ -15,7 +15,14 @@ import { formatQty } from "../../format/qty";
 import { formatPrice } from "../../format/price";
 import { formatPct } from "../../format/pct";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
-import { cssChartColors, monoTooltip } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  monoTooltip,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 
 type Holding = {
   symbol?: string;
@@ -83,37 +90,21 @@ export function PortfolioPanel({
   const a = analysis.data?.body.data;
   const navOpt = useMemo(() => {
     const pts = a?.nav_history || [];
-    const loc = lang === "en" ? "en-US" : "vi-VN";
-    const fmtNav = (v: number) => {
-      const abs = Math.abs(v);
-      if (abs >= 1e9) {
-        const n = (v / 1e9).toLocaleString(loc, { maximumFractionDigits: 1 });
-        return lang === "en" ? `${n}bn` : `${n} tỷ`;
-      }
-      if (abs >= 1e6) {
-        const n = (v / 1e6).toLocaleString(loc, { maximumFractionDigits: 0 });
-        return lang === "en" ? `${n}m` : `${n} tr`;
-      }
-      return v.toLocaleString(loc, { maximumFractionDigits: 0 });
-    };
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 56, right: 12, top: 16, bottom: 32 },
+      grid: chartGrid(),
       tooltip: monoTooltip(colors),
       xAxis: {
         type: "category" as const,
         data: pts.map((p) => p.session_date || ""),
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: categoryAxisLabel(colors),
       },
       yAxis: {
         type: "value" as const,
         scale: true,
-        axisLabel: {
-          color: colors.muted,
-          fontSize: 10,
-          formatter: (v: number) => fmtNav(v),
-        },
+        splitNumber: 5,
+        axisLabel: valueAxisLabel(colors, lang),
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
@@ -135,24 +126,25 @@ export function PortfolioPanel({
       }
     }
     const xs = pts.map((p) => String(p.session_date || ""));
+    const symList = [...syms].slice(0, 6);
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 44, right: 12, top: 28, bottom: 32 },
+      grid: chartGrid(),
       tooltip: monoTooltip(colors),
-      legend: { textStyle: { color: colors.text, fontSize: 10 } },
-      xAxis: { type: "category" as const, data: xs, axisLabel: { color: colors.muted, fontSize: 10 } },
+      legend: chartLegend(colors, symList),
+      xAxis: { type: "category" as const, data: xs, axisLabel: categoryAxisLabel(colors) },
       yAxis: {
         type: "value" as const,
+        splitNumber: 5,
         axisLabel: {
-          color: colors.muted,
-          fontSize: 10,
+          ...categoryAxisLabel(colors),
           formatter: (v: number) => `${(v * 100).toFixed(0)}%`,
         },
         splitLine: { lineStyle: { color: colors.grid } },
         max: 0.4,
       },
-      series: [...syms].slice(0, 6).map((sym) => ({
+      series: symList.map((sym) => ({
         name: sym,
         type: "line" as const,
         showSymbol: false,
@@ -162,7 +154,7 @@ export function PortfolioPanel({
         }),
       })),
     };
-  }, [a?.weight_history, colors]);
+  }, [a?.weight_history, colors, lang]);
   const pnlCols = useMemo<ColDef<{ symbol?: string; pnl_vnd?: string; mtm_vnd?: string }>[]>(
     () => [
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },

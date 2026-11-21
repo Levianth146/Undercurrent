@@ -1,0 +1,275 @@
+"""F009 round 14 — ECharts text bbox vs plot rect; section width ≥90% or sibling."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import sync_playwright
+
+MODULES_WITH_CHARTS = [
+    "overview",
+    "foreign",
+    "book",
+    "dq",
+    "pretrade",
+    "blotter",
+    "portfolio",
+]
+
+VIEWPORTS = [
+    {"width": 1440, "height": 900, "tag": "1440"},
+    {"width": 1920, "height": 1080, "tag": "1920"},
+]
+
+
+_CHART_TEXT_AUDIT_JS = """() => {
+  const out = [];
+  const hosts = document.querySelectorAll('[data-uc-echarts="1"]');
+  for (const host of hosts) {
+    const chart = host.__ucEcharts;
+    if (!chart || typeof chart.getModel !== 'function') continue;
+    const title = (host.closest('[data-testid="chart-frame"]')
+      ?.querySelector('.uc-chart-toolbar span')?.textContent || '?').slice(0, 48);
+    let gridRect;
+    try {
+      const grid = chart.getModel().getComponent('grid', 0);
+      if (!grid) continue;
+      const coord = chart.getModel().getComponent
+        ? chart.convertToPixel
+        : null;
+      // Prefer coordinate system rect
+      const gs = chart.getModel().getComponent('grid', 0);
+      const rect = gs && gs.coordinateSystem && gs.coordinateSystem.getRect
+        ? gs.coordinateSystem.getRect()
+        : null;
+      if (rect) {
+        gridRect = { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
+      }
+    } catch (e) {
+      out.push({ title, err: String(e) });
+      continue;
+    }
+    if (!gridRect || gridRect.w < 20 || gridRect.h < 20) continue;
+
+    const zr = chart.getZr();
+    const storage = zr && zr.storage;
+    if (!storage || typeof storage.getDisplayList !== 'function') continue;
+    const texts = [];
+    const hostRect = host.getBoundingClientRect();
+    for (const el of storage.getDisplayList(true)) {
+      if (!el || el.ignore) continue;
+      const t = el.type || (el.style && el.style.text != null ? 'text' : '');
+      const isText = t === 'text' || (el.style && el.style.text != null && el.style.text !== '');
+      if (!isText) continue;
+      let box;
+      try {
+        if (el.getBoundingRect) {
+          box = el.getBoundingRect().clone
+            ? el.getBoundingRect().clone()
+            : el.getBoundingRect();
+          // Apply zrender local→world transform when present
+          if (box && el.transform && typeof box.applyTransform === 'function') {
+            box.applyTransform(el.transform);
+          } else if (el.getTransformedBoundingRect) {
+            box = el.getTransformedBoundingRect();
+          }
+        }
+      } catch (_) { continue; }
+      if (!box) continue;
+      const x = box.x, y = box.y, w = box.width, h = box.height;
+      if (w < 2 || h < 2) continue;
+      const label = String((el.style && el.style.text) || '').slice(0, 32);
+      texts.push({ x, y, w, h, label });
+    }
+
+    // Clip vs host canvas: axis names may sit a few px past the edge — pad 10
+    const pad = 10;
+    for (const tx of texts) {
+      const left = tx.x;
+      const right = tx.x + tx.w;
+      const top = tx.y;
+      const bottom = tx.y + tx.h;
+      const outside =
+        right < -pad ||
+        left > hostRect.width + pad ||
+        bottom < -pad ||
+        top > hostRect.height + pad;
+      if (outside) {
+        out.push({
+          title,
+          reason: 'clipped',
+          label: tx.label,
+          text: { x: Math.round(tx.x), y: Math.round(tx.y), w: Math.round(tx.w) },
+          host: { w: Math.round(hostRect.width), h: Math.round(hostRect.height) },
+        });
+      }
+    }
+
+    // Pairwise text overlap in plot interior only (ignore axis band)
+    const plot = {
+      x: gridRect.x + 4,
+      y: gridRect.y + 4,
+      w: gridRect.w - 8,
+      h: gridRect.h - 8,
+    };
+    const interior = texts.filter((tx) => {
+      const cx = tx.x + tx.w / 2;
+      const cy = tx.y + tx.h / 2;
+      return cx >= plot.x && cx <= plot.x + plot.w && cy >= plot.y && cy <= plot.y + plot.h;
+    });
+    for (let i = 0; i < interior.length; i++) {
+      for (let j = i + 1; j < interior.length; j++) {
+        const a = interior[i], b = interior[j];
+        const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        if (ox > 8 && oy > 8) {
+          if (a.label && a.label === b.label) continue;
+          out.push({
+            title,
+            reason: 'text_overlap',
+            a: a.label,
+            b: b.label,
+            ox: Math.round(ox),
+            oy: Math.round(oy),
+          });
+        }
+      }
+    }
+  }
+  return out;
+}"""
+
+
+_SECTION_WIDTH_JS = """() => {
+  const out = [];
+  const panels = document.querySelectorAll('[data-testid$="-panel"]');
+  for (const panel of panels) {
+    const pr = panel.getBoundingClientRect();
+    if (pr.width < 200) continue;
+    const sections = [...panel.querySelectorAll('[data-uc-section]')];
+    // Group by approximate row (same top ± 12px)
+    const rows = [];
+    for (const el of sections) {
+      const r = el.getBoundingClientRect();
+      if (r.height < 8 || r.width < 8) continue;
+      let row = rows.find((x) => Math.abs(x.top - r.top) < 12);
+      if (!row) {
+        row = { top: r.top, items: [] };
+        rows.push(row);
+      }
+      row.items.push({
+        name: el.getAttribute('data-uc-section') || '?',
+        w: r.width,
+        left: r.left,
+      });
+    }
+    for (const row of rows) {
+      if (row.items.length >= 2) continue; // paired — OK
+      const alone = row.items[0];
+      if (!alone) continue;
+      const frac = alone.w / pr.width;
+      if (frac < 0.90) {
+        out.push({
+          panel: panel.getAttribute('data-testid'),
+          section: alone.name,
+          frac: Math.round(frac * 1000) / 1000,
+          w: Math.round(alone.w),
+          panelW: Math.round(pr.width),
+        });
+      }
+    }
+  }
+  return out;
+}"""
+
+
+def _prepare(page, mid: str) -> None:
+    page.get_by_test_id(f"nav-{mid}").click()
+    page.wait_for_timeout(400)
+    if mid == "overview":
+        page.wait_for_selector("[data-testid='overview-panel']", timeout=15_000)
+    elif mid == "dq":
+        page.wait_for_selector("[data-testid='dq-kpi']", timeout=15_000)
+    elif mid == "blotter":
+        page.wait_for_selector("[data-testid='blotter-panel']", timeout=15_000)
+        page.wait_for_timeout(600)
+    elif mid == "pretrade":
+        page.wait_for_selector("[data-testid='pretrade-panel']", timeout=15_000)
+        # Trigger a calc if idle so cost curve mounts
+        btn = page.query_selector("[data-testid='pretrade-run']")
+        if btn:
+            btn.click()
+            page.wait_for_timeout(800)
+    else:
+        page.wait_for_selector(f"[data-testid='{mid}-panel']", timeout=15_000)
+    page.wait_for_timeout(700)
+
+
+@pytest.mark.e2e_web
+def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -> None:
+    out = screenshot_dir
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.goto(web_base_url, wait_until="networkidle")
+        page.wait_for_selector("text=Undercurrent", timeout=15_000)
+        page.get_by_test_id("theme-select").select_option("classic")
+        page.get_by_test_id("lang-select").select_option("vi")
+        page.get_by_test_id("context-date").fill("2026-11-19")
+        page.get_by_test_id("context-slot").select_option("10:30")
+
+        all_clip: list = []
+        all_width: list = []
+        for mid in MODULES_WITH_CHARTS:
+            _prepare(page, mid)
+            clip = page.evaluate(_CHART_TEXT_AUDIT_JS)
+            # Filter soft overlaps (same-axis adjacent ticks) — keep clipped + severe
+            severe = []
+            for c in clip:
+                if c.get("reason") == "clipped":
+                    severe.append(c)
+                elif (
+                    c.get("reason") == "text_overlap"
+                    and c.get("ox", 0) > 20
+                    and c.get("oy", 0) > 8
+                ):
+                    severe.append(c)
+            for c in severe:
+                c["module"] = mid
+            all_clip.extend(severe)
+            width = page.evaluate(_SECTION_WIDTH_JS)
+            for w in width:
+                w["module"] = mid
+            all_width.extend(width)
+
+            # DQ KPI paired row smoke
+            if mid == "dq":
+                pair = page.evaluate(
+                    """() => {
+                      const a = document.querySelector('[data-testid="dq-issues"]');
+                      const b = document.querySelector('[data-testid="dq-kpi"]');
+                      if (!a || !b) return { err: 'missing' };
+                      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+                      return {
+                        sameRow: Math.abs(ra.top - rb.top) < 20,
+                        hDiff: Math.abs(ra.height - rb.height),
+                      };
+                    }"""
+                )
+                assert pair.get("err") is None, pair
+                assert pair["sameRow"], f"DQ issues|KPI not same row: {pair}"
+
+            # Nav footer present
+            foot = page.get_by_test_id("module-tree-footer")
+            assert foot.is_visible()
+
+        assert not all_clip, f"chart text clip/overlap: {all_clip[:12]}"
+        assert not all_width, f"one-sided dead space (width < 90%): {all_width}"
+
+        # One reference screenshot of nav + DQ
+        _prepare(page, "dq")
+        page.screenshot(path=str(out / "r14-chart-audit-dq-1440.png"), full_page=False)
+        browser.close()

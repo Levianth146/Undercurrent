@@ -158,15 +158,23 @@ def dq_day(
     if len(fpm) > 240:
         step = max(1, len(fpm) // 240)
         fpm = fpm[::step][:240]
-    # Per-symbol table: frames (dup totals), stale_regress, first foreign frame
+    # Per-symbol table: frames, share %, STALE_REGRESS, first/last frame,
+    # first foreign, median latency, compact frames/min sparkline.
     from collections import defaultdict
 
-    per: dict[str, dict[str, Any]] = defaultdict(lambda: {
-        "symbol": "",
-        "frames": 0,
-        "stale_regress": 0,
-        "first_foreign_ts": None,
-    })
+    per: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {
+            "symbol": "",
+            "frames": 0,
+            "share_pct": 0.0,
+            "stale_regress": 0,
+            "first_frame_ts": None,
+            "last_frame_ts": None,
+            "first_foreign_ts": None,
+            "median_latency_ms": None,
+            "fpm": [],
+        }
+    )
     for drow in report.get("duplicates") or []:
         sym = str(drow.get("symbol") or "")
         if not sym:
@@ -202,8 +210,87 @@ def dq_day(
                     det = {}
             if isinstance(det, dict):
                 per[sym]["first_foreign_ts"] = det.get("first_ts") or det.get("first_foreign_ts")
+    # Quote frames: first/last + median latency + frames count if missing
+    qstats = conn.execute(
+        text(
+            """
+            SELECT symbol,
+                   COUNT(*)::int AS n,
+                   min(exchange_ts) AS first_ts,
+                   max(exchange_ts) AS last_ts,
+                   percentile_cont(0.5) WITHIN GROUP (
+                     ORDER BY extract(epoch from (recv_ts - exchange_ts)) * 1000
+                   ) AS med_ms
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d
+            GROUP BY symbol
+            """
+        ),
+        {"d": session_date},
+    ).mappings().all()
+    session_first = None
+    session_last = None
+    for r in qstats:
+        sym = str(r["symbol"] or "")
+        if not sym:
+            continue
+        per[sym]["symbol"] = sym
+        n = int(r["n"] or 0)
+        if not per[sym]["frames"]:
+            per[sym]["frames"] = n
+        per[sym]["first_frame_ts"] = r["first_ts"]
+        per[sym]["last_frame_ts"] = r["last_ts"]
+        per[sym]["median_latency_ms"] = (
+            float(r["med_ms"]) if r["med_ms"] is not None else None
+        )
+        if r["first_ts"] is not None and (
+            session_first is None or r["first_ts"] < session_first
+        ):
+            session_first = r["first_ts"]
+        if r["last_ts"] is not None and (
+            session_last is None or r["last_ts"] > session_last
+        ):
+            session_last = r["last_ts"]
+    # Compact per-symbol frames/min sparkline (≤48 bins). Limit to symbols
+    # already in `per` and downsample minutes in SQL via ntile buckets.
+    if per:
+        spark_rows = conn.execute(
+            text(
+                """
+                WITH mins AS (
+                  SELECT symbol,
+                         date_trunc(
+                           'minute',
+                           exchange_ts AT TIME ZONE 'Asia/Ho_Chi_Minh'
+                         ) AS t,
+                         COUNT(*)::int AS n
+                  FROM mkt.quote_snapshot
+                  WHERE session_date = :d
+                    AND symbol = ANY(:syms)
+                  GROUP BY 1, 2
+                ),
+                ranked AS (
+                  SELECT symbol, n,
+                         ntile(48) OVER (PARTITION BY symbol ORDER BY t) AS bucket
+                  FROM mins
+                )
+                SELECT symbol, bucket, SUM(n)::int AS n
+                FROM ranked
+                GROUP BY 1, 2
+                ORDER BY 1, 2
+                """
+            ),
+            {"d": session_date, "syms": list(per.keys())},
+        ).mappings().all()
+        spark_acc: dict[str, list[int]] = defaultdict(list)
+        for r in spark_rows:
+            sym = str(r["symbol"] or "")
+            if not sym:
+                continue
+            spark_acc[sym].append(int(r["n"] or 0))
+        for sym, vals in spark_acc.items():
+            per[sym]["fpm"] = vals[:48]
     if not any(v.get("first_foreign_ts") for v in per.values()):
-        # Fallback: min foreign exchange_ts per symbol that day
         frows = conn.execute(
             text(
                 """
@@ -221,12 +308,34 @@ def dq_day(
                 continue
             per[sym]["symbol"] = sym
             per[sym]["first_foreign_ts"] = r["t"]
-    per_symbol = sorted(per.values(), key=lambda x: (-int(x.get("frames") or 0), str(x["symbol"])))
+    total_frames = sum(int(v.get("frames") or 0) for v in per.values()) or 1
+    for v in per.values():
+        v["share_pct"] = round(100.0 * int(v.get("frames") or 0) / total_frames, 2)
+    per_symbol = sorted(
+        per.values(), key=lambda x: (-int(x.get("frames") or 0), str(x["symbol"]))
+    )
+    feed = report.get("feed_reliability") or {}
+    gaps = feed.get("feed_gap_bars")
+    if gaps is None:
+        gaps = feed.get("total_gap_seconds")
     report = {
         **report,
         "latency_histogram": latency_histogram,
         "frames_per_minute": fpm,
         "per_symbol": per_symbol,
+        "kpi": {
+            "frames": int(cov.get("frames_seen") or cov.get("frames") or 0),
+            "p50_ms": (report.get("latency") or {}).get("p50_ms"),
+            "p95_ms": (report.get("latency") or {}).get("p95_ms"),
+            "p99_ms": (report.get("latency") or {}).get("p99_ms"),
+            "disconnects": feed.get("disconnects_during_cont")
+            if feed.get("disconnects_during_cont") is not None
+            else (len(feed["disconnects"]) if isinstance(feed.get("disconnects"), list) else 0),
+            "feed_gaps": gaps if gaps is not None else 0,
+            "token_renewals": report.get("token_renewals") or 0,
+            "first_frame_ts": session_first,
+            "last_frame_ts": session_last,
+        },
         "quality": report.get("quality") or "OK",
     }
     return wrap(

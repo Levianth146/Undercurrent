@@ -19,7 +19,15 @@ import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
 import { BookEventInspector } from "./BookEventInspector";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
-import { cssChartColors, monoTooltip, timeDataZoom } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  monoTooltip,
+  timeDataZoom,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 
 connect("book-module");
 
@@ -273,29 +281,28 @@ export function BookPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 52, right: 56, top: 28, bottom: 56 },
+      grid: chartGrid({ bottom: 48 }),
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
-      legend: {
-        data: [t(lang, "col.price"), t(lang, "book.stalePerMin")],
-        textStyle: { color: colors.text, fontSize: 11 },
-      },
+      legend: chartLegend(colors, [t(lang, "col.price"), t(lang, "book.stalePerMin")]),
       xAxis: {
         type: "time" as const,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: categoryAxisLabel(colors),
       },
       yAxis: [
         {
           type: "value" as const,
           name: t(lang, "col.price"),
           scale: true,
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { lineStyle: { color: colors.grid } },
         },
         {
           type: "value" as const,
           name: t(lang, "book.stalePerMin"),
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { show: false },
         },
       ],

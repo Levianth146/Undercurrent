@@ -85,6 +85,9 @@ export function ChartFrame({
           }
           onChartReady={(c: EChartsType) => {
             chartRef.current = c;
+            const dom = c.getDom() as HTMLElement & { __ucEcharts?: EChartsType };
+            dom.__ucEcharts = c;
+            dom.setAttribute("data-uc-echarts", "1");
             if (group && typeof c.group !== "undefined") {
               c.group = group;
             }

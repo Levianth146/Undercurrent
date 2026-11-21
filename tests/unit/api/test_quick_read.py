@@ -10,6 +10,20 @@ from undercurrent.api.quick_read import (
 )
 
 
+def _assert_structured(out: dict[str, str]) -> None:
+    for key in (
+        "conclusion_vi",
+        "conclusion_en",
+        "evidence_vi",
+        "evidence_en",
+        "caveat_vi",
+        "caveat_en",
+        "vi",
+        "en",
+    ):
+        assert key in out
+
+
 def test_foreign_accumulation_template() -> None:
     ranking = [
         {
@@ -24,15 +38,22 @@ def test_foreign_accumulation_template() -> None:
         {"symbol": "VNM", "class": "NEUTRAL", "abs_z": 0.5, "s_pos": 0.1, "s_neg": 0.1},
     ]
     out = foreign_quick_read(ranking, quality="OK")
-    assert "VIC" in out["vi"] and "VIC" in out["en"]
-    assert "⟨3.25⟩" in out["vi"]
-    assert "Tích lũy âm thầm" in out["vi"]
-    assert "stealth accumulation" in out["en"]
+    _assert_structured(out)
+    assert "VIC" in out["conclusion_vi"] or "VIC" in out["evidence_vi"]
+    assert "VIC" in out["conclusion_en"] or "VIC" in out["evidence_en"]
+    assert "⟨3.25⟩" in out["evidence_vi"]
+    assert "Tích lũy âm thầm" in out["evidence_vi"]
+    assert "stealth accumulation" in out["evidence_en"]
     assert "STEALTH_ACCUMULATION" not in out["vi"]
     assert "S−=0.00" not in out["vi"]
-    assert "bán ròng không đáng kể" in out["vi"]
-    assert "negligible net selling" in out["en"]
+    assert "S− 0.00" not in out["vi"]
+    assert "bán ròng không đáng kể" in out["evidence_vi"]
+    assert "negligible net selling" in out["evidence_en"]
+    assert "**VIC**" in out["evidence_vi"]
     assert out.get("caveat_vi") == ""
+    assert out["vi"] == f'{out["conclusion_vi"]} {out["evidence_vi"]}'.strip()
+    assert "Lưu ý:" not in out.get("caveat_vi", "")
+    assert "Note:" not in out.get("caveat_en", "")
 
 
 def test_foreign_warmup_caveat() -> None:
@@ -50,14 +71,18 @@ def test_foreign_warmup_caveat() -> None:
     out = foreign_quick_read(ranking, quality="STALE", dq_flags=["STALE"])
     assert "warmup" in out["caveat_vi"].lower() or "warmup" in out["caveat_en"].lower()
     assert "STALE" in out["caveat_vi"] or "STALE" in out["caveat_en"]
-    assert "Phân phối âm thầm" in out["vi"]
+    assert "Phân phối âm thầm" in out["evidence_vi"]
     assert "STEALTH_DISTRIBUTION" not in out["vi"]
+    assert not out["caveat_vi"].startswith("Lưu ý:")
+    assert not out["caveat_en"].startswith("Note:")
 
 
 def test_foreign_empty() -> None:
     out = foreign_quick_read([], quality="NO_DATA")
-    assert "Không có" in out["vi"]
-    assert "No foreign" in out["en"]
+    _assert_structured(out)
+    assert "Không có" in out["conclusion_vi"]
+    assert "No foreign" in out["conclusion_en"]
+    assert out["evidence_vi"] == ""
 
 
 def test_book_day_then_slot() -> None:
@@ -95,13 +120,13 @@ def test_book_day_then_slot() -> None:
         ],
     }
     out = book_quick_read(payload, quality="OK")
-    assert out["vi"].startswith("Trong phiên:")
-    assert "⟨3⟩ PULL" in out["vi"] or "3⟩ PULL" in out["vi"]
-    assert "VIC" in out["vi"] and "14:28" in out["vi"]
-    assert "STALE_BOOK" in out["vi"] and "257" in out["vi"]
-    assert "86.7" in out["vi"]  # 26/30
-    assert "Slot" in out["vi"] and "10:30" in out["vi"]
-    assert out["en"].startswith("Session:")
+    _assert_structured(out)
+    assert "⟨3⟩" in out["conclusion_vi"]
+    assert "**VIC**" in out["evidence_vi"] and "14:28" in out["evidence_vi"]
+    assert "STALE_BOOK" in out["evidence_vi"] and "257" in out["evidence_vi"]
+    assert "86.7" in out["evidence_vi"]
+    assert "Slot" in out["evidence_vi"] and "10:30" in out["evidence_vi"]
+    assert "large order pulls" in out["conclusion_en"].lower()
 
 
 def test_book_no_pulls_degraded() -> None:
@@ -116,7 +141,7 @@ def test_book_no_pulls_degraded() -> None:
         "events": [],
     }
     out = book_quick_read(payload, quality="DEGRADED", dq_flags=["DEGRADED"])
-    assert "không có PULL" in out["vi"]
+    assert "Không có rút" in out["conclusion_vi"] or "rút lệnh" in out["conclusion_vi"]
     assert "DEGRADED" in out["caveat_vi"] or "DEGRADED" in out["caveat_en"]
 
 
@@ -132,28 +157,42 @@ def test_pretrade_visible_share_and_warnings() -> None:
         ],
     }
     out = pretrade_quick_read(result)
-    assert "⟨35.0⟩" in out["vi"] or "35.0" in out["vi"]
-    assert "12" in out["vi"] and "phút" in out["vi"]
-    assert "Cảnh báo" in out["caveat_vi"]
-    assert "ADV SHARE" in out["caveat_vi"] or "ADV_SHARE" in out["caveat_vi"].replace(" ", "_")
+    _assert_structured(out)
+    assert "⟨35.0⟩" in out["conclusion_vi"] or "35.0" in out["conclusion_vi"]
+    assert "12" in out["evidence_vi"] and "phút" in out["evidence_vi"]
+    assert "Cảnh báo" not in out["caveat_vi"]
+    assert "Warnings" not in out["caveat_en"]
+    assert "tỷ trọng ADV" in out["caveat_vi"]
+    assert "ADV share" in out["caveat_en"]
+    assert "ADV_SHARE" not in out["caveat_vi"]
 
 
 def test_order_detail_inside_band() -> None:
-    tca = {"IS_bps": 8.5, "open_loop_bias_note": "Open-loop bias applies."}
+    tca = {
+        "IS_bps": 8.5,
+        "open_loop_bias_note": "Open-loop bias applies.",
+        "filled_qty": 5000,
+        "target_qty": 5000,
+        "duration_min": 4,
+        "fee_vnd": 120_000,
+    }
     pre = {"impact_bps": [5.0, 12.0]}
     out = order_detail_quick_read(tca, pre)
-    assert "8.50" in out["vi"]
-    assert "trong" in out["vi"]
-    assert "inside" in out["en"]
+    _assert_structured(out)
+    assert "8.50" in out["conclusion_vi"]
+    assert "trong" in out["conclusion_vi"]
+    assert "inside" in out["conclusion_en"]
+    assert "Khớp" in out["evidence_vi"] or "Filled" in out["evidence_en"]
     assert "open-loop" in out["caveat_vi"].lower()
     assert "tác động vĩnh viễn" in out["caveat_vi"]
     assert "Open-loop" in out["caveat_en"]
     assert "permanent impact" in out["caveat_en"]
-    # vi caveat must not carry raw English TCA note
     assert "square-root forecast" not in out["caveat_vi"]
 
 
 def test_order_detail_no_tca() -> None:
     out = order_detail_quick_read({}, {})
-    assert "Chưa có TCA" in out["vi"]
-    assert "No realized TCA" in out["en"]
+    _assert_structured(out)
+    assert "Chưa có TCA" in out["conclusion_vi"]
+    assert "No realized TCA" in out["conclusion_en"]
+    assert out["evidence_vi"] == ""

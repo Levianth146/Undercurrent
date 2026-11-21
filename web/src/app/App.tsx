@@ -167,7 +167,13 @@ export function App() {
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <MenuBar lang={lang} theme={theme} onLang={onLang} onTheme={onTheme} onRefresh={onRefresh} />
       <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-        <ModuleTree lang={lang} active={active} onOpen={openModule} />
+        <ModuleTree
+          lang={lang}
+          active={active}
+          onOpen={openModule}
+          date={eff.date}
+          refreshKey={refreshKey}
+        />
         <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
           <div
             style={{

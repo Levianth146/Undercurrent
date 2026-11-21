@@ -8,7 +8,16 @@ import { formatVnd } from "../../format/vnd";
 import { formatPrice } from "../../format/price";
 import { QuickRead } from "../../components/QuickRead";
 import { ChartFrame } from "../../components/ChartFrame";
-import { monoTooltip, timeDataZoom } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  markLineLabelStyle,
+  monoTooltip,
+  timeDataZoom,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 import {
   buildOrderDetailModel,
   type FillRow,
@@ -17,12 +26,6 @@ import {
 } from "./orderDetailModel";
 
 connect("blotter-module");
-
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
 
 export function OrderDetail({
   lang,
@@ -46,18 +49,7 @@ export function OrderDetail({
   const legendCum = t(lang, "blotter.cumQty");
   const legendPx = t(lang, "blotter.fillsPx");
   const legendArrival = t(lang, "blotter.arrivalPx");
-  const colors = useMemo(
-    () => ({
-      text: cssVar("--text", "#1e2328"),
-      muted: cssVar("--muted", "#5d6670"),
-      accent: cssVar("--accent", "#1f5f99"),
-      up: cssVar("--up", "#3fa66b"),
-      down: cssVar("--down", "#d0524b"),
-      warn: cssVar("--warn", "#c9a227"),
-      grid: cssVar("--grid", "#c9ced4"),
-    }),
-    [],
-  );
+  const colors = useMemo(() => cssChartColors(), []);
   const lastCum = model.cum_qty_series[model.cum_qty_series.length - 1];
   const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
   const lastCumTs = lastCum?.[0] ?? null;
@@ -71,16 +63,16 @@ export function OrderDetail({
       backgroundColor: "transparent",
       animation: false,
       color: [colorFill, colorCum, colorPx],
-      grid: { left: 56, right: 64, top: 40, bottom: 52 },
+      grid: chartGrid({ right: 64, bottom: 48 }),
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
       legend: {
+        ...chartLegend(colors),
         data: [
           { name: legendFill, itemStyle: { color: colorFill } },
           { name: legendCum, itemStyle: { color: colorCum } },
           { name: legendPx, itemStyle: { color: colorPx } },
         ],
-        textStyle: { color: colors.text, fontSize: 12 },
         inactiveColor: colors.muted,
       },
       xAxis: {
@@ -88,8 +80,7 @@ export function OrderDetail({
         min: "dataMin",
         max: "dataMax",
         axisLabel: {
-          color: colors.muted,
-          fontSize: 10,
+          ...categoryAxisLabel(colors),
           formatter: (v: number) => {
             const parts = new Intl.DateTimeFormat("en-GB", {
               timeZone: "Asia/Ho_Chi_Minh",
@@ -107,7 +98,8 @@ export function OrderDetail({
           type: "value",
           name: t(lang, "col.qty"),
           nameTextStyle: { color: colors.muted },
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { lineStyle: { color: colors.grid } },
         },
         {
@@ -115,7 +107,8 @@ export function OrderDetail({
           name: legendPx,
           nameTextStyle: { color: colors.muted },
           scale: true,
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { show: false },
         },
       ],
@@ -161,11 +154,7 @@ export function OrderDetail({
                   silent: true,
                   animation: false,
                   label: {
-                    show: true,
-                    position: "insideStartTop",
-                    distance: 6,
-                    fontSize: 11,
-                    color: colors.text,
+                    ...markLineLabelStyle(colors),
                     formatter: `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
                   },
                   lineStyle: { type: "dashed", width: 1.5, color: colors.warn },

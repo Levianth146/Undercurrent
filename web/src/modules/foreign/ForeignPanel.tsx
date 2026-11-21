@@ -12,7 +12,15 @@ import type { Lang } from "../../state/prefs";
 import { FIXED_SLOTS, isValidSlot, snapSlot } from "../../state/slot";
 import { formatClock } from "../../format/time";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
-import { cssChartColors, monoTooltip, timeDataZoom } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  monoTooltip,
+  timeDataZoom,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 
 // Link cursors for charts in this module
 connect("foreign-module");
@@ -84,18 +92,20 @@ export function ForeignPanel({
     () => ({
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 44, right: 16, top: 20, bottom: 48 },
+      grid: chartGrid({ bottom: 48 }),
       tooltip: monoTooltip(colors),
       axisPointer: { link: [{ xAxisIndex: "all" as const }] },
       dataZoom: timeDataZoom(),
+      legend: chartLegend(colors, ["net", "S+", "S−", "alert"]),
       xAxis: {
         type: "time" as const,
         data: undefined,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: categoryAxisLabel(colors),
       },
       yAxis: {
         type: "value" as const,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        splitNumber: 5,
+        axisLabel: valueAxisLabel(colors, lang),
         splitLine: { lineStyle: { color: colors.grid, width: 1 } },
       },
       series: [
@@ -145,7 +155,7 @@ export function ForeignPanel({
         },
       ],
     }),
-    [points, colors],
+    [points, colors, lang],
   );
 
   return (

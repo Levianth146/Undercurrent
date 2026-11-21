@@ -4,7 +4,15 @@ import { apiGet } from "../../api/client";
 import { ChartFrame } from "../../components/ChartFrame";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
-import { cssChartColors, monoTooltip } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  markLineLabelStyle,
+  monoTooltip,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 
 type Point = {
   notional_vnd?: string;
@@ -59,13 +67,25 @@ export function PretradeCostCurve({
     const curName = t(lang, "pretrade.currentOrder");
     const markLineData = [
       warn > 0
-        ? { xAxis: warn, name: t(lang, "pretrade.warnNotional"), lineStyle: { color: colors.warn } }
+        ? {
+            xAxis: warn,
+            name: t(lang, "pretrade.warnNotional"),
+            lineStyle: { color: colors.warn },
+            label: {
+              ...markLineLabelStyle(colors),
+              formatter: t(lang, "pretrade.warnNotional"),
+            },
+          }
         : null,
       reject > 0
         ? {
             xAxis: reject,
             name: t(lang, "pretrade.rejectNotional"),
             lineStyle: { color: colors.down },
+            label: {
+              ...markLineLabelStyle(colors),
+              formatter: t(lang, "pretrade.rejectNotional"),
+            },
           }
         : null,
     ].filter(Boolean);
@@ -77,7 +97,7 @@ export function PretradeCostCurve({
         showSymbol: false,
         lineStyle: { width: 1, color: colors.accent },
         areaStyle: { opacity: 0 },
-        markLine: { symbol: "none", data: markLineData, label: { fontSize: 9 } },
+        markLine: { symbol: "none", data: markLineData, label: markLineLabelStyle(colors) },
       },
       {
         name: hiName,
@@ -117,17 +137,13 @@ export function PretradeCostCurve({
     return {
       backgroundColor: "transparent",
       animation: false,
-      // Extra right pad so minutes axis labels are not clipped
-      grid: { left: 48, right: 64, top: 36, bottom: 40 },
+      grid: chartGrid({ right: 64 }),
       tooltip: monoTooltip(colors),
-      legend: {
-        data: [loName, hiName, minName, curName],
-        textStyle: { color: colors.text, fontSize: 10 },
-      },
+      legend: chartLegend(colors, [loName, hiName, minName, curName]),
       xAxis: {
         type: "log" as const,
         name: "bn VND",
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: categoryAxisLabel(colors),
         min: 1,
         max: 50,
       },
@@ -135,18 +151,16 @@ export function PretradeCostCurve({
         {
           type: "value" as const,
           name: t(lang, "pretrade.impactBps"),
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { lineStyle: { color: colors.grid } },
         },
         {
           type: "value" as const,
           name: minName,
           nameGap: 8,
-          axisLabel: {
-            color: colors.muted,
-            fontSize: 10,
-            margin: 10,
-          },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { show: false },
         },
       ],

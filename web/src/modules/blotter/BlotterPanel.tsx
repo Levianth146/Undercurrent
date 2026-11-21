@@ -15,7 +15,14 @@ import { formatQty } from "../../format/qty";
 import { OrderDetail } from "./OrderDetail";
 import { fetchAllOrderFills } from "./fetchOrderFills";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
-import { cssChartColors, monoTooltip } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  monoTooltip,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 import { resolveForecastBps } from "./orderDetailModel";
 import { formatBpsTick, isChartYRange } from "./isChartYRange";
 
@@ -226,21 +233,18 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 48, right: 12, top: 28, bottom: 32, containLabel: false },
+      grid: chartGrid(),
       tooltip: {
         ...monoTooltip(colors),
         trigger: "axis" as const,
         axisPointer: { type: "shadow" as const },
       },
-      legend: {
-        data: [isName, bandName],
-        textStyle: { color: colors.text, fontSize: 10 },
-      },
+      legend: chartLegend(colors, [isName, bandName]),
       xAxis: {
         type: "category" as const,
         data: xs,
         name: t(lang, "col.orderId"),
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: categoryAxisLabel(colors),
       },
       yAxis: {
         type: "value" as const,
@@ -249,9 +253,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         max: y.max,
         interval: y.interval,
         scale: false,
+        splitNumber: 5,
         axisLabel: {
-          color: colors.muted,
-          fontSize: 10,
+          ...valueAxisLabel(colors, lang),
           formatter: (v: number) => formatBpsTick(v),
         },
         splitLine: { lineStyle: { color: colors.grid } },

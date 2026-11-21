@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
-import type { ColDef } from "ag-grid-community";
+import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { PanelState } from "../../components/PanelState";
@@ -10,7 +10,15 @@ import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
-import { cssChartColors, monoTooltip, timeDataZoom } from "../../charts/ucChart";
+import {
+  categoryAxisLabel,
+  chartGrid,
+  chartLegend,
+  cssChartColors,
+  monoTooltip,
+  timeDataZoom,
+  valueAxisLabel,
+} from "../../charts/ucChart";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { dqIssueSentence, isTechnicalIssue } from "./dqCatalog";
 
@@ -19,8 +27,25 @@ type Issue = { issue_type?: string; severity?: string; count?: number; n?: numbe
 type SymRow = {
   symbol?: string;
   frames?: number;
+  share_pct?: number;
   stale_regress?: number;
+  first_frame_ts?: string | null;
+  last_frame_ts?: string | null;
   first_foreign_ts?: string | null;
+  median_latency_ms?: number | null;
+  fpm?: number[];
+};
+
+type DqKpi = {
+  frames?: number;
+  p50_ms?: number | null;
+  p95_ms?: number | null;
+  p99_ms?: number | null;
+  disconnects?: number;
+  feed_gaps?: number;
+  token_renewals?: number;
+  first_frame_ts?: string | null;
+  last_frame_ts?: string | null;
 };
 
 type DqData = {
@@ -37,6 +62,8 @@ type DqData = {
     disconnects_during_cont?: number;
     disconnects?: unknown;
     token_renewals?: unknown;
+    feed_gap_bars?: number;
+    total_gap_seconds?: number;
   };
   token_renewals?: number;
   issues?: Issue[];
@@ -44,7 +71,35 @@ type DqData = {
   latency_histogram?: { lo_ms?: number; hi_ms?: number; n?: number }[];
   frames_per_minute?: { ts?: string; n?: number }[];
   per_symbol?: SymRow[];
+  kpi?: DqKpi;
 };
+
+function SparkCell(p: ICellRendererParams<SymRow, number[]>) {
+  const vals = p.value || [];
+  if (!vals.length) return <span className="uc-muted">—</span>;
+  const max = Math.max(...vals, 1);
+  const w = Math.max(vals.length, 1);
+  const pts = vals
+    .map((v, i) => `${(i / (w - 1 || 1)) * 48},${14 - (v / max) * 12}`)
+    .join(" ");
+  return (
+    <svg width={52} height={16} viewBox="0 0 52 16" aria-hidden>
+      <polyline
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth={1.2}
+        points={pts}
+      />
+    </svg>
+  );
+}
+
+function fmtMs(v: number | null | undefined, lang: Lang): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return v.toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+    maximumFractionDigits: 0,
+  });
+}
 
 export function DqPanel({
   lang,
@@ -64,72 +119,149 @@ export function DqPanel({
   const trend = useQuery({
     queryKey: ["dq-trend", refreshKey],
     queryFn: () =>
-      apiGet<{ points?: { session_date?: string; p50_ms?: number; p95_ms?: number; frames?: number; disconnects?: number }[] }>(
-        "/dq/trend",
-      ),
+      apiGet<{
+        points?: {
+          session_date?: string;
+          p50_ms?: number;
+          p95_ms?: number;
+          frames?: number;
+          disconnects?: number;
+        }[];
+      }>("/dq/trend"),
   });
   const d = q.data?.body.data;
   const colors = useMemo(() => cssChartColors(), []);
   const issues = d?.issues || [];
   const main = issues.filter((i) => !isTechnicalIssue(i.issue_type));
   const tech = issues.filter((i) => isTechnicalIssue(i.issue_type));
+
+  const kpi: DqKpi = useMemo(() => {
+    if (d?.kpi) return d.kpi;
+    const lat = d?.latency || {};
+    const feed = d?.feed_reliability || {};
+    const disc =
+      feed.disconnects_during_cont ??
+      (Array.isArray(feed.disconnects) ? feed.disconnects.length : 0);
+    return {
+      frames: d?.coverage?.frames_seen ?? d?.coverage?.frames ?? 0,
+      p50_ms: lat.p50_ms ?? lat.p50 ?? null,
+      p95_ms: lat.p95_ms ?? lat.p95 ?? null,
+      p99_ms: lat.p99_ms ?? lat.p99 ?? null,
+      disconnects: typeof disc === "number" ? disc : 0,
+      feed_gaps: feed.feed_gap_bars ?? feed.total_gap_seconds ?? 0,
+      token_renewals: d?.token_renewals ?? 0,
+      first_frame_ts: null,
+      last_frame_ts: null,
+    };
+  }, [d]);
+
   const symCols = useMemo<ColDef<SymRow>[]>(
     () => [
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, pinned: "left" },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 72, pinned: "left" },
       {
         field: "frames",
         headerName: t(lang, "dq.frames"),
-        width: 90,
+        width: 88,
         type: "rightAligned",
         cellClass: "uc-num",
+      },
+      {
+        field: "share_pct",
+        headerName: t(lang, "dq.sharePct"),
+        width: 80,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueFormatter: (p) =>
+          p.value == null ? "—" : `${Number(p.value).toFixed(1)}%`,
       },
       {
         field: "stale_regress",
         headerName: t(lang, "dq.staleRegress"),
-        width: 120,
+        width: 110,
         type: "rightAligned",
         cellClass: "uc-num",
       },
       {
+        field: "first_frame_ts",
+        headerName: t(lang, "dq.firstFrame"),
+        width: 88,
+        valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
+      },
+      {
+        field: "last_frame_ts",
+        headerName: t(lang, "dq.lastFrame"),
+        width: 88,
+        valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
+      },
+      {
         field: "first_foreign_ts",
         headerName: t(lang, "dq.firstForeign"),
-        flex: 1,
-        minWidth: 120,
-        valueFormatter: (p) =>
-          p.value ? formatClock(String(p.value)) : "—",
+        width: 96,
+        valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
+      },
+      {
+        field: "median_latency_ms",
+        headerName: t(lang, "dq.medianLatency"),
+        width: 96,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueFormatter: (p) => fmtMs(p.value as number | null, lang),
+      },
+      {
+        field: "fpm",
+        headerName: t(lang, "dq.fpmSpark"),
+        width: 72,
+        cellRenderer: SparkCell,
+        sortable: false,
+        filter: false,
       },
     ],
     [lang],
   );
+
   const trendOpt = useMemo(() => {
     const pts = trend.data?.body.data?.points || [];
     const xs = pts.map((p) => p.session_date || "");
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 44, right: 44, top: 28, bottom: 36 },
+      grid: chartGrid({ right: 16 }),
       tooltip: monoTooltip(colors),
-      legend: {
-        data: ["p50", "p95", t(lang, "dq.frames"), t(lang, "dq.disconnects")],
-        textStyle: { color: colors.text, fontSize: 10 },
-      },
-      xAxis: { type: "category" as const, data: xs, axisLabel: { color: colors.muted, fontSize: 10 } },
+      legend: chartLegend(colors, [
+        "p50",
+        "p95",
+        t(lang, "dq.frames"),
+        t(lang, "dq.disconnects"),
+      ]),
+      xAxis: { type: "category" as const, data: xs, axisLabel: categoryAxisLabel(colors) },
       yAxis: [
         {
           type: "value" as const,
           name: "ms",
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { lineStyle: { color: colors.grid } },
         },
         {
           type: "value" as const,
-          axisLabel: { color: colors.muted, fontSize: 10 },
+          splitNumber: 5,
+          axisLabel: valueAxisLabel(colors, lang),
           splitLine: { show: false },
         },
       ],
       series: [
-        { name: "p50", type: "line" as const, data: pts.map((p) => p.p50_ms ?? null), showSymbol: false },
-        { name: "p95", type: "line" as const, data: pts.map((p) => p.p95_ms ?? null), showSymbol: false },
+        {
+          name: "p50",
+          type: "line" as const,
+          data: pts.map((p) => p.p50_ms ?? null),
+          showSymbol: false,
+        },
+        {
+          name: "p95",
+          type: "line" as const,
+          data: pts.map((p) => p.p95_ms ?? null),
+          showSymbol: false,
+        },
         {
           name: t(lang, "dq.frames"),
           type: "bar" as const,
@@ -151,23 +283,23 @@ export function DqPanel({
     };
   }, [trend.data, colors, lang]);
 
-
   const histOpt = useMemo(() => {
     const rows = d?.latency_histogram || [];
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 44, right: 12, top: 16, bottom: 36 },
+      grid: chartGrid(),
       tooltip: monoTooltip(colors),
       xAxis: {
         type: "category" as const,
         data: rows.map((r) => `${r.lo_ms ?? 0}`),
         name: "ms",
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        axisLabel: categoryAxisLabel(colors),
       },
       yAxis: {
         type: "value" as const,
-        axisLabel: { color: colors.muted, fontSize: 10 },
+        splitNumber: 5,
+        axisLabel: valueAxisLabel(colors, lang),
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
@@ -179,11 +311,10 @@ export function DqPanel({
         },
       ],
     };
-  }, [d?.latency_histogram, colors]);
+  }, [d?.latency_histogram, colors, lang]);
 
   const fpmOpt = useMemo(() => {
     const rows = d?.frames_per_minute || [];
-    // Sparse bars only — no connecting line across pre-open / lunch gaps
     const series = rows
       .map((r) => {
         const ms = r.ts ? Date.parse(String(r.ts)) : NaN;
@@ -193,13 +324,14 @@ export function DqPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: { left: 52, right: 12, top: 16, bottom: 48, containLabel: false },
+      grid: chartGrid({ bottom: 48 }),
       tooltip: monoTooltip(colors),
       dataZoom: timeDataZoom(),
-      xAxis: { type: "time" as const, axisLabel: { color: colors.muted, fontSize: 10 } },
+      xAxis: { type: "time" as const, axisLabel: categoryAxisLabel(colors) },
       yAxis: {
         type: "value" as const,
-        axisLabel: { color: colors.muted, fontSize: 10, margin: 8 },
+        splitNumber: 5,
+        axisLabel: valueAxisLabel(colors, lang),
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
@@ -212,7 +344,43 @@ export function DqPanel({
         },
       ],
     };
-  }, [d?.frames_per_minute, colors]);
+  }, [d?.frames_per_minute, colors, lang]);
+
+  const kpiItems: { key: string; label: string; value: string }[] = [
+    {
+      key: "frames",
+      label: t(lang, "dq.kpi.frames"),
+      value: (kpi.frames ?? 0).toLocaleString(lang === "en" ? "en-US" : "vi-VN"),
+    },
+    { key: "p50", label: t(lang, "dq.kpi.p50"), value: `${fmtMs(kpi.p50_ms, lang)} ms` },
+    { key: "p95", label: t(lang, "dq.kpi.p95"), value: `${fmtMs(kpi.p95_ms, lang)} ms` },
+    { key: "p99", label: t(lang, "dq.kpi.p99"), value: `${fmtMs(kpi.p99_ms, lang)} ms` },
+    {
+      key: "disc",
+      label: t(lang, "dq.kpi.disconnects"),
+      value: String(kpi.disconnects ?? 0),
+    },
+    {
+      key: "gaps",
+      label: t(lang, "dq.kpi.feedGaps"),
+      value: String(kpi.feed_gaps ?? 0),
+    },
+    {
+      key: "tok",
+      label: t(lang, "dq.kpi.tokenRenewals"),
+      value: String(kpi.token_renewals ?? 0),
+    },
+    {
+      key: "ff",
+      label: t(lang, "dq.kpi.firstFrame"),
+      value: kpi.first_frame_ts ? formatClock(String(kpi.first_frame_ts)) : "—",
+    },
+    {
+      key: "lf",
+      label: t(lang, "dq.kpi.lastFrame"),
+      value: kpi.last_frame_ts ? formatClock(String(kpi.last_frame_ts)) : "—",
+    },
+  ];
 
   return (
     <div className="uc-panel-stack" data-testid="dq-panel">
@@ -224,54 +392,60 @@ export function DqPanel({
         quality={q.data?.body.quality || d?.quality}
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      <div style={{ padding: "0 10px", flex: "0 0 auto", maxHeight: 120, overflow: "auto" }}>
-        <ul style={{ margin: 0, paddingLeft: 18, fontFamily: "var(--font-ui)" }}>
-          {main.map((i) => {
-            const n = i.count ?? i.n ?? 0;
-            const code = i.issue_type || "—";
-            return (
-              <li key={code} title={code} style={{ marginBottom: 4 }}>
-                {dqIssueSentence(lang, code, n)}
-              </li>
-            );
-          })}
-          {main.length === 0 ? (
-            <li style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</li>
-          ) : null}
-        </ul>
-        {tech.length ? (
-          <div>
-            <button
-              type="button"
-              data-testid="dq-tech-toggle"
-              onClick={() => setTechOpen((v) => !v)}
-              style={{
-                border: "1px solid var(--grid)",
-                background: "var(--bg)",
-                height: 22,
-                padding: "0 8px",
-                cursor: "pointer",
-                fontFamily: "var(--font-ui)",
-                fontSize: 11,
-              }}
-            >
-              {t(lang, "dq.technical")} ({tech.length})
-            </button>
-            {techOpen ? (
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18, color: "var(--muted)" }}>
-                {tech.map((i) => {
-                  const n = i.count ?? i.n ?? 0;
-                  const code = i.issue_type || "—";
-                  return (
-                    <li key={code} title={code}>
-                      {dqIssueSentence(lang, code, n)}
-                    </li>
-                  );
-                })}
-              </ul>
+      <div className="uc-dq-top-row" data-uc-section="dq-issues-kpi">
+        <div className="uc-dq-issues" data-testid="dq-issues">
+          <strong className="uc-dq-block-title">{t(lang, "dq.issues")}</strong>
+          <ul>
+            {main.map((i) => {
+              const n = i.count ?? i.n ?? 0;
+              const code = i.issue_type || "—";
+              return (
+                <li key={code} title={code}>
+                  {dqIssueSentence(lang, code, n)}
+                </li>
+              );
+            })}
+            {main.length === 0 ? (
+              <li style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</li>
             ) : null}
-          </div>
-        ) : null}
+          </ul>
+          {tech.length ? (
+            <div>
+              <button
+                type="button"
+                data-testid="dq-tech-toggle"
+                onClick={() => setTechOpen((v) => !v)}
+                className="uc-dq-tech-btn"
+              >
+                {t(lang, "dq.technical")} ({tech.length})
+              </button>
+              {techOpen ? (
+                <ul className="uc-dq-tech-list">
+                  {tech.map((i) => {
+                    const n = i.count ?? i.n ?? 0;
+                    const code = i.issue_type || "—";
+                    return (
+                      <li key={code} title={code}>
+                        {dqIssueSentence(lang, code, n)}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <div className="uc-dq-kpi" data-testid="dq-kpi">
+          <strong className="uc-dq-block-title">{t(lang, "dq.kpi.title")}</strong>
+          <dl className="uc-dq-kpi-grid">
+            {kpiItems.map((it) => (
+              <div key={it.key} className="uc-dq-kpi-item">
+                <dt>{it.label}</dt>
+                <dd className="uc-num">{it.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </div>
       <div
         className="uc-chart-row"
@@ -316,9 +490,11 @@ export function DqPanel({
       </strong>
       <div
         className="ag-theme-uc"
+        data-uc-section="dq-per-symbol"
         style={{
           flex: "0 0 auto",
-          height: Math.min(24 + 22 * Math.max((d?.per_symbol || []).length, 1) + 4, 140),
+          width: "100%",
+          height: Math.min(24 + 22 * Math.max((d?.per_symbol || []).length, 1) + 4, 200),
         }}
       >
         <AgGridReact<SymRow>

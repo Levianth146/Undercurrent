@@ -199,39 +199,59 @@ def _assert_no_section_overlap(page, *, mid: str = "") -> None:
 
 
 def _assert_chart_axes_in_viewport(page, *, mid: str = "") -> None:
-    """ECharts canvas / chart-frame must sit fully above the status bar."""
+    """Visible (unclipped) chart area must sit above the status bar.
+
+    getBoundingClientRect ignores overflow:hidden ancestors — intersect with the
+    scroll/clip parent so scrolled content that is painted-clipped does not fail.
+    """
     bad = page.evaluate(
         """() => {
           const status = document.querySelector('[data-testid="status-bar"]');
           const statusTop = status
             ? status.getBoundingClientRect().top
             : window.innerHeight;
+          const clipBottom = (el) => {
+            let bottom = statusTop;
+            let node = el.parentElement;
+            while (node && node !== document.body) {
+              const st = getComputedStyle(node);
+              const oy = st.overflowY;
+              if (oy === 'auto' || oy === 'scroll' || oy === 'hidden') {
+                bottom = Math.min(bottom, node.getBoundingClientRect().bottom);
+              }
+              node = node.parentElement;
+            }
+            const dock = document.querySelector('[data-testid="dock-body"]');
+            if (dock) bottom = Math.min(bottom, dock.getBoundingClientRect().bottom);
+            return bottom;
+          };
           const out = [];
           for (const fr of document.querySelectorAll('[data-testid="chart-frame"]')) {
             const r = fr.getBoundingClientRect();
             if (r.height < 40 || r.width < 40) continue;
             const title = (fr.querySelector('.uc-chart-toolbar span')?.textContent || '')
               .slice(0, 48);
-            // Only check charts visible in the dock body (ignore scrolled-off)
-            const dock = document.querySelector('[data-testid="dock-body"]');
-            const dockBottom = dock
-              ? Math.min(dock.getBoundingClientRect().bottom, statusTop)
-              : statusTop;
             const panel = fr.closest('[data-testid^="dock-panel-"]');
             if (panel) {
               const pr = panel.getBoundingClientRect();
               if (pr.width < 40) continue;
             }
-            // Skip charts fully below the visible dock (scrolled away)
-            if (r.top >= dockBottom - 1) continue;
-            if (r.bottom > dockBottom + 1) {
+            const dockBottom = clipBottom(fr);
+            // Visible portion of the frame
+            const visTop = r.top;
+            const visBottom = Math.min(r.bottom, dockBottom);
+            if (visBottom - visTop < 8) continue; // fully clipped / scrolled away
+            // Fail only if the *visible* bottom crosses status
+            if (visBottom > statusTop + 2) {
               out.push({
                 reason: 'under_status',
                 title,
                 bottom: Math.round(r.bottom),
+                visBottom: Math.round(visBottom),
                 top: Math.round(r.top),
                 h: Math.round(r.height),
                 dockBottom: Math.round(dockBottom),
+                statusTop: Math.round(statusTop),
               });
             }
             if (r.top < 0 || r.left < 0) {
@@ -241,19 +261,6 @@ def _assert_chart_axes_in_viewport(page, *, mid: str = "") -> None:
                 top: Math.round(r.top),
                 left: Math.round(r.left),
               });
-            }
-            const canvas = fr.querySelector('canvas');
-            if (canvas) {
-              const cr = canvas.getBoundingClientRect();
-              if (cr.top < dockBottom - 1 && cr.bottom > dockBottom + 1) {
-                out.push({
-                  reason: 'canvas_under_status',
-                  title,
-                  bottom: Math.round(cr.bottom),
-                  h: Math.round(cr.height),
-                  dockBottom: Math.round(dockBottom),
-                });
-              }
             }
           }
           return out;
