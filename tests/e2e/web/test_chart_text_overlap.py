@@ -108,11 +108,14 @@ _CHART_TEXT_AUDIT_JS = """() => {
       }
     }
 
-    // Horizontal arrival markLine labels → right gutter (outside plot)
+    // Arrival markLine labels must sit in the right gutter (not over the plot).
+    // Skip legend band (top of chart, above grid) — legend may carry "Giá đến …".
     const arrivalRe = /(arrival|Giá đến)/i;
     for (const tx of texts) {
       if (!arrivalRe.test(tx.label || '')) continue;
       const cx = tx.x + tx.w / 2;
+      const cy = tx.y + tx.h / 2;
+      if (cy < gridRect.y - 2) continue; // legend / toolbar
       const gutterStart = gridRect.x + gridRect.w * 0.92;
       if (cx < gutterStart) {
         out.push({
@@ -120,6 +123,7 @@ _CHART_TEXT_AUDIT_JS = """() => {
           reason: 'markline_over_series',
           label: tx.label,
           cx: Math.round(cx),
+          cy: Math.round(cy),
           gutterStart: Math.round(gutterStart),
         });
       }

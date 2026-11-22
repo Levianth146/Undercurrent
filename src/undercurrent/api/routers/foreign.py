@@ -79,17 +79,18 @@ def foreign_series(
     symbol: str,
     conn: Annotated[Connection, Depends(db_conn)],
     config_hash: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
     cursor: str | None = None,
 ) -> dict[str, Any]:
+    """1-minute foreign series for a symbol (full continuous session)."""
     try:
         resolved = resolve_run(conn, session_date=session_date, engine_config_hash=config_hash)
     except DuplicateRunsError as exc:
         raise_duplicate_http(exc)
         raise
-    if resolved.quality == "NO_DATA":
+    if resolved.quality == "NO_DATA" or not resolved.engine_config_hash:
         return wrap(
-            [],
+            {"points": []},
             data_as_of=None,
             mode=resolved.mode,
             source="NEO",
@@ -105,7 +106,7 @@ def foreign_series(
         limit=limit,
         cursor=cursor,
     )
-    data = normalize_tree(rows)
+    data = normalize_tree({"points": rows})
     last_ts = rows[-1]["ts"] if rows else None
     return wrap(
         data,

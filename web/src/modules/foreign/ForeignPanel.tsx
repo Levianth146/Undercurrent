@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { connect } from "echarts";
 import { apiGet } from "../../api/client";
@@ -12,6 +12,11 @@ import type { Lang } from "../../state/prefs";
 import { FIXED_SLOTS, isValidSlot, snapSlot } from "../../state/slot";
 import { formatClock } from "../../format/time";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
+import {
+  mapForeignSeriesPoints,
+  sessionTimeBounds,
+  type ForeignSeriesPt,
+} from "./foreignSeries";
 import {
   categoryAxisLabel,
   chartGrid,
@@ -52,15 +57,9 @@ export function ForeignPanel({
   const series = useQuery({
     queryKey: ["foreign-series", date, symbol, refreshKey],
     queryFn: () =>
-      apiGet<{
-        items?: {
-          ts?: string;
-          foreign_net?: number;
-          s_pos?: number;
-          s_neg?: number;
-          alert?: boolean;
-        }[];
-      }>(`/foreign/${date}/${symbol}`),
+      apiGet<{ points?: ForeignSeriesPt[] }>(
+        `/foreign/${date}/${encodeURIComponent(symbol!)}?limit=500`,
+      ),
     enabled: !!symbol,
   });
 
@@ -70,17 +69,17 @@ export function ForeignPanel({
     data?.rows ||
     (Array.isArray(data) ? (data as ForeignRankRow[]) : []);
 
-  type SeriesPt = {
-    ts?: string;
-    foreign_net?: number;
-    s_pos?: number;
-    s_neg?: number;
-    alert?: boolean;
-  };
+  // Prefer SSI (fixture stock) then first ranking row so the detail chart mounts
+  useEffect(() => {
+    if (symbol || !rows.length) return;
+    const ssi = rows.find((r) => String(r.symbol || "").toUpperCase() === "SSI");
+    setSymbol(String((ssi || rows[0]).symbol || ""));
+  }, [rows, symbol]);
+
   const seriesRaw = series.data?.body.data;
-  const points: SeriesPt[] = Array.isArray(seriesRaw)
-    ? (seriesRaw as SeriesPt[])
-    : ((seriesRaw as { items?: SeriesPt[] } | undefined)?.items ?? []);
+  const points: ForeignSeriesPt[] = Array.isArray(seriesRaw)
+    ? (seriesRaw as ForeignSeriesPt[])
+    : ((seriesRaw as { points?: ForeignSeriesPt[] } | undefined)?.points ?? []);
   const selected = rows.find((r) => r.symbol === symbol);
   const alerts = (selected?.open_alerts || []) as {
     alert_type?: string;
@@ -88,72 +87,71 @@ export function ForeignPanel({
     ts?: string;
   }[];
   const colors = useMemo(() => cssChartColors(), []);
-  const chartOption = useMemo(
-    () => ({
+  const chartOption = useMemo(() => {
+    const { min: xMin, max: xMax } = sessionTimeBounds(date);
+    const { net, sPos, sNeg, alertPts } = mapForeignSeriesPoints(points);
+    const zoom = timeDataZoom().map((z) => ({ ...z, start: 0, end: 100 }));
+    return {
       backgroundColor: "transparent",
       animation: false,
-      grid: chartGrid({ bottom: 48 }),
+      grid: chartGrid({ bottom: 48, right: 48 }),
       tooltip: monoTooltip(colors),
       axisPointer: { link: [{ xAxisIndex: "all" as const }] },
-      dataZoom: timeDataZoom(),
+      dataZoom: zoom,
       legend: chartLegend(colors, ["net", "S+", "S−", "alert"]),
       xAxis: {
         type: "time" as const,
-        data: undefined,
+        min: xMin,
+        max: xMax,
         axisLabel: categoryAxisLabel(colors),
       },
-      yAxis: valueAxis(colors, lang, "vnd", {
-        splitLine: { lineStyle: { color: colors.grid, width: 1 } },
-      }),
+      yAxis: [
+        valueAxis(colors, lang, "vnd", {
+          scale: true,
+          splitLine: { lineStyle: { color: colors.grid, width: 1 } },
+        }),
+        valueAxis(colors, lang, "ratio", {
+          scale: true,
+          splitLine: { show: false },
+        }),
+      ],
       series: [
         {
           name: "net",
           type: "bar" as const,
-          data: points.map((p) => {
-            const ms = p.ts ? Date.parse(p.ts) : NaN;
-            return Number.isFinite(ms) ? [ms, p.foreign_net ?? 0] : null;
-          }),
+          yAxisIndex: 0,
+          data: net,
           itemStyle: { color: colors.accent },
           barMaxWidth: 4,
         },
         {
           name: "S+",
           type: "line" as const,
+          yAxisIndex: 1,
           showSymbol: false,
-          data: points.map((p) => {
-            const ms = p.ts ? Date.parse(p.ts) : NaN;
-            return Number.isFinite(ms) ? [ms, p.s_pos ?? null] : null;
-          }),
-          lineStyle: { width: 1, color: colors.up },
+          data: sPos,
+          lineStyle: { width: 1.5, color: colors.up },
         },
         {
           name: "S−",
           type: "line" as const,
+          yAxisIndex: 1,
           showSymbol: false,
-          data: points.map((p) => {
-            const ms = p.ts ? Date.parse(p.ts) : NaN;
-            return Number.isFinite(ms) ? [ms, p.s_neg ?? null] : null;
-          }),
-          lineStyle: { width: 1, color: colors.down },
+          data: sNeg,
+          lineStyle: { width: 1.5, color: colors.down },
         },
         {
           name: "alert",
           type: "scatter" as const,
-          data: points
-            .map((p) => {
-              if (!p.alert || !p.ts) return null;
-              const ms = Date.parse(p.ts);
-              return Number.isFinite(ms) ? [ms, p.foreign_net ?? 0] : null;
-            })
-            .filter(Boolean),
+          yAxisIndex: 0,
+          data: alertPts,
           symbol: "triangle",
           symbolSize: 8,
           itemStyle: { color: colors.warn },
         },
       ],
-    }),
-    [points, colors, lang],
-  );
+    };
+  }, [points, colors, lang, date]);
 
   return (
     <div className="uc-panel-stack" data-testid="foreign-panel">
@@ -201,7 +199,11 @@ export function ForeignPanel({
           data-uc-section="foreign-detail"
           style={{ flex: "1 1 260px", minHeight: 220, width: "100%" }}
         >
-          <div className="uc-chart-host" style={{ flex: "1 1 60%", minWidth: 0 }}>
+          <div
+            className="uc-chart-host"
+            style={{ flex: "1 1 60%", minWidth: 0 }}
+            data-testid="foreign-detail-chart"
+          >
             <div style={{ padding: "0 8px 4px", fontWeight: 600, fontFamily: "var(--font-ui)" }}>
               {symbol}{" "}
               <span title={selected?.class || undefined} style={{ color: "var(--muted)" }}>
@@ -214,7 +216,7 @@ export function ForeignPanel({
               option={chartOption}
               fill
               group="foreign-module"
-              exportName={`foreign-${symbol}`}
+              exportName={`foreign-${symbol}-${date}`}
             />
           </div>
           <div

@@ -63,33 +63,29 @@ def _assert_no_clipped_headers(page) -> None:
     assert not clipped, f"clipped AG Grid headers at 1440px: {clipped}"
 
 
-def _assert_dq_line_nowrap(page) -> None:
-    """Overview DQ summary must stay on one line (no wrap) and keep full text."""
+def _assert_overview_dq_kpi(page) -> None:
+    """Overview DQ KPI block sits beside sessions (not a wrapping one-liner)."""
     info = page.evaluate(
         """() => {
           const el = document.querySelector('[data-testid="overview-dq"]');
+          const sess = document.querySelector('[data-testid="sessions-grid"]');
           if (!el) return { err: 'missing' };
-          const span = el.querySelector('span') || el;
-          const text = (span.textContent || '').trim();
-          const style = getComputedStyle(span);
-          const lineH = parseFloat(style.lineHeight) || 16;
-          const wrapped =
-            span.scrollHeight > lineH * 1.6 + 4 || span.clientHeight > lineH * 1.8 + 4;
+          const text = (el.textContent || '').trim();
+          const er = el.getBoundingClientRect();
+          const sr = sess ? sess.getBoundingClientRect() : null;
           return {
             text,
-            whiteSpace: style.whiteSpace,
-            wrapped,
-            scrollW: span.scrollWidth,
-            clientW: span.clientWidth,
+            hasKpi: /p50|p95|p99/i.test(text),
+            hasFrames: /khung|frames/i.test(text),
+            sameRow: sr ? Math.abs(sr.top - er.top) < 48 : false,
+            w: Math.round(er.width),
           };
         }"""
     )
     assert info.get("err") is None, f"overview DQ missing: {info}"
-    assert not info.get("wrapped"), f"overview DQ summary wraps: {info}"
-    assert info.get("whiteSpace") == "nowrap", f"DQ line must be nowrap: {info}"
-    text = str(info.get("text") or "")
-    has_lat = any(k in text for k in ("p50", "p95", "trễ", "lat", "Lat"))
-    assert "DQ:" in text and has_lat, f"DQ line truncated/incomplete: {text!r}"
+    assert info.get("hasKpi") and info.get("hasFrames"), f"DQ KPI incomplete: {info}"
+    assert info.get("sameRow"), f"DQ KPI not beside sessions: {info}"
+    assert info.get("w", 0) >= 280, f"DQ KPI too narrow: {info}"
 
 
 @pytest.mark.e2e_web
@@ -115,7 +111,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
                 page.wait_for_selector("[data-testid='overview-dq']", timeout=15_000)
                 page.wait_for_timeout(800)
                 _assert_no_clipped_headers(page)
-                _assert_dq_line_nowrap(page)
+                _assert_overview_dq_kpi(page)
             elif mid == "foreign":
                 page.wait_for_selector("[data-testid='foreign-ranking-grid']", timeout=15_000)
                 page.wait_for_timeout(600)

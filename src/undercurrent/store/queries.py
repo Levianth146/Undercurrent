@@ -185,43 +185,62 @@ def foreign_series(
     session_date: date,
     config_hash: str,
     symbol: str,
-    limit: int = 100,
+    limit: int = 500,
     cursor: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    cur = decode_cursor(cursor) or {}
-    after_ts = cur.get("ts")
+    """Full-session 1-minute pivoted series: foreign_net (ΔNFV VND), S+/S−, alert.
+
+    Raw A.* metric rows are pivoted per minute so the chart gets one point per bar
+    across the continuous session (not a flat page of mixed metric names).
+    ``cursor`` / ``limit`` page by minute timestamp when needed.
+    """
+    _ = cursor  # full-session payload is small (≤ ~300 minutes); paging unused
     params: dict[str, Any] = {
         "d": session_date,
         "h": config_hash,
         "s": symbol.upper(),
-        "lim": limit + 1,
+        # Continuous session ≈ 270 one-minute bars; never truncate below that
+        "lim": max(300, min(limit, 1000)),
     }
-    extra = ""
-    if after_ts:
-        params["after"] = after_ts
-        extra = "AND ts > CAST(:after AS timestamptz)"
     rows = conn.execute(
         text(
-            f"""
-            SELECT ts, name, value, details
-            FROM analytics.metric
-            WHERE session_date = :d AND config_hash = :h AND symbol = :s
-              AND name LIKE 'A.%'
-              {extra}
-            ORDER BY ts ASC, name ASC
-            LIMIT :lim
+            """
+            WITH bars AS (
+              SELECT date_trunc('minute', ts) AS minute,
+                     max(value) FILTER (WHERE name = 'A.dnfv') AS foreign_net,
+                     max(value) FILTER (WHERE name = 'A.cusum_pos') AS s_pos,
+                     max(value) FILTER (WHERE name = 'A.cusum_neg') AS s_neg
+              FROM analytics.metric
+              WHERE session_date = :d
+                AND config_hash = :h
+                AND symbol = :s
+                AND name IN ('A.dnfv', 'A.cusum_pos', 'A.cusum_neg')
+              GROUP BY 1
+              ORDER BY 1
+              LIMIT :lim
+            ),
+            alerts AS (
+              SELECT date_trunc('minute', ts) AS minute, true AS alert
+              FROM analytics.alert
+              WHERE session_date = :d
+                AND config_hash = :h
+                AND symbol = :s
+              GROUP BY 1
+            )
+            SELECT b.minute AS ts,
+                   b.foreign_net,
+                   b.s_pos,
+                   b.s_neg,
+                   coalesce(a.alert, false) AS alert
+            FROM bars b
+            LEFT JOIN alerts a ON a.minute = b.minute
+            ORDER BY b.minute
             """
         ),
         params,
     ).mappings().all()
     items = [dict(r) for r in rows]
-    next_c = None
-    if len(items) > limit:
-        items = items[:limit]
-        last_ts = items[-1]["ts"]
-        if isinstance(last_ts, datetime):
-            next_c = encode_cursor({"ts": last_ts.isoformat()})
-    return items, next_c
+    return items, None
 
 
 def _book_report_stale(

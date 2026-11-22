@@ -210,7 +210,8 @@ def dq_day(
                     det = {}
             if isinstance(det, dict):
                 per[sym]["first_foreign_ts"] = det.get("first_ts") or det.get("first_foreign_ts")
-    # Quote frames: first/last + median latency + frames count if missing
+    # Quote frames: first/last + median latency (only when exchange_ts ≠ recv —
+    # equities use RECV as exchange_ts per NEO_FIELDS §5 → median is null / "—").
     qstats = conn.execute(
         text(
             """
@@ -218,8 +219,17 @@ def dq_day(
                    COUNT(*)::int AS n,
                    min(exchange_ts) AS first_ts,
                    max(exchange_ts) AS last_ts,
+                   count(*) FILTER (
+                     WHERE ts_source = 'EXCHANGE'
+                       AND recv_ts IS DISTINCT FROM exchange_ts
+                   )::int AS n_exchange,
                    percentile_cont(0.5) WITHIN GROUP (
                      ORDER BY extract(epoch from (recv_ts - exchange_ts)) * 1000
+                   ) FILTER (
+                     WHERE ts_source = 'EXCHANGE'
+                       AND recv_ts IS DISTINCT FROM exchange_ts
+                       AND extract(epoch from (recv_ts - exchange_ts)) * 1000
+                           BETWEEN 0 AND 60000
                    ) AS med_ms
             FROM mkt.quote_snapshot
             WHERE session_date = :d
@@ -240,9 +250,12 @@ def dq_day(
             per[sym]["frames"] = n
         per[sym]["first_frame_ts"] = r["first_ts"]
         per[sym]["last_frame_ts"] = r["last_ts"]
-        per[sym]["median_latency_ms"] = (
-            float(r["med_ms"]) if r["med_ms"] is not None else None
-        )
+        # No real exchange clock → null ("—" in UI). Never emit a fake 0 ms.
+        n_ex = int(r["n_exchange"] or 0)
+        if n_ex > 0 and r["med_ms"] is not None:
+            per[sym]["median_latency_ms"] = float(r["med_ms"])
+        else:
+            per[sym]["median_latency_ms"] = None
         if r["first_ts"] is not None and (
             session_first is None or r["first_ts"] < session_first
         ):

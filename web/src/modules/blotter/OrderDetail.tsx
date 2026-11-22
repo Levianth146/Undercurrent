@@ -13,7 +13,6 @@ import {
   chartGrid,
   chartLegend,
   cssChartColors,
-  markLineLabelStyle,
   monoTooltip,
   timeDataZoom,
   valueAxis,
@@ -50,6 +49,10 @@ export function OrderDetail({
   const legendPx = t(lang, "blotter.fillsPx");
   const legendPxLegend = `${legendPx} (VND)`;
   const legendArrival = t(lang, "blotter.arrivalPx");
+  const legendArrivalFull =
+    model.arrival_px != null
+      ? `${legendArrival} ${formatPrice(model.arrival_px, lang)}`
+      : legendArrival;
   const colors = useMemo(() => cssChartColors(), []);
   const lastCum = model.cum_qty_series[model.cum_qty_series.length - 1];
   const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
@@ -73,6 +76,9 @@ export function OrderDetail({
           { name: legendFill, itemStyle: { color: colorFill } },
           { name: legendCum, itemStyle: { color: colorCum } },
           { name: legendPxLegend, itemStyle: { color: colorPx } },
+          ...(model.arrival_px != null
+            ? [{ name: legendArrivalFull, itemStyle: { color: colors.warn } }]
+            : []),
         ],
         inactiveColor: colors.muted,
       },
@@ -138,29 +144,34 @@ export function OrderDetail({
           lineStyle: { width: 1.5, color: colorPx },
           clip: true,
           sampling: null,
+          // Dashed line only — arrival text lives in the legend ("Giá đến …")
+          // so it never overlaps the price series.
           markLine:
             model.arrival_px != null
               ? {
                   symbol: "none",
                   silent: true,
                   animation: false,
-                  label: {
-                    ...markLineLabelStyle(colors),
-                    formatter: `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
-                  },
+                  label: { show: false },
                   lineStyle: { type: "dashed", width: 1.5, color: colors.warn },
-                  data: [
-                    {
-                      yAxis: model.arrival_px,
-                      label: {
-                        ...markLineLabelStyle(colors),
-                        formatter: `${legendArrival} ${formatPrice(model.arrival_px, lang)}`,
-                      },
-                    },
-                  ],
+                  data: [{ yAxis: model.arrival_px }],
                 }
               : undefined,
         },
+        // Invisible series so legend can toggle / display arrival text
+        ...(model.arrival_px != null
+          ? [
+              {
+                name: legendArrivalFull,
+                type: "line" as const,
+                yAxisIndex: 1,
+                data: [],
+                showSymbol: false,
+                lineStyle: { type: "dashed" as const, width: 1.5, color: colors.warn },
+                itemStyle: { color: colors.warn },
+              },
+            ]
+          : []),
       ],
     }),
     [
@@ -168,7 +179,7 @@ export function OrderDetail({
       legendFill,
       legendCum,
       legendPxLegend,
-      legendArrival,
+      legendArrivalFull,
       colors,
       colorFill,
       colorCum,

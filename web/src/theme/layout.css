@@ -334,6 +334,21 @@ body,
   max-height: 160px;
 }
 
+.uc-overview-bottom-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.uc-overview-bottom-row > .uc-dq-kpi {
+  max-height: none;
+  flex: 1 1 50%;
+  overflow: auto;
+}
+
 .uc-dq-block-title {
   display: block;
   font-family: var(--font-ui);

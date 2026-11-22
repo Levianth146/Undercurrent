@@ -10,10 +10,12 @@ import { QualityTag } from "../../components/QualityTag";
 import { t } from "../../i18n";
 import { gridLocaleText, stageLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
+import { formatClock } from "../../format/time";
 import { AlertsFeed } from "./AlertsFeed";
 import { MarketStrip } from "./MarketStrip";
 import { OverviewIntradayChart } from "./OverviewIntradayChart";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -26,21 +28,38 @@ type SessionRow = {
   complete?: boolean;
 };
 
+type DqKpi = {
+  frames?: number;
+  p50_ms?: number | null;
+  p95_ms?: number | null;
+  p99_ms?: number | null;
+  disconnects?: number;
+  feed_gaps?: number;
+  token_renewals?: number;
+  first_frame_ts?: string | null;
+  last_frame_ts?: string | null;
+};
+
 type DqData = {
   coverage?: { frames_seen?: number; frames?: number };
   latency?: {
     p50?: number | null;
     p95?: number | null;
+    p99?: number | null;
     p50_ms?: number | null;
     p95_ms?: number | null;
+    p99_ms?: number | null;
   };
   feed_reliability?: {
     disconnects?: number | { length?: number };
     disconnects_during_cont?: number;
     token_renewals?: unknown;
+    feed_gap_bars?: number;
+    total_gap_seconds?: number;
   };
   token_renewals?: number | unknown[] | null;
   quality?: string;
+  kpi?: DqKpi;
 };
 
 function roundMs(v: number | null | undefined): string {
@@ -48,22 +67,9 @@ function roundMs(v: number | null | undefined): string {
   return String(Math.round(Number(v)));
 }
 
-/** Compact DQ one-liner, e.g. "DQ: OK · 1,71 tr khung · trễ p50/p95 …" */
-export function buildDqSummaryLine(lang: Lang, d: DqData | null | undefined, quality?: string): string {
-  const loc = lang === "en" ? "en-US" : "vi-VN";
-  const frames = d?.coverage?.frames_seen ?? d?.coverage?.frames;
-  let framesTxt = "—";
-  if (frames != null && Number.isFinite(Number(frames))) {
-    const n = Number(frames);
-    if (lang === "vi" && n >= 1_000_000) {
-      framesTxt = `${(n / 1_000_000).toLocaleString(loc, { maximumFractionDigits: 2 })} tr`;
-    } else {
-      framesTxt = n.toLocaleString(loc);
-    }
-  }
+function deriveKpi(d: DqData | null | undefined): DqKpi {
+  if (d?.kpi) return d.kpi;
   const lat = d?.latency || {};
-  const p50 = roundMs(lat.p50_ms ?? lat.p50);
-  const p95 = roundMs(lat.p95_ms ?? lat.p95);
   const feed = d?.feed_reliability || {};
   const disc =
     feed.disconnects_during_cont ??
@@ -79,11 +85,38 @@ export function buildDqSummaryLine(lang: Lang, d: DqData | null | undefined, qua
       : Array.isArray(renewalsRaw)
         ? renewalsRaw.length
         : 0;
+  return {
+    frames: d?.coverage?.frames_seen ?? d?.coverage?.frames ?? 0,
+    p50_ms: lat.p50_ms ?? lat.p50 ?? null,
+    p95_ms: lat.p95_ms ?? lat.p95 ?? null,
+    p99_ms: lat.p99_ms ?? lat.p99 ?? null,
+    disconnects: typeof disc === "number" ? disc : 0,
+    feed_gaps: feed.feed_gap_bars ?? feed.total_gap_seconds ?? 0,
+    token_renewals: renewals,
+    first_frame_ts: null,
+    last_frame_ts: null,
+  };
+}
+
+/** @deprecated kept for unit tests that import the one-liner builder */
+export function buildDqSummaryLine(lang: Lang, d: DqData | null | undefined, quality?: string): string {
+  const kpi = deriveKpi(d);
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const frames = kpi.frames;
+  let framesTxt = "—";
+  if (frames != null && Number.isFinite(Number(frames))) {
+    const n = Number(frames);
+    if (lang === "vi" && n >= 1_000_000) {
+      framesTxt = `${(n / 1_000_000).toLocaleString(loc, { maximumFractionDigits: 2 })} tr`;
+    } else {
+      framesTxt = n.toLocaleString(loc);
+    }
+  }
   const q = quality || d?.quality || "—";
   if (lang === "en") {
-    return `DQ: ${q} · ${framesTxt} frames · lag p50/p95 ${p50}/${p95} ms · ${disc} disconnects · ${renewals} token renewals`;
+    return `DQ: ${q} · ${framesTxt} frames · lag p50/p95 ${roundMs(kpi.p50_ms)}/${roundMs(kpi.p95_ms)} ms · ${kpi.disconnects ?? 0} disconnects · ${kpi.token_renewals ?? 0} token renewals`;
   }
-  return `DQ: ${q} · ${framesTxt} khung · trễ p50/p95 ${p50}/${p95} ms · ${disc} ngắt · ${renewals} gia hạn token`;
+  return `DQ: ${q} · ${framesTxt} khung · trễ p50/p95 ${roundMs(kpi.p50_ms)}/${roundMs(kpi.p95_ms)} ms · ${kpi.disconnects ?? 0} ngắt · ${kpi.token_renewals ?? 0} gia hạn token`;
 }
 
 export function OverviewPanel({
@@ -123,44 +156,80 @@ export function OverviewPanel({
       {
         field: "session_date",
         headerName: t(lang, "col.date"),
-        width: 108,
         minWidth: 100,
+        flex: 1.1,
         cellClass: "uc-num",
       },
       {
         field: "quality",
         headerName: t(lang, "col.quality"),
-        width: 118,
-        minWidth: 110,
+        minWidth: 100,
+        flex: 1,
         cellRenderer: (p: { value?: string }) => <QualityTag quality={p.value} />,
       },
       {
         field: "ssi",
         headerName: t(lang, "col.ssi"),
-        width: 70,
         minWidth: 64,
+        flex: 0.7,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "ingest",
         headerName: t(lang, "col.ingest"),
-        width: 86,
         minWidth: 80,
+        flex: 0.8,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
       {
         field: "engine",
         headerName: t(lang, "col.engine"),
-        width: 86,
         minWidth: 80,
+        flex: 0.8,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },
     ],
     [lang],
   );
 
-  const dqLine = buildDqSummaryLine(lang, dq.data?.body.data, dq.data?.body.quality);
-  const sessionH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 110);
+  const kpi = deriveKpi(dq.data?.body.data);
+  const sessionH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 140);
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const kpiItems: { key: string; label: string; value: string }[] = [
+    {
+      key: "frames",
+      label: t(lang, "dq.kpi.frames"),
+      value: (kpi.frames ?? 0).toLocaleString(loc),
+    },
+    { key: "p50", label: t(lang, "dq.kpi.p50"), value: `${roundMs(kpi.p50_ms)} ms` },
+    { key: "p95", label: t(lang, "dq.kpi.p95"), value: `${roundMs(kpi.p95_ms)} ms` },
+    { key: "p99", label: t(lang, "dq.kpi.p99"), value: `${roundMs(kpi.p99_ms)} ms` },
+    {
+      key: "disc",
+      label: t(lang, "dq.kpi.disconnects"),
+      value: String(kpi.disconnects ?? 0),
+    },
+    {
+      key: "gaps",
+      label: t(lang, "dq.kpi.feedGaps"),
+      value: String(kpi.feed_gaps ?? 0),
+    },
+    {
+      key: "tok",
+      label: t(lang, "dq.kpi.tokenRenewals"),
+      value: String(kpi.token_renewals ?? 0),
+    },
+    {
+      key: "ff",
+      label: t(lang, "dq.kpi.firstFrame"),
+      value: kpi.first_frame_ts ? formatClock(String(kpi.first_frame_ts)) : "—",
+    },
+    {
+      key: "lf",
+      label: t(lang, "dq.kpi.lastFrame"),
+      value: kpi.last_frame_ts ? formatClock(String(kpi.last_frame_ts)) : "—",
+    },
+  ];
 
   return (
     <div className="uc-panel-stack" style={{ minWidth: 520 }} data-testid="overview-panel">
@@ -175,11 +244,9 @@ export function OverviewPanel({
         stageHint={sessions.data?.body.stage_hint}
         dqFlags={sessions.data?.body.dq_flags}
       />
-      {/* Row 1 — market strip */}
       <MarketStrip lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {sessions.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {sessions.isError ? <PanelState lang={lang} kind="error" /> : null}
-      {/* Row 2 — alerts + VN30/foreign chart (fills remaining height) */}
       <div
         className="uc-panel-grow"
         style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
@@ -199,18 +266,19 @@ export function OverviewPanel({
           <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
         </div>
       </div>
-      {/* Row 3 — compact sessions + full-width DQ one-liner (no wrap) */}
+      {/* Row 3 — sessions grid | DQ KPI (paired; fills panel width) */}
       <div
+        className="uc-overview-bottom-row"
+        data-uc-section="overview-sessions-dq"
+        data-testid="overview-sessions-dq"
         style={{
           borderTop: "1px solid var(--grid)",
           paddingTop: 4,
-          display: "flex",
-          flexDirection: "column",
-          gap: 4,
           flexShrink: 0,
+          minHeight: Math.max(sessionH + 28, 120),
         }}
       >
-        <div style={{ minWidth: 0 }}>
+        <div style={{ flex: "1 1 50%", minWidth: 0 }}>
           <div
             style={{
               padding: "2px 8px",
@@ -230,13 +298,14 @@ export function OverviewPanel({
               theme={theme}
               rowData={rows}
               columnDefs={cols}
-              defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
+              defaultColDef={{ ...gridDefaultColDef, resizable: true }}
               localeText={gridLocaleText(lang)}
               headerHeight={24}
               rowHeight={22}
               suppressCellFocus
-              suppressHorizontalScroll={false}
               domLayout="normal"
+              onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
+              onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
               onRowClicked={(e) => {
                 const d0 = e.data?.session_date;
                 if (d0 && onSelectDate) onSelectDate(d0);
@@ -246,37 +315,28 @@ export function OverviewPanel({
         </div>
         <button
           type="button"
+          className="uc-dq-kpi"
           data-testid="overview-dq"
           title={t(lang, "overview.dqOpen")}
           onClick={() => onOpenDq?.()}
           style={{
-            width: "100%",
-            boxSizing: "border-box",
+            flex: "1 1 50%",
+            minWidth: 0,
             textAlign: "left",
-            border: "1px solid var(--grid)",
-            background: "var(--panel)",
-            padding: "6px 10px",
             cursor: "pointer",
-            fontFamily: "var(--font-ui)",
-            fontSize: 12,
-            color: "var(--text)",
-            lineHeight: 1.35,
-            flexShrink: 0,
-            overflow: "visible",
+            maxHeight: "none",
+            height: "auto",
           }}
         >
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
-              whiteSpace: "nowrap",
-              display: "block",
-              overflowX: "auto",
-              maxWidth: "100%",
-            }}
-          >
-            {dqLine}
-          </span>
+          <strong className="uc-dq-block-title">{t(lang, "dq.kpi.title")}</strong>
+          <dl className="uc-dq-kpi-grid">
+            {kpiItems.map((it) => (
+              <div key={it.key} className="uc-dq-kpi-item">
+                <dt>{it.label}</dt>
+                <dd className="uc-num">{it.value}</dd>
+              </div>
+            ))}
+          </dl>
         </button>
       </div>
     </div>

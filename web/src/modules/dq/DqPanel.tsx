@@ -96,8 +96,9 @@ function SparkCell(p: ICellRendererParams<SymRow, number[]>) {
 }
 
 function fmtMs(v: number | null | undefined, lang: Lang): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return v.toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+  // null/undefined → "—" (equities with no exchange clock). Real 0 ms stays "0".
+  if (v == null || !Number.isFinite(Number(v))) return "—";
+  return Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
     maximumFractionDigits: 0,
   });
 }
