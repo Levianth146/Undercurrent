@@ -19,7 +19,7 @@ def test_pretrade_vic_10bn_screenshot(web_base_url: str, screenshot_dir: Path) -
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="networkidle")
+        page.goto(web_base_url, wait_until="load", timeout=60_000)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
         page.get_by_test_id("theme-select").select_option("classic")
         page.get_by_test_id("lang-select").select_option("vi")
@@ -32,8 +32,8 @@ def test_pretrade_vic_10bn_screenshot(web_base_url: str, screenshot_dir: Path) -
         page.get_by_test_id("pretrade-asof").fill(AS_OF)
         page.get_by_test_id("pretrade-run").click()
 
-        page.wait_for_selector("[data-testid='pretrade-results']", timeout=30_000)
-        body = page.locator("[data-testid='pretrade-results']").inner_text()
+        page.wait_for_selector("[data-testid='pretrade-results-left']", timeout=30_000)
+        body = page.locator("[data-testid='pretrade-panel']").inner_text()
         # Locale-formatted (vi): 40300 → 40.300, pct_vis 0.186 → 18,61%
         assert "40.300" in body
         assert "7.500" in body
@@ -41,7 +41,8 @@ def test_pretrade_vic_10bn_screenshot(web_base_url: str, screenshot_dir: Path) -
         assert "16.18" in body
         assert "30.35" in body
         assert "WARN" in body
-        assert "POST TRADE WEIGHT" in body or "POST_TRADE_WEIGHT" in body
+        # Checks grid uses translated reason labels (not raw codes)
+        assert "POST TRADE WEIGHT" in body or "POST_TRADE_WEIGHT" in body or "Trọng số" in body
 
         path = out / "vi-classic-pretrade-vic10b.png"
         page.screenshot(path=str(path), full_page=False)

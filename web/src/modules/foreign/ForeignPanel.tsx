@@ -12,6 +12,7 @@ import type { Lang } from "../../state/prefs";
 import { FIXED_SLOTS, isValidSlot, snapSlot } from "../../state/slot";
 import { formatClock } from "../../format/time";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
+import type { QuickReadStat } from "../../components/QuickRead";
 import {
   mapForeignSeriesPoints,
   sessionTimeBounds,
@@ -166,7 +167,45 @@ export function ForeignPanel({
         stageHint={ranking.data?.body.stage_hint}
         dqFlags={ranking.data?.body.dq_flags}
       />
-      <QuickRead lang={lang} payload={data?.quick_read} />
+      <QuickRead
+        lang={lang}
+        payload={data?.quick_read}
+        stats={(() => {
+          const byBuy = [...rows].sort(
+            (a, b) => Number(b.s_pos ?? 0) - Number(a.s_pos ?? 0),
+          );
+          const bySell = [...rows].sort(
+            (a, b) => Number(b.s_neg ?? 0) - Number(a.s_neg ?? 0),
+          );
+          const topBuy = byBuy[0];
+          const topSell = bySell[0];
+          const openN = rows.reduce(
+            (n, r) => n + (Array.isArray(r.open_alerts) ? r.open_alerts.length : 0),
+            0,
+          );
+          const fmtS = (v: number | null | undefined) =>
+            v == null || Number.isNaN(Number(v))
+              ? "—"
+              : Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+                  maximumFractionDigits: 1,
+                });
+          const stats: QuickReadStat[] = [
+            {
+              label: t(lang, "quickRead.stat.topBuy"),
+              value: topBuy?.symbol ? `${topBuy.symbol} S+ ${fmtS(topBuy.s_pos)}` : "—",
+            },
+            {
+              label: t(lang, "quickRead.stat.topSell"),
+              value: topSell?.symbol ? `${topSell.symbol} S− ${fmtS(topSell.s_neg)}` : "—",
+            },
+            {
+              label: t(lang, "quickRead.stat.openAlerts"),
+              value: String(openN),
+            },
+          ];
+          return stats;
+        })()}
+      />
       <div style={{ padding: "0 10px", display: "flex", gap: 8 }}>
         <label>
           {t(lang, "foreign.slot")}{" "}

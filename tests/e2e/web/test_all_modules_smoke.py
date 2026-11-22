@@ -95,7 +95,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="networkidle")
+        page.goto(web_base_url, wait_until="load", timeout=60_000)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
 
         page.get_by_test_id("theme-select").select_option("classic")

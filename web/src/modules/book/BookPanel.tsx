@@ -18,6 +18,7 @@ import { formatVnd } from "../../format/vnd";
 import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
 import { BookEventInspector } from "./BookEventInspector";
+import { BookTerrain } from "./BookTerrain";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import {
@@ -448,20 +449,23 @@ export function BookPanel({
         </div>
       ) : null}
       {symbol ? (
-        <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
-          <ChartFrame
-            lang={lang}
-            title={`${t(lang, "book.timeline")} · ${symbol}`}
-            option={chartOption}
-            fill
-            group="book-module"
-            exportName={`book-timeline-${symbol}`}
-            onClick={(p) => {
-              const data = p.data as { eventId?: number } | undefined;
-              if (data?.eventId != null) setEventId(Number(data.eventId));
-            }}
-          />
-        </div>
+        <>
+          <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
+            <ChartFrame
+              lang={lang}
+              title={`${t(lang, "book.timeline")} · ${symbol}`}
+              option={chartOption}
+              fill
+              group="book-module"
+              exportName={`book-timeline-${symbol}`}
+              onClick={(p) => {
+                const data = p.data as { eventId?: number } | undefined;
+                if (data?.eventId != null) setEventId(Number(data.eventId));
+              }}
+            />
+          </div>
+          <BookTerrain lang={lang} date={date} symbol={symbol} />
+        </>
       ) : null}
     </div>
   );

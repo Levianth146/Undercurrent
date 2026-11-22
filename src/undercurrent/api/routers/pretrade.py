@@ -215,6 +215,11 @@ def _log_notionals_vnd(lo_bn: float = 1.0, hi_bn: float = 50.0, n: int = 12) -> 
     return uniq
 
 
+def _rho_participation_grid() -> list[float]:
+    """Participation rate ρ grid for cost surface (FORMULAS §C5 schedule)."""
+    return [0.05, 0.10, 0.15, 0.20, 0.25, 0.30]
+
+
 @router.get("/pretrade/cost-curve")
 def pretrade_cost_curve(
     conn: Annotated[Connection, Depends(db_conn)],
@@ -320,6 +325,123 @@ def pretrade_cost_curve(
             "points": points,
             "warn_notional_vnd": str(warn_n),
             "reject_notional_vnd": str(reject_n),
+        },
+        data_as_of=as_of_ts,
+        mode="REPLAY",
+        source="NEO",
+        quality="OK",
+    )
+
+
+@router.get("/pretrade/cost-surface")
+def pretrade_cost_surface(
+    conn: Annotated[Connection, Depends(db_conn)],
+    symbol: Annotated[str, Query(min_length=1)],
+    as_of: Annotated[str, Query()],
+    side: Annotated[str, Query()] = "BUY",
+    portfolio: Annotated[str, Query()] = "sim_default",
+) -> dict[str, Any]:
+    """FORMULAS §C3–§C5 — impact band + schedule over notional × participation (ρ) at as_of."""
+    from undercurrent.execution.impact import lot_round_quantity, schedule, sqrt_impact
+
+    as_of_ts = _parse_as_of(as_of)
+    if as_of_ts is None:
+        raise HTTPException(status_code=422, detail="as_of required")
+    sym = symbol.upper()
+    side_u: Literal["BUY", "SELL"] = "BUY" if side.upper() == "BUY" else "SELL"
+    session_d = as_of_ts.astimezone(HCM).date()
+    limits_p, _, _ = default_paths()
+    limits = load_limits(limits_p)
+    warn_n = Decimal(str(float(limits.order_notional_max_vnd.warn)))
+    reject_n = Decimal(str(float(limits.order_notional_max_vnd.reject)))
+    kappa = (float(limits.impact_kappa[0]), float(limits.impact_kappa[1]))
+    notionals = _log_notionals_vnd()
+    rhos = _rho_participation_grid()
+
+    adv_f = adv20_vnd(conn, symbol=sym, asof=session_d)
+    sig = sigma_d(conn, symbol=sym, asof=session_d)
+    feed_snap = load_session_feed_from_db(conn, session_d.isoformat(), as_of_ts, [sym])
+    last_r = feed_snap.last_recv_by_symbol.get(sym) if feed_snap else None
+    book = _book_from_db(conn, sym, as_of_ts, last_recv_ts=last_r)
+    empty: dict[str, Any] = {
+        "symbol": sym,
+        "side": side_u,
+        "as_of": as_of,
+        "mid": None,
+        "axes": {
+            "notional_vnd": [str(n) for n in notionals],
+            "rho": rhos,
+        },
+        "cells": [],
+        "warn_notional_vnd": str(warn_n),
+        "reject_notional_vnd": str(reject_n),
+    }
+    if book is None or not book.asks or not book.bids:
+        return wrap(
+            empty,
+            data_as_of=as_of_ts,
+            mode="REPLAY",
+            source="NEO",
+            quality="NO_DATA",
+        )
+    mid = (book.asks[0].px + book.bids[0].px) / Decimal(2)
+    spread_bps = (
+        float((book.asks[0].px - book.bids[0].px) / mid * Decimal(10000)) if mid > 0 else 0.0
+    )
+    p_ref = book.asks[0].px if side_u == "BUY" else book.bids[0].px
+    adv = Decimal(str(adv_f)) if adv_f is not None else Decimal(0)
+    adv_shares = float(adv / p_ref) if p_ref > 0 and adv > 0 else 0.0
+    sigma = float(sig) if sig is not None else 0.0
+    ev = build_ev_profile(
+        prior_session_slot_vols={},
+        n_prior_sessions=0,
+        adv20_shares=adv_shares,
+    )
+    start_slot = 0
+    cells: list[dict[str, Any]] = []
+    for rho in rhos:
+        for notional in notionals:
+            Q = lot_round_quantity(
+                side=side_u,
+                notional_vnd=notional,
+                quantity=None,
+                p_ref=p_ref,
+            )
+            if Q <= 0:
+                continue
+            imp = sqrt_impact(
+                Q=Q,
+                mid=mid,
+                spread_bps=spread_bps,
+                sigma_d=sigma,
+                adv20_shares=adv_shares,
+                kappa=kappa,
+                side=side_u,
+            )
+            sched = schedule(
+                Q=Q,
+                rho=rho,
+                ev=ev,
+                start_slot=start_slot,
+                adv20_shares=adv_shares,
+            )
+            cells.append(
+                {
+                    "notional_vnd": str(notional),
+                    "rho": rho,
+                    "Q": Q,
+                    "impact_bps_lo": imp.impact_bps[0],
+                    "impact_bps_hi": imp.impact_bps[1],
+                    "minutes": sched.minutes,
+                    "days": sched.days,
+                }
+            )
+    _ = portfolio
+    return wrap(
+        {
+            **empty,
+            "mid": str(mid),
+            "cells": cells,
         },
         data_as_of=as_of_ts,
         mode="REPLAY",

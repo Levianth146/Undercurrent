@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
@@ -16,6 +17,24 @@ from undercurrent.store import queries as q
 
 router = APIRouter(tags=["book"])
 _AT_RE = re.compile(r"^[0-2][0-9]:[0-5][0-9]$")
+_TERRAIN_LEVEL_OFFSETS = (-3, -2, -1, 1, 2, 3)
+
+
+def _terrain_qty_prices(row: dict[str, Any]) -> tuple[list[int], list[str | None]]:
+    """L3 visible qty and prices for level_offsets -3..-1 (bids) and +1..+3 (asks)."""
+    qty: list[int] = []
+    prices: list[str | None] = []
+    for level in (3, 2, 1):
+        qv = row.get(f"bid_qty_{level}")
+        px = row.get(f"bid_px_{level}")
+        qty.append(int(qv) if qv is not None else 0)
+        prices.append(str(int(px)) if px is not None else None)
+    for level in (1, 2, 3):
+        qv = row.get(f"ask_qty_{level}")
+        px = row.get(f"ask_px_{level}")
+        qty.append(int(qv) if qv is not None else 0)
+        prices.append(str(int(px)) if px is not None else None)
+    return qty, prices
 
 
 @router.get("/book/{session_date}")
@@ -180,6 +199,97 @@ def book_timeline(
         mode=resolved.mode,
         source="NEO",
         quality=resolved.quality,
+        run_id=resolved.run_id,
+        engine_config_hash=resolved.engine_config_hash,
+        stage_hint=resolved.stage_hint,
+        dq_flags=resolved.dq_flags,
+    )
+
+
+@router.get("/book/{session_date}/terrain")
+def book_terrain(
+    session_date: date,
+    conn: Annotated[Connection, Depends(db_conn)],
+    symbol: Annotated[str, Query(min_length=1)],
+    config_hash: str | None = None,
+) -> dict[str, Any]:
+    """Minute L3 depth grid from silver quote_snapshot (last snap per minute)."""
+    try:
+        resolved = resolve_run(conn, session_date=session_date, engine_config_hash=config_hash)
+    except DuplicateRunsError as exc:
+        raise_duplicate_http(exc)
+        raise
+    sym = symbol.upper()
+    empty = {
+        "symbol": sym,
+        "times": [],
+        "level_offsets": list(_TERRAIN_LEVEL_OFFSETS),
+        "qty": [],
+        "prices": [],
+        "markers": [],
+    }
+    result = conn.execution_options(stream_results=True).execute(
+        text(
+            """
+            SELECT DISTINCT ON (date_trunc('minute', exchange_ts))
+                   date_trunc('minute', exchange_ts) AS t,
+                   exchange_ts,
+                   bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+                   ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d AND symbol = :s
+            ORDER BY date_trunc('minute', exchange_ts), exchange_ts DESC
+            """
+        ),
+        {"d": session_date, "s": sym},
+    )
+    times: list[Any] = []
+    qty_grid: list[list[int]] = []
+    price_grid: list[list[str | None]] = []
+    batch = result.mappings().fetchmany(1000)
+    while batch:
+        for row in batch:
+            snap = dict(row)
+            times.append(snap["t"])
+            q_row, p_row = _terrain_qty_prices(snap)
+            qty_grid.append(q_row)
+            price_grid.append(p_row)
+        if len(batch) < 1000:
+            break
+        batch = result.mappings().fetchmany(1000)
+
+    quality: Literal["OK", "NO_DATA"] = "OK" if times else "NO_DATA"
+    markers: list[dict[str, Any]] = []
+    if times and resolved.engine_config_hash:
+        marker_rows = conn.execute(
+            text(
+                """
+                SELECT event_id, ts, kind, side, price, qty
+                FROM analytics.book_event
+                WHERE session_date = :d AND config_hash = :h AND symbol = :s
+                  AND kind IN ('PULL', 'WALL')
+                ORDER BY ts ASC
+                LIMIT 2000
+                """
+            ),
+            {"d": session_date, "h": resolved.engine_config_hash, "s": sym},
+        ).mappings().all()
+        markers = [dict(m) for m in marker_rows]
+
+    payload = {
+        **empty,
+        "times": times,
+        "qty": qty_grid,
+        "prices": price_grid,
+        "markers": markers,
+    }
+    last_ts = times[-1] if times else None
+    return wrap(
+        normalize_tree(payload),
+        data_as_of=last_ts,
+        mode=resolved.mode,
+        source="NEO",
+        quality=quality,
         run_id=resolved.run_id,
         engine_config_hash=resolved.engine_config_hash,
         stage_hint=resolved.stage_hint,

@@ -68,6 +68,8 @@ def web_base_url() -> Iterator[str]:
 
     env = os.environ.copy()
     env["UC_WEB_DIST"] = str(DIST)
+    # DEVNULL: capturing stdout without a reader fills the OS pipe under heavy
+    # e2e load (4 viewports) and deadlocks uvicorn mid-suite.
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -81,15 +83,14 @@ def web_base_url() -> Iterator[str]:
         ],
         cwd=ROOT,
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         text=True,
     )
     deadline = time.time() + 60
     while time.time() < deadline:
         if proc.poll() is not None:
-            out = proc.stdout.read() if proc.stdout else ""
-            pytest.fail(f"uvicorn exited early:\n{out}")
+            pytest.fail(f"uvicorn exited early (code={proc.returncode})")
         if _port_open(host, port):
             break
         time.sleep(0.25)

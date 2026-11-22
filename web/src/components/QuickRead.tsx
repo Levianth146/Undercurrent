@@ -17,6 +17,8 @@ export type QuickReadPayload =
   | null
   | undefined;
 
+export type QuickReadStat = { label: string; value: string };
+
 /** True if token is mostly numeric (mono); symbols stay UI sans. */
 function looksNumeric(s: string): boolean {
   return /[\d]/.test(s) && /[\d.,+\-–—%]|tr\b|tỷ\b|bps\b|min\b|phút\b/i.test(s);
@@ -59,53 +61,74 @@ function pick(
 export function QuickRead({
   lang,
   payload,
+  stats,
 }: {
   lang: Lang;
   payload: QuickReadPayload;
+  stats?: QuickReadStat[];
 }) {
-  if (!payload) return null;
+  if (!payload && !(stats && stats.length)) return null;
 
-  if (typeof payload === "string") {
+  const renderBody = () => {
     if (!payload) return null;
-    return (
-      <div className="uc-quick-read" data-testid="quick-read">
+    if (typeof payload === "string") {
+      if (!payload) return null;
+      return (
         <div className="uc-qr-line uc-qr-conclusion">
           <span className="uc-qr-label">{t(lang, "quickRead.conclusion")}</span>
           <span className="uc-qr-body">{renderQuickParts(payload)}</span>
         </div>
-      </div>
+      );
+    }
+
+    const conclusion =
+      pick(payload, lang, ["conclusion_en", "conclusion_vi"]) ||
+      (lang === "en" ? payload.en || payload.vi : payload.vi || payload.en) ||
+      "";
+    const evidence = pick(payload, lang, ["evidence_en", "evidence_vi"]);
+    let caveat = pick(payload, lang, ["caveat_en", "caveat_vi"]);
+    caveat = caveat.replace(/^(Lưu ý|Note):\s*/i, "").trim();
+
+    if (!conclusion && !evidence && !caveat) return null;
+
+    return (
+      <>
+        {conclusion ? (
+          <div className="uc-qr-line uc-qr-conclusion">
+            <span className="uc-qr-label">{t(lang, "quickRead.conclusion")}</span>
+            <span className="uc-qr-body">{renderQuickParts(conclusion)}</span>
+          </div>
+        ) : null}
+        {evidence ? (
+          <div className="uc-qr-line uc-qr-evidence">
+            <span className="uc-qr-label">{t(lang, "quickRead.evidence")}</span>
+            <span className="uc-qr-body">{renderQuickParts(evidence)}</span>
+          </div>
+        ) : null}
+        {caveat ? (
+          <div className="uc-qr-line uc-qr-note">
+            <span className="uc-qr-warn-tag">{t(lang, "quickRead.note")}</span>
+            <span className="uc-caveat">{renderQuickParts(caveat)}</span>
+          </div>
+        ) : null}
+      </>
     );
-  }
+  };
 
-  const conclusion =
-    pick(payload, lang, ["conclusion_en", "conclusion_vi"]) ||
-    (lang === "en" ? payload.en || payload.vi : payload.vi || payload.en) ||
-    "";
-  const evidence = pick(payload, lang, ["evidence_en", "evidence_vi"]);
-  let caveat = pick(payload, lang, ["caveat_en", "caveat_vi"]);
-  // Strip legacy "Lưu ý:" / "Note:" prefix from caveat
-  caveat = caveat.replace(/^(Lưu ý|Note):\s*/i, "").trim();
-
-  if (!conclusion && !evidence && !caveat) return null;
+  const body = renderBody();
+  if (!body && !(stats && stats.length)) return null;
 
   return (
     <div className="uc-quick-read" data-testid="quick-read">
-      {conclusion ? (
-        <div className="uc-qr-line uc-qr-conclusion">
-          <span className="uc-qr-label">{t(lang, "quickRead.conclusion")}</span>
-          <span className="uc-qr-body">{renderQuickParts(conclusion)}</span>
-        </div>
-      ) : null}
-      {evidence ? (
-        <div className="uc-qr-line uc-qr-evidence">
-          <span className="uc-qr-label">{t(lang, "quickRead.evidence")}</span>
-          <span className="uc-qr-body">{renderQuickParts(evidence)}</span>
-        </div>
-      ) : null}
-      {caveat ? (
-        <div className="uc-qr-line uc-qr-note">
-          <span className="uc-qr-warn-tag">{t(lang, "quickRead.note")}</span>
-          <span className="uc-caveat">{renderQuickParts(caveat)}</span>
+      <div className="uc-quick-read-main">{body}</div>
+      {stats && stats.length ? (
+        <div className="uc-quick-read-stats" data-testid="quick-read-stats">
+          {stats.map((s) => (
+            <div key={s.label} className="uc-qr-stat">
+              <span className="uc-qr-stat-label">{s.label}</span>
+              <span className="uc-qr-stat-value">{s.value}</span>
+            </div>
+          ))}
         </div>
       ) : null}
     </div>

@@ -282,6 +282,15 @@ export function PortfolioPanel({
   );
 
   const cash = d?.cash_vnd ?? d?.cash;
+  const weightBars = holdings
+    .filter((h) => h.symbol && h.weight != null)
+    .slice(0, 8)
+    .map((h) => ({
+      symbol: String(h.symbol),
+      weight: Number(h.weight),
+      text: formatPct(Number(h.weight) * 100, lang, { asFraction: false, digits: 1 }),
+    }));
+  const holdingsH = Math.max(160, Math.min(24 + 22 * Math.max(holdings.length, 6) + 4, 280));
 
   return (
     <div className="uc-panel-stack" data-testid="portfolio-panel">
@@ -314,29 +323,64 @@ export function PortfolioPanel({
           {t(lang, "portfolio.weightLimits")}
         </span>
       </div>
+      {/* Top: holdings | weight bars with limits */}
       <div
-        className="ag-theme-uc"
-        style={{ flex: "0 0 auto", height: Math.min(24 + 22 * Math.max(holdings.length, 1) + 4, 160) }}
-        data-testid="portfolio-holdings"
+        className="uc-chart-row"
+        style={{ flex: "0 0 auto", minHeight: holdingsH, height: "auto" }}
+        data-testid="portfolio-top-row"
       >
-        <AgGridReact<Holding>
-          theme={theme}
-          rowData={holdings}
-          columnDefs={cols}
-          defaultColDef={gridDefaultColDef}
-          localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
-          suppressHorizontalScroll={false}
-          onFirstDataRendered={(e) => {
-            e.api.autoSizeColumns(["weight", "symbol", "unsettled_qty"], false);
+        <div
+          className="ag-theme-uc"
+          style={{ flex: "1 1 60%", minWidth: 0, height: holdingsH }}
+          data-testid="portfolio-holdings"
+          data-uc-grid-min
+        >
+          <AgGridReact<Holding>
+            theme={theme}
+            rowData={holdings}
+            columnDefs={cols}
+            defaultColDef={gridDefaultColDef}
+            localeText={gridLocaleText(lang)}
+            headerHeight={24}
+            rowHeight={22}
+            suppressHorizontalScroll={false}
+            onFirstDataRendered={(e) => {
+              e.api.autoSizeColumns(["weight", "symbol", "unsettled_qty"], false);
+            }}
+          />
+        </div>
+        <div
+          style={{
+            flex: "1 1 40%",
+            minWidth: 180,
+            border: "1px solid var(--grid)",
+            background: "var(--panel)",
+            padding: "8px 10px",
+            overflow: "auto",
           }}
-        />
+          data-testid="portfolio-weight-bars"
+        >
+          <strong style={{ fontFamily: "var(--font-ui)", fontSize: 12 }}>
+            {t(lang, "portfolio.weight")} · {t(lang, "portfolio.weightLimits")}
+          </strong>
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+            {weightBars.length === 0 ? (
+              <span style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</span>
+            ) : (
+              weightBars.map((w) => (
+                <div key={w.symbol} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ width: 48, fontFamily: "var(--font-ui)" }}>{w.symbol}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <WeightBar weight={w.weight} warn={warn} reject={reject} text={w.text} />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </div>
-      <div
-        className="uc-panel-grow"
-        style={{ display: "flex", gap: 8, flex: "1 1 220px", minHeight: 0 }}
-      >
+      {/* NAV | weight history */}
+      <div className="uc-chart-row" style={{ flex: "1 1 260px", minHeight: 260 }}>
         <div className="uc-chart-host">
           <ChartFrame
             lang={lang}
@@ -356,12 +400,17 @@ export function PortfolioPanel({
           />
         </div>
       </div>
-      <div style={{ display: "flex", gap: 8, flex: "0 1 28%", minHeight: 120 }}>
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+      {/* P&L | cash ledger */}
+      <div
+        className="uc-chart-row"
+        style={{ flex: "0 0 auto", minHeight: 160, height: "auto" }}
+        data-testid="portfolio-pnl-ledger"
+      >
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 160 }}>
           <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
             {t(lang, "portfolio.dailyPnl")}
           </strong>
-          <div className="ag-theme-uc" style={{ flex: 1, minHeight: 80 }}>
+          <div className="ag-theme-uc" style={{ flex: 1, minHeight: 160 }} data-uc-grid-min>
             <AgGridReact
               theme={theme}
               rowData={a?.latest_pnl || []}
@@ -374,11 +423,11 @@ export function PortfolioPanel({
             />
           </div>
         </div>
-        <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0 }}>
+        <div style={{ flex: 1.2, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 160 }}>
           <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
             {t(lang, "portfolio.cashLedger")}
           </strong>
-          <div className="ag-theme-uc" style={{ flex: 1, minHeight: 80 }}>
+          <div className="ag-theme-uc" style={{ flex: 1, minHeight: 160 }} data-uc-grid-min>
             <AgGridReact
               theme={theme}
               rowData={(a?.cash_ledger || []).slice(-40)}
@@ -397,7 +446,11 @@ export function PortfolioPanel({
           <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
             {t(lang, "portfolio.settlementCal")}
           </strong>
-          <div className="ag-theme-uc" style={{ height: Math.min(24 + 22 * cal.length + 4, 100) }}>
+          <div
+            className="ag-theme-uc"
+            style={{ height: Math.max(160, Math.min(24 + 22 * cal.length + 4, 200)) }}
+            data-uc-grid-min
+          >
             <AgGridReact<SettleLot>
               theme={theme}
               rowData={cal}
@@ -410,7 +463,9 @@ export function PortfolioPanel({
           </div>
         </>
       ) : (
-        <div className="uc-empty-one-line">{t(lang, "portfolio.settlementCal")}: {t(lang, "state.noData")}</div>
+        <div className="uc-empty-one-line">
+          {t(lang, "portfolio.settlementCal")}: {t(lang, "state.noData")}
+        </div>
       )}
     </div>
   );

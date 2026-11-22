@@ -8,11 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
-
-VIEWPORTS = [
-    {"width": 1440, "height": 900, "tag": "1440"},
-    {"width": 1920, "height": 1080, "tag": "1920"},
-]
+from tests.e2e.web.viewports import VIEWPORTS
 
 
 @pytest.mark.e2e_web
@@ -25,7 +21,7 @@ def test_blotter_and_dq_screenshots(web_base_url: str, screenshot_dir: Path) -> 
             page = browser.new_page(
                 viewport={"width": vp["width"], "height": vp["height"]}
             )
-            page.goto(web_base_url, wait_until="networkidle")
+            page.goto(web_base_url, wait_until="load", timeout=60_000)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")
@@ -102,7 +98,7 @@ def test_blotter_and_dq_screenshots(web_base_url: str, screenshot_dir: Path) -> 
             page.close()
         browser.close()
 
-    assert len(paths) == 4
+    assert len(paths) == len(VIEWPORTS) * 2
     for p in paths:
         assert Path(p).is_file() and Path(p).stat().st_size > 1000, p
     print("SCREENSHOTS:")

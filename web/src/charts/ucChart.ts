@@ -128,18 +128,39 @@ export function monoTooltip(colors: ChartColors) {
   };
 }
 
+function zoomToken(name: string, fallback: string): string {
+  if (typeof window === "undefined") return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
+/** Slider dataZoom — fill/border/handle from CSS tokens (visible in classic + desk). */
 export function timeDataZoom() {
+  const border = zoomToken("--zoom-border", "#5d6670");
+  const fill = zoomToken("--zoom-fill", "rgba(31,95,153,0.28)");
+  const handle = zoomToken("--zoom-handle", "#1f5f99");
+  const text = zoomToken("--zoom-text", "#5d6670");
   return [
     { type: "inside" as const, xAxisIndex: 0, filterMode: "none" as const },
     {
       type: "slider" as const,
       xAxisIndex: 0,
-      height: 18,
+      height: 20,
       bottom: 4,
-      borderColor: "var(--grid)",
-      fillerColor: "rgba(31,95,153,0.15)",
-      handleStyle: { color: "var(--accent)" },
-      textStyle: { color: "var(--muted)", fontSize: 10 },
+      showDetail: true,
+      borderColor: border,
+      fillerColor: fill,
+      backgroundColor: "transparent",
+      handleStyle: { color: handle, borderColor: border, borderWidth: 1 },
+      moveHandleStyle: { color: handle },
+      dataBackground: {
+        lineStyle: { color: border, width: 1 },
+        areaStyle: { color: fill },
+      },
+      selectedDataBackground: {
+        lineStyle: { color: handle, width: 1 },
+        areaStyle: { color: fill },
+      },
+      textStyle: { color: text, fontSize: 10 },
     },
   ];
 }

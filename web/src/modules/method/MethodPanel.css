@@ -1,0 +1,138 @@
+.method-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--grid);
+}
+
+.method-toc {
+  flex: 0 0 200px;
+  padding: 10px 8px 12px 12px;
+  border-right: 1px solid var(--grid);
+  background: var(--panel);
+  overflow: auto;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  max-height: 100%;
+}
+
+.method-toc-label {
+  margin: 0 0 8px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.method-toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.method-toc li {
+  margin: 0 0 4px;
+}
+
+.method-toc a {
+  display: block;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.method-toc a:hover {
+  color: var(--accent);
+}
+
+.method-body {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 16px 24px;
+  overflow: auto;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.method-body h2 {
+  margin: 20px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  scroll-margin-top: 8px;
+}
+
+.method-body h2:first-child {
+  margin-top: 0;
+}
+
+.method-body h1 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.method-body p {
+  margin: 0 0 10px;
+  color: var(--text);
+}
+
+.method-body ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.method-body li {
+  margin-bottom: 4px;
+}
+
+.method-body pre {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--grid);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-x: auto;
+}
+
+.method-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 12px;
+  font-size: 11px;
+}
+
+.method-body th,
+.method-body td {
+  border: 1px solid var(--grid);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.method-body th {
+  background: var(--panel);
+  font-weight: 600;
+}
+
+.method-body em {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.method-body code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: var(--bg);
+  padding: 0 3px;
+  border: 1px solid var(--grid);
+}
+
+.method-body .katex {
+  font-size: 1em;
+}

@@ -158,6 +158,40 @@ export function AlertsFeed({
         flex: 0,
         valueFormatter: (p) => severityLabel(lang, p.value as string),
       },
+      {
+        field: "value",
+        headerName: t(lang, "col.value"),
+        width: 88,
+        minWidth: 72,
+        flex: 0,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueFormatter: (p) => {
+          if (p.value == null || p.value === "") return "—";
+          const n = Number(p.value);
+          if (!Number.isFinite(n)) return String(p.value);
+          return n.toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+            maximumFractionDigits: 2,
+          });
+        },
+      },
+      {
+        field: "threshold",
+        headerName: t(lang, "col.threshold"),
+        width: 88,
+        minWidth: 72,
+        flex: 0,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        valueFormatter: (p) => {
+          if (p.value == null || p.value === "") return "—";
+          const n = Number(p.value);
+          if (!Number.isFinite(n)) return String(p.value);
+          return n.toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+            maximumFractionDigits: 2,
+          });
+        },
+      },
     ],
     [lang],
   );
@@ -203,7 +237,10 @@ export function AlertsFeed({
             suppressHorizontalScroll={false}
             onFirstDataRendered={(e) => {
               // Size to header text (not cell "OK") so Loại / severity stay readable
-              e.api.autoSizeColumns(["class", "severity", "module", "symbol"], false);
+              e.api.autoSizeColumns(
+                ["class", "severity", "module", "symbol", "value", "threshold"],
+                false,
+              );
             }}
           />
         </div>

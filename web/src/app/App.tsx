@@ -164,9 +164,12 @@ export function App() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div
+      className="uc-app-shell"
+      style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}
+    >
       <MenuBar lang={lang} theme={theme} onLang={onLang} onTheme={onTheme} onRefresh={onRefresh} />
-      <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+      <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
         <ModuleTree
           lang={lang}
           active={active}
@@ -174,10 +177,11 @@ export function App() {
           date={eff.date}
           refreshKey={refreshKey}
         />
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
           <div
             style={{
               height: 22,
+              flex: "0 0 auto",
               padding: "0 8px",
               display: "flex",
               alignItems: "center",

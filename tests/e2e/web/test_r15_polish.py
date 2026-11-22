@@ -8,12 +8,9 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.viewports import VIEWPORTS
 
 SHOT_MODULES = ["overview", "foreign", "book", "dq", "blotter"]
-VIEWPORTS = [
-    {"width": 1440, "height": 900, "tag": "1440"},
-    {"width": 1920, "height": 1080, "tag": "1920"},
-]
 
 
 _AG_GRID_WIDTH_JS = """(ids) => {
@@ -129,7 +126,7 @@ def test_r15_grids_ticks_screenshots(web_base_url: str, screenshot_dir: Path) ->
             page = browser.new_page(
                 viewport={"width": vp["width"], "height": vp["height"]}
             )
-            page.goto(web_base_url, wait_until="networkidle")
+            page.goto(web_base_url, wait_until="load", timeout=60_000)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")

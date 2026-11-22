@@ -19,11 +19,6 @@ MODULES_WITH_CHARTS = [
     "portfolio",
 ]
 
-VIEWPORTS = [
-    {"width": 1440, "height": 900, "tag": "1440"},
-    {"width": 1920, "height": 1080, "tag": "1920"},
-]
-
 
 _CHART_TEXT_AUDIT_JS = """() => {
   const out = [];
@@ -252,7 +247,7 @@ def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="networkidle")
+        page.goto(web_base_url, wait_until="load", timeout=60_000)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
         page.get_by_test_id("theme-select").select_option("classic")
         page.get_by_test_id("lang-select").select_option("vi")

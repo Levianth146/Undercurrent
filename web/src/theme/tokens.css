@@ -10,6 +10,11 @@
   --down: #d0524b;
   --warn: #c9a227;
   --stale: #8c7bb8;
+  /* dataZoom slider — contrast ≥ 3:1 vs panel in both themes */
+  --zoom-border: #5d6670;
+  --zoom-fill: rgba(31, 95, 153, 0.28);
+  --zoom-handle: #1f5f99;
+  --zoom-text: #5d6670;
   --font-ui: "IBM Plex Sans", "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
@@ -26,6 +31,10 @@
   --down: #d0524b;
   --warn: #c9a227;
   --stale: #8c7bb8;
+  --zoom-border: #8a939c;
+  --zoom-fill: rgba(76, 141, 203, 0.35);
+  --zoom-handle: #4c8dcb;
+  --zoom-text: #8a939c;
 }
 
 * {

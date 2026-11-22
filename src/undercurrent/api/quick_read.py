@@ -30,10 +30,34 @@ _CLASS_EN = {
 _WARN_VI = {
     "ADV_SHARE": "tỷ trọng ADV",
     "LIMIT": "giới hạn",
+    "ORDER_NOTIONAL_MAX": "vượt trần giá trị lệnh",
+    "PARTICIPATION_ADV": "vượt tỷ lệ ADV",
+    "POST_TRADE_WEIGHT": "tỷ trọng sau giao dịch",
+    "POST_TRADE_HHI": "HHI sau giao dịch",
+    "POST_TRADE_TOP3": "top-3 sau giao dịch",
+    "LIQUIDITY_DAYS": "ngày thanh khoản",
+    "BAND": "vượt dải giá",
+    "LOT": "lô không hợp lệ",
+    "CASH": "thiếu tiền mặt",
+    "SELLABLE": "thiếu KL bán được",
+    "DATA_QUALITY": "chất lượng dữ liệu",
+    "RESTRICTED": "mã hạn chế",
 }
 _WARN_EN = {
     "ADV_SHARE": "ADV share",
     "LIMIT": "limit",
+    "ORDER_NOTIONAL_MAX": "order notional above cap",
+    "PARTICIPATION_ADV": "ADV participation",
+    "POST_TRADE_WEIGHT": "post-trade weight",
+    "POST_TRADE_HHI": "post-trade HHI",
+    "POST_TRADE_TOP3": "post-trade top-3",
+    "LIQUIDITY_DAYS": "liquidity days",
+    "BAND": "band breach",
+    "LOT": "invalid lot",
+    "CASH": "insufficient cash",
+    "SELLABLE": "insufficient sellable qty",
+    "DATA_QUALITY": "data quality",
+    "RESTRICTED": "restricted symbol",
 }
 
 
@@ -414,29 +438,85 @@ def _humanize_warn(code: str) -> tuple[str, str]:
     return vi, en
 
 
+def _check_phrase(check: Mapping[str, Any]) -> tuple[str, str]:
+    """Translated check name with measured vs threshold — never raw codes alone."""
+    name = str(check.get("name") or check.get("code") or check.get("id") or "")
+    label_vi, label_en = _humanize_warn(name)
+    measured = check.get("measured")
+    threshold = check.get("threshold")
+
+    def _fmt(v: Any, *, vi: bool) -> str:
+        if v is None:
+            return ""
+        if isinstance(v, Mapping):
+            # warn/reject pair — prefer warn for display
+            w = v.get("warn")
+            r = v.get("reject")
+            if w is not None and r is not None:
+                try:
+                    wf, rf = float(w), float(r)
+                    if abs(wf) <= 1.5 and abs(rf) <= 1.5:
+                        return (
+                            f"{_f(wf * 100, 1, vi=vi)}%/{_f(rf * 100, 1, vi=vi)}%"
+                            if vi
+                            else f"{wf * 100:.1f}%/{rf * 100:.1f}%"
+                        )
+                    if abs(wf) >= 1e9:
+                        return f"{_compact_vnd(wf, vi=vi)}/{_compact_vnd(rf, vi=vi)}"
+                except (TypeError, ValueError):
+                    pass
+            return str(w if w is not None else r)
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return str(v)
+        if abs(f) <= 1.5 and name.upper().startswith("POST_TRADE"):
+            return f"{_f(f * 100, 1, vi=vi)}%" if vi else f"{f * 100:.1f}%"
+        if abs(f) >= 1e9:
+            return _compact_vnd(f, vi=vi)
+        return _f(f, 1, vi=vi) if vi else f"{f:.1f}"
+
+    m_vi, m_en = _fmt(measured, vi=True), _fmt(measured, vi=False)
+    t_vi, t_en = _fmt(threshold, vi=True), _fmt(threshold, vi=False)
+    if m_vi and t_vi:
+        vi = f"{label_vi} {_mono(m_vi)} > {_mono(t_vi)}"
+        en = f"{label_en} {_mono(m_en)} > {_mono(t_en)}"
+        return vi, en
+    if m_vi:
+        return f"{label_vi} {_mono(m_vi)}", f"{label_en} {_mono(m_en)}"
+    return label_vi, label_en
+
+
 def pretrade_quick_read(result: Mapping[str, Any]) -> dict[str, str]:
     """Visible book share, minutes, warnings."""
     pct = result.get("pct_vis")
     try:
-        pct_disp = f"{float(pct) * 100:.1f}" if pct is not None and float(pct) <= 1 else _f(pct, 1)
+        pct_disp = (
+            _f(float(pct) * 100, 1, vi=True)
+            if pct is not None and float(pct) <= 1
+            else _f(pct, 1, vi=True)
+        )
+        pct_disp_en = (
+            f"{float(pct) * 100:.1f}" if pct is not None and float(pct) <= 1 else _f(pct, 1)
+        )
     except (TypeError, ValueError):
-        pct_disp = "—"
+        pct_disp = pct_disp_en = "—"
     minutes = result.get("minutes")
     days = result.get("days")
     overall = str(result.get("overall") or "—")
     checks = result.get("checks") or []
-    warn_codes = [
-        str(c.get("name") or c.get("code") or c.get("id") or "")
+    warn_checks = [
+        c
         for c in checks
-        if str(c.get("severity") or c.get("status") or "").upper() in {"WARN", "REJECT"}
+        if isinstance(c, Mapping)
+        and str(c.get("severity") or c.get("status") or "").upper() in {"WARN", "REJECT"}
     ]
-    warn_codes = [w for w in warn_codes if w]
 
     conclusion_vi = (
         f"**Lệnh chiếm {_mono(pct_disp)}% sổ hiển thị; cổng tổng thể {_mono(overall)}.**"
     )
     conclusion_en = (
-        f"**Order is {_mono(pct_disp)}% of visible book; overall gate {_mono(overall)}.**"
+        f"**Order is {_mono(pct_disp_en)}% of visible book; overall gate {_mono(overall)}.**"
     )
 
     time_vi = (
@@ -453,11 +533,10 @@ def pretrade_quick_read(result: Mapping[str, Any]) -> dict[str, str]:
     evidence_en = f"Remainder expected to fill in {time_en}."
 
     cav_vi = cav_en = ""
-    if warn_codes:
-        labels_vi = [_humanize_warn(w)[0] for w in warn_codes]
-        labels_en = [_humanize_warn(w)[1] for w in warn_codes]
-        cav_vi = "; ".join(labels_vi) + "."
-        cav_en = "; ".join(labels_en) + "."
+    if warn_checks:
+        phrases = [_check_phrase(c) for c in warn_checks]
+        cav_vi = "; ".join(p[0] for p in phrases) + "."
+        cav_en = "; ".join(p[1] for p in phrases) + "."
 
     return _pack(
         conclusion_vi=conclusion_vi,

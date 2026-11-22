@@ -43,7 +43,7 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="networkidle")
+        page.goto(web_base_url, wait_until="load", timeout=60_000)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
         page.get_by_test_id("theme-select").select_option("classic")
         page.get_by_test_id("lang-select").select_option("vi")

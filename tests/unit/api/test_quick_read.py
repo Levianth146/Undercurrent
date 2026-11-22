@@ -158,7 +158,7 @@ def test_pretrade_visible_share_and_warnings() -> None:
     }
     out = pretrade_quick_read(result)
     _assert_structured(out)
-    assert "⟨35.0⟩" in out["conclusion_vi"] or "35.0" in out["conclusion_vi"]
+    assert "⟨35,0⟩" in out["conclusion_vi"] or "⟨35.0⟩" in out["conclusion_vi"]
     assert "12" in out["evidence_vi"] and "phút" in out["evidence_vi"]
     assert "Cảnh báo" not in out["caveat_vi"]
     assert "Warnings" not in out["caveat_en"]

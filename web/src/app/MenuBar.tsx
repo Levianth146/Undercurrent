@@ -20,6 +20,7 @@ export function MenuBar({
     <header
       style={{
         height: 24,
+        flex: "0 0 24px",
         display: "flex",
         alignItems: "center",
         gap: 12,

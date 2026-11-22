@@ -45,6 +45,50 @@ async def test_pretrade_cost_curve_shape(api_client) -> None:
 
 
 @pytest.mark.asyncio
+async def test_pretrade_cost_surface_shape(api_client) -> None:
+    params = {
+        "symbol": "VIC",
+        "side": "BUY",
+        "as_of": "2026-11-19T10:30:00+07:00",
+    }
+    curve = await api_client.get("/v1/pretrade/cost-curve", params={**params, "rho": "0.10"})
+    assert curve.status_code == 200, curve.text
+    curve_pts = (curve.json().get("data") or {}).get("points") or []
+    if not curve_pts:
+        pytest.skip("no L3 book for VIC at fixture as_of")
+
+    r = await api_client.get("/v1/pretrade/cost-surface", params=params)
+    assert r.status_code == 200, r.text
+    data = r.json().get("data") or {}
+    assert data.get("axes", {}).get("rho") == [0.05, 0.10, 0.15, 0.20, 0.25, 0.30]
+    cells = data.get("cells") or []
+    assert cells, "expected non-empty cells when cost-curve has points"
+    assert "rho" in cells[0]
+    assert "impact_bps_lo" in cells[0]
+    assert len({c["rho"] for c in cells}) >= 2
+
+
+@pytest.mark.asyncio
+async def test_book_terrain_shape(api_client) -> None:
+    r = await api_client.get(
+        "/v1/book/2026-11-19/terrain",
+        params={"symbol": "VIC"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    if body.get("quality") == "NO_DATA":
+        pytest.skip("no quote snapshots for VIC on fixture day")
+    data = body.get("data") or {}
+    assert data.get("level_offsets") == [-3, -2, -1, 1, 2, 3]
+    times = data.get("times") or []
+    qty = data.get("qty") or []
+    assert times and qty
+    assert len(qty) == len(times)
+    assert len(qty[0]) == 6
+    assert isinstance(data.get("markers"), list)
+
+
+@pytest.mark.asyncio
 async def test_dq_trend_and_per_symbol(api_client) -> None:
     tr = await api_client.get("/v1/dq/trend")
     assert tr.status_code == 200, tr.text

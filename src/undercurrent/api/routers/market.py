@@ -322,9 +322,118 @@ def market_strip(
         "declines": vn.get("declines"),
         "unchanged": vn.get("unchanged"),
     }
+
+    # Session tiles — matched value, foreign net, VN30F OI, phase (fill strip dead space)
+    extras_params: dict[str, Any] = {"d": session_date}
+    extras_at = ""
+    if at_ts is not None:
+        extras_params["at"] = at_ts
+        extras_at = "AND exchange_ts <= CAST(:at AS timestamptz)"
+
+    matched_row = conn.execute(
+        text(
+            f"""
+            SELECT COALESCE(SUM(cum_val), 0) AS total_matched_vnd
+            FROM (
+              SELECT DISTINCT ON (symbol) cum_val
+              FROM mkt.quote_snapshot
+              WHERE session_date = :d
+                {extras_at}
+                AND symbol ~ '^[A-Z]{{3}}$'
+                AND cum_val IS NOT NULL
+              ORDER BY symbol, exchange_ts DESC
+            ) t
+            """
+        ),
+        extras_params,
+    ).mappings().first()
+    total_matched = matched_row["total_matched_vnd"] if matched_row else None
+
+    foreign_params: dict[str, Any] = {"d": session_date}
+    foreign_at = ""
+    if at_ts is not None:
+        foreign_params["at"] = at_ts
+        foreign_at = "AND bar_end <= CAST(:at AS timestamptz)"
+    # One config_hash only — avoid double-counting multi-run sessions
+    foreign_row = conn.execute(
+        text(
+            f"""
+            WITH cfg AS (
+              SELECT config_hash
+              FROM analytics.bar
+              WHERE session_date = :d AND bar_sec = 60
+              ORDER BY bar_end DESC
+              LIMIT 1
+            )
+            SELECT COALESCE(SUM(COALESCE(f_buy_val, 0) - COALESCE(f_sell_val, 0)), 0)
+              AS foreign_net_vnd
+            FROM analytics.bar
+            WHERE session_date = :d AND bar_sec = 60
+              AND config_hash = (SELECT config_hash FROM cfg)
+              AND symbol !~ '^41'
+              AND symbol NOT IN ('VNINDEX', 'VN30', 'VN30F1M')
+              {foreign_at}
+            """
+        ),
+        foreign_params,
+    ).mappings().first()
+    foreign_net = foreign_row["foreign_net_vnd"] if foreign_row else None
+
+    oi_val: int | None = None
+    if front:
+        oi_params: dict[str, Any] = {"d": session_date, "s": front}
+        oi_extra = ""
+        if at_ts is not None:
+            oi_params["at"] = at_ts
+            oi_extra = "AND exchange_ts <= CAST(:at AS timestamptz)"
+        oi_row = conn.execute(
+            text(
+                f"""
+                SELECT open_interest
+                FROM deriv.future_snapshot
+                WHERE session_date = :d AND symbol = :s AND open_interest IS NOT NULL
+                  {oi_extra}
+                ORDER BY exchange_ts DESC
+                LIMIT 1
+                """
+            ),
+            oi_params,
+        ).mappings().first()
+        if oi_row and oi_row.get("open_interest") is not None:
+            oi_val = int(oi_row["open_interest"])
+
+    phase_row = conn.execute(
+        text(
+            f"""
+            SELECT phase
+            FROM mkt.quote_snapshot
+            WHERE session_date = :d
+              {extras_at}
+            ORDER BY exchange_ts DESC
+            LIMIT 1
+            """
+        ),
+        extras_params,
+    ).mappings().first()
+    session_phase = phase_row["phase"] if phase_row else None
+
+    session_tiles = {
+        "total_matched_vnd": str(total_matched) if total_matched is not None else None,
+        "foreign_net_vnd": str(foreign_net) if foreign_net is not None else None,
+        "vn30f_oi": oi_val,
+        "session_phase": session_phase,
+    }
+
     quality: str = "OK" if any(c.get("last") is not None for c in chips) else "NO_DATA"
     return wrap(
-        normalize_tree({"as_of_slot": at, "chips": chips, "breadth": breadth}),
+        normalize_tree(
+            {
+                "as_of_slot": at,
+                "chips": chips,
+                "breadth": breadth,
+                "session_tiles": session_tiles,
+            }
+        ),
         data_as_of=last_ts,
         mode="REPLAY",
         source="NEO",

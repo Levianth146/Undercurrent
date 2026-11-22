@@ -44,10 +44,13 @@ export function PretradeResults({
   lang,
   result,
   onSubmit,
+  section = "all",
 }: {
   lang: Lang;
   result: PretradeOut;
   onSubmit: () => void;
+  /** left = summary+walk+submit; right = checks; all = legacy stacked */
+  section?: "all" | "left" | "right";
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   // API pct_vis is a fraction (0–1); display ×100
@@ -156,67 +159,95 @@ export function PretradeResults({
     [lang],
   );
 
+  const showLeft = section === "all" || section === "left";
+  const showRight = section === "all" || section === "right";
+
+  const testId =
+    section === "left"
+      ? "pretrade-results-left"
+      : section === "right"
+        ? "pretrade-results-right"
+        : "pretrade-results";
+
   return (
-    <div style={{ padding: 8, flex: 1, overflow: "auto" }} data-testid="pretrade-results">
-      <div style={{ marginBottom: 8 }}>
-        <strong>{t(lang, "pretrade.summary")}</strong>
-        <MetricTip lang={lang} tipKey="tip.impact" />
-        <div style={{ fontFamily: "var(--font-mono)", marginTop: 4 }}>
-          {severityLabel(lang, result.overall)} · Q {formatQty(result.Q, lang)} · Q_vis{" "}
-          {formatQty(result.Q_vis, lang)}
-          {qVisPct != null
-            ? ` (${formatPct(qVisPct, lang, { asFraction: false, digits: 2 })})`
-            : ""}{" "}
-          · {t(lang, "pretrade.impact")} [{formatBps(result.impact_bps?.[0])},{" "}
-          {formatBps(result.impact_bps?.[1])}] · {t(lang, "pretrade.cost")}{" "}
-          {formatVnd(result.cost_vnd?.[0], lang)}–{formatVnd(result.cost_vnd?.[1], lang)} ·{" "}
-          {t(lang, "pretrade.minutes")} {result.minutes ?? "—"} · {t(lang, "pretrade.days")}{" "}
-          {result.days != null ? Number(result.days).toFixed(2) : "—"}
-        </div>
-      </div>
-      <strong>{t(lang, "pretrade.walk")}</strong>
-      <div className="ag-theme-uc" style={{ height: 140, marginTop: 4 }} data-testid="pretrade-walk">
-        <AgGridReact
-          theme={theme}
-          rowData={walkRows}
-          columnDefs={walkCols}
-          defaultColDef={gridDefaultColDef}
-          localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
-        />
-      </div>
-      <strong style={{ display: "block", marginTop: 8 }}>{t(lang, "pretrade.checks")}</strong>
-      <div
-        className="ag-theme-uc"
-        style={{
-          // Auto-height: show every gate row (incl. portfolio POST_TRADE_* / LIQUIDITY_DAYS)
-          height: Math.max(120, 24 + 22 * Math.max(checkRows.length, 1) + 4),
-          marginTop: 4,
-        }}
-        data-testid="pretrade-checks"
-      >
-        <AgGridReact
-          theme={theme}
-          rowData={checkRows}
-          columnDefs={checkCols}
-          defaultColDef={gridDefaultColDef}
-          localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
-          domLayout="normal"
-        />
-      </div>
-      <button
-        type="button"
-        className="primary"
-        disabled={!canSimSubmit(result.overall)}
-        onClick={onSubmit}
-        style={{ marginTop: 8 }}
-        data-testid="pretrade-submit"
-      >
-        {t(lang, "pretrade.submit")}
-      </button>
+    <div style={{ padding: 8, flex: 1, overflow: "auto" }} data-testid={testId}>
+      {showLeft ? (
+        <>
+          <div style={{ marginBottom: 8 }}>
+            <strong>{t(lang, "pretrade.summary")}</strong>
+            <MetricTip lang={lang} tipKey="tip.impact" />
+            <div style={{ fontFamily: "var(--font-mono)", marginTop: 4 }}>
+              {severityLabel(lang, result.overall)} · Q {formatQty(result.Q, lang)} · Q_vis{" "}
+              {formatQty(result.Q_vis, lang)}
+              {qVisPct != null
+                ? ` ${formatPct(qVisPct, lang, { asFraction: false, digits: 2 })}`
+                : ""}{" "}
+              · {t(lang, "pretrade.impact")} [{formatBps(result.impact_bps?.[0])},{" "}
+              {formatBps(result.impact_bps?.[1])}] · {t(lang, "pretrade.cost")}{" "}
+              {formatVnd(result.cost_vnd?.[0], lang)}–{formatVnd(result.cost_vnd?.[1], lang)} ·{" "}
+              {t(lang, "pretrade.minutes")} {result.minutes ?? "—"} · {t(lang, "pretrade.days")}{" "}
+              {result.days != null ? Number(result.days).toFixed(2) : "—"}
+            </div>
+          </div>
+          <strong>{t(lang, "pretrade.walk")}</strong>
+          <div
+            className="ag-theme-uc"
+            style={{
+              height: Math.max(160, 24 + 22 * Math.max(walkRows.length, 6) + 4),
+              marginTop: 4,
+            }}
+            data-testid="pretrade-walk"
+            data-uc-grid-min
+          >
+            <AgGridReact
+              theme={theme}
+              rowData={walkRows}
+              columnDefs={walkCols}
+              defaultColDef={gridDefaultColDef}
+              localeText={gridLocaleText(lang)}
+              headerHeight={24}
+              rowHeight={22}
+            />
+          </div>
+          <button
+            type="button"
+            className="primary"
+            disabled={!canSimSubmit(result.overall)}
+            onClick={onSubmit}
+            style={{ marginTop: 8 }}
+            data-testid="pretrade-submit"
+          >
+            {t(lang, "pretrade.submit")}
+          </button>
+        </>
+      ) : null}
+      {showRight ? (
+        <>
+          <strong style={{ display: "block", marginTop: section === "all" ? 8 : 0 }}>
+            {t(lang, "pretrade.checks")}
+          </strong>
+          <div
+            className="ag-theme-uc"
+            style={{
+              height: Math.max(160, 24 + 22 * Math.max(checkRows.length, 6) + 4),
+              marginTop: 4,
+            }}
+            data-testid="pretrade-checks"
+            data-uc-grid-min
+          >
+            <AgGridReact
+              theme={theme}
+              rowData={checkRows}
+              columnDefs={checkCols}
+              defaultColDef={gridDefaultColDef}
+              localeText={gridLocaleText(lang)}
+              headerHeight={24}
+              rowHeight={22}
+              domLayout="normal"
+            />
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

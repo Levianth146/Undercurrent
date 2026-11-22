@@ -23,7 +23,16 @@ export function DockHost({
   renderPanel: (id: ModuleId) => ReactNode;
 }) {
   return (
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+    <div
+      style={{
+        flex: 1,
+        display: "flex",
+        flexDirection: "column",
+        minWidth: 0,
+        minHeight: 0,
+        overflow: "hidden",
+      }}
+    >
       <div className="uc-dock-tabs" data-testid="dock-tabs">
         {open.map((id) => (
           <div key={id} className="uc-dock-tab" data-active={active === id ? "1" : "0"}>

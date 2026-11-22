@@ -4,6 +4,8 @@ import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatPrice } from "../../format/price";
+import { formatVnd } from "../../format/vnd";
+import { formatQty } from "../../format/qty";
 
 type Chip = {
   symbol?: string;
@@ -19,6 +21,13 @@ type Breadth = {
   advances?: number | null;
   declines?: number | null;
   unchanged?: number | null;
+};
+
+type SessionTiles = {
+  total_matched_vnd?: string | null;
+  foreign_net_vnd?: string | null;
+  vn30f_oi?: number | null;
+  session_phase?: string | null;
 };
 
 function Spark({ values, up }: { values: number[]; up: boolean }) {
@@ -47,6 +56,13 @@ function Spark({ values, up }: { values: number[]; up: boolean }) {
   );
 }
 
+function phaseLabel(lang: Lang, phase: string | null | undefined): string {
+  if (!phase) return "—";
+  const key = `market.phase.${phase}`;
+  const v = t(lang, key);
+  return v === key ? phase : v;
+}
+
 export function MarketStrip({
   lang,
   date,
@@ -61,12 +77,16 @@ export function MarketStrip({
   const q = useQuery({
     queryKey: ["market", date, slot, refreshKey],
     queryFn: () =>
-      apiGet<{ chips?: Chip[]; breadth?: Breadth }>(
+      apiGet<{ chips?: Chip[]; breadth?: Breadth; session_tiles?: SessionTiles }>(
         `/market/${date}?at=${encodeURIComponent(slot)}`,
       ),
   });
   const chips = q.data?.body.data?.chips || [];
   const breadth = q.data?.body.data?.breadth || {};
+  const tiles = q.data?.body.data?.session_tiles || {};
+  const foreignNet = tiles.foreign_net_vnd != null ? Number(tiles.foreign_net_vnd) : null;
+  const foreignUp = foreignNet == null ? true : foreignNet >= 0;
+
   return (
     <div className="uc-market-strip" data-testid="market-strip">
       {chips.map((c) => {
@@ -123,6 +143,24 @@ export function MarketStrip({
         <span className="uc-chg" style={{ color: "var(--muted)" }}>
           {t(lang, "market.unchanged")}: {breadth.unchanged ?? "—"}
         </span>
+      </div>
+      <div className="uc-market-chip" data-testid="tile-matched">
+        <span className="uc-sym">{t(lang, "market.matched")}</span>
+        <span className="uc-last">{formatVnd(tiles.total_matched_vnd, lang)}</span>
+      </div>
+      <div className="uc-market-chip" data-testid="tile-foreign-net">
+        <span className="uc-sym">{t(lang, "market.foreignNet")}</span>
+        <span className={`uc-last ${foreignUp ? "uc-chg up" : "uc-chg down"}`}>
+          {formatVnd(tiles.foreign_net_vnd, lang)}
+        </span>
+      </div>
+      <div className="uc-market-chip" data-testid="tile-oi">
+        <span className="uc-sym">{t(lang, "market.vn30fOi")}</span>
+        <span className="uc-last">{formatQty(tiles.vn30f_oi, lang)}</span>
+      </div>
+      <div className="uc-market-chip" data-testid="tile-phase">
+        <span className="uc-sym">{t(lang, "market.phase")}</span>
+        <span className="uc-last">{phaseLabel(lang, tiles.session_phase)}</span>
       </div>
     </div>
   );

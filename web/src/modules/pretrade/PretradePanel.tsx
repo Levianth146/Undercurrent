@@ -4,11 +4,14 @@ import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { QuickRead } from "../../components/QuickRead";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
+import { formatBps } from "../../format/bps";
+import { formatPct } from "../../format/pct";
 import { canSimSubmit } from "./submitGate";
 import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
 import { PretradeIdleContext } from "./PretradeIdleContext";
 import { PretradeCostCurve } from "./PretradeCostCurve";
+import { PretradeCostSurface } from "./PretradeCostSurface";
 
 function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
@@ -104,6 +107,44 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       currentNotional={ticket.useQty ? null : ticket.notional}
     />
   );
+  const surface = (
+    <PretradeCostSurface
+      lang={lang}
+      symbol={ticket.symbol}
+      side={ticket.side}
+      asOf={ticket.asOf}
+      currentNotional={ticket.useQty ? null : ticket.notional}
+      currentRho={ticket.rho}
+    />
+  );
+
+  const qrStats =
+    result != null
+      ? [
+          {
+            label: t(lang, "pretrade.impact"),
+            value:
+              result.impact_bps != null
+                ? `${formatBps(result.impact_bps[0])}–${formatBps(result.impact_bps[1])}`
+                : "—",
+          },
+          {
+            label: t(lang, "pretrade.qVisPct"),
+            value:
+              result.pct_vis != null
+                ? formatPct(Number(result.pct_vis), lang, { asFraction: true, digits: 1 })
+                : "—",
+          },
+          {
+            label: t(lang, "pretrade.minutes"),
+            value: result.minutes != null ? String(result.minutes) : "—",
+          },
+          {
+            label: t(lang, "col.severity"),
+            value: result.overall || "—",
+          },
+        ]
+      : undefined;
 
   return (
     <div className="uc-panel-stack" data-testid="pretrade-panel">
@@ -116,7 +157,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         runId={env.run_id}
         configHash={env.hash}
       />
-      <QuickRead lang={lang} payload={result?.quick_read} />
+      <QuickRead lang={lang} payload={result?.quick_read} stats={qrStats} />
       {!result ? (
         <PretradeIdleContext
           lang={lang}
@@ -125,46 +166,92 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           portfolio={ticket.portfolio}
         />
       ) : null}
-      <div
-        className="uc-panel-grow"
-        style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
-      >
-        <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto", flex: "0 0 280px" }}>
-          <PretradeForm
-            lang={lang}
-            ticket={ticket}
-            onChange={setTicket}
-            onRun={() => void runPretrade()}
-            busy={busy}
-          />
-        </div>
+      {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
+      {result ? (
         <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
+          className="uc-panel-grow"
+          style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+          data-testid="pretrade-result-layout"
         >
-          {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
-          {result ? (
-            <>
-              <div style={{ flex: "0 1 45%", minHeight: 0, overflow: "auto" }}>
-                <PretradeResults lang={lang} result={result} onSubmit={() => void submitSim()} />
-              </div>
-              <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
-                {curve}
-              </div>
-            </>
-          ) : (
-            <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
+          <div
+            style={{
+              flex: "1 1 42%",
+              minWidth: 280,
+              minHeight: 0,
+              overflow: "auto",
+              borderRight: "1px solid var(--grid)",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            <PretradeForm
+              lang={lang}
+              ticket={ticket}
+              onChange={setTicket}
+              onRun={() => void runPretrade()}
+              busy={busy}
+            />
+            <PretradeResults
+              lang={lang}
+              result={result}
+              onSubmit={() => void submitSim()}
+              section="left"
+            />
+          </div>
+          <div
+            style={{
+              flex: "1 1 58%",
+              minWidth: 0,
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              overflow: "auto",
+            }}
+          >
+            <div className="uc-chart-host" style={{ flex: "1 1 260px", minHeight: 260 }}>
               {curve}
             </div>
-          )}
+            <PretradeResults
+              lang={lang}
+              result={result}
+              onSubmit={() => void submitSim()}
+              section="right"
+            />
+            {surface}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div
+          className="uc-panel-grow"
+          style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+        >
+          <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto", flex: "0 0 280px" }}>
+            <PretradeForm
+              lang={lang}
+              ticket={ticket}
+              onChange={setTicket}
+              onRun={() => void runPretrade()}
+              busy={busy}
+            />
+          </div>
+          <div
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 260,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div className="uc-chart-host" style={{ flex: "1 1 260px", minHeight: 260 }}>
+              {curve}
+            </div>
+            {surface}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
