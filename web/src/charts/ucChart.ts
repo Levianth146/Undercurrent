@@ -133,19 +133,45 @@ function zoomToken(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
+/** Short GMT+7 label for dataZoom slider ends — avoids clipped HH:MM:SS. */
+export function formatDataZoomTimeLabel(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const hm = `${g("hour")}:${g("minute")}`;
+  const h = Number(g("hour"));
+  const mi = Number(g("minute"));
+  if (h === 0 && mi === 0) return `${g("day")}/${g("month")}`;
+  if (h >= 9 && h < 15) return hm;
+  return `${g("day")}/${g("month")} ${hm}`;
+}
+
 /** Slider dataZoom — fill/border/handle from CSS tokens (visible in classic + desk). */
 export function timeDataZoom() {
   const border = zoomToken("--zoom-border", "#5d6670");
   const fill = zoomToken("--zoom-fill", "rgba(31,95,153,0.28)");
   const handle = zoomToken("--zoom-handle", "#1f5f99");
   const text = zoomToken("--zoom-text", "#5d6670");
+  const labelFormatter = (v: number) => formatDataZoomTimeLabel(v);
   return [
     { type: "inside" as const, xAxisIndex: 0, filterMode: "none" as const },
     {
       type: "slider" as const,
       xAxisIndex: 0,
-      height: 20,
-      bottom: 4,
+      height: 22,
+      bottom: 6,
+      left: 16,
+      right: 16,
       showDetail: true,
       borderColor: border,
       fillerColor: fill,
@@ -161,6 +187,7 @@ export function timeDataZoom() {
         areaStyle: { color: fill },
       },
       textStyle: { color: text, fontSize: 10 },
+      labelFormatter,
     },
   ];
 }
@@ -176,7 +203,7 @@ export function chartGrid(opts?: {
     left: opts?.left ?? 12,
     right: opts?.right ?? 12,
     top: opts?.top ?? 36,
-    bottom: opts?.bottom ?? 28,
+    bottom: opts?.bottom ?? 52,
     containLabel: true,
   };
 }

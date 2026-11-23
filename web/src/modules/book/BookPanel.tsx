@@ -47,15 +47,20 @@ export function BookPanel({
   date,
   slot,
   refreshKey,
+  focusSymbol,
 }: {
   lang: Lang;
   date: string;
   slot: string;
   refreshKey: number;
+  focusSymbol?: string;
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const [eventId, setEventId] = useState<number | null>(null);
   const [symbol, setSymbol] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusSymbol) setSymbol(focusSymbol.toUpperCase());
+  }, [focusSymbol]);
   const [wholeDay, setWholeDay] = useState(false);
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -422,9 +427,15 @@ export function BookPanel({
       </strong>
       <div
         className="ag-theme-uc uc-panel-grow"
-        style={{ flex: "1 1 30%", minHeight: 100, width: "100%" }}
+        style={{
+          flex: "0 0 auto",
+          height: 24 + 8 * 22,
+          minHeight: 24 + 8 * 22,
+          width: "100%",
+        }}
         data-testid="book-events"
         data-uc-section="book-events"
+        data-uc-grid-min="8"
       >
         <AgGridReact
           theme={theme}
@@ -450,7 +461,11 @@ export function BookPanel({
       ) : null}
       {symbol ? (
         <>
-          <div className="uc-chart-host" style={{ flex: "1 1 220px", minHeight: 0 }}>
+          <div
+            className="uc-chart-host"
+            data-uc-section="book-timeline"
+            style={{ flex: "1 1 260px", minHeight: 260 }}
+          >
             <ChartFrame
               lang={lang}
               title={`${t(lang, "book.timeline")} · ${symbol}`}

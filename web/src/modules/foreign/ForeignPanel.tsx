@@ -37,14 +37,19 @@ export function ForeignPanel({
   slot,
   onSlot,
   refreshKey,
+  focusSymbol,
 }: {
   lang: Lang;
   date: string;
   slot: string;
   onSlot: (s: string) => void;
   refreshKey: number;
+  focusSymbol?: string;
 }) {
   const [symbol, setSymbol] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusSymbol) setSymbol(focusSymbol.toUpperCase());
+  }, [focusSymbol]);
   const ranking = useQuery({
     queryKey: ["foreign", date, slot, refreshKey],
     queryFn: () =>
@@ -95,8 +100,8 @@ export function ForeignPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: chartGrid({ bottom: 48, right: 48 }),
-      tooltip: monoTooltip(colors),
+      grid: chartGrid({ bottom: 56, right: 48 }),
+      tooltip: { ...monoTooltip(colors), confine: true },
       axisPointer: { link: [{ xAxisIndex: "all" as const }] },
       dataZoom: zoom,
       legend: chartLegend(colors, ["net", "S+", "S−", "alert"]),
@@ -243,15 +248,13 @@ export function ForeignPanel({
             style={{ flex: "1 1 60%", minWidth: 0 }}
             data-testid="foreign-detail-chart"
           >
-            <div style={{ padding: "0 8px 4px", fontWeight: 600, fontFamily: "var(--font-ui)" }}>
-              {symbol}{" "}
-              <span title={selected?.class || undefined} style={{ color: "var(--muted)" }}>
-                {classLabel(lang, selected?.class)}
-              </span>
-            </div>
             <ChartFrame
               lang={lang}
-              title={t(lang, "foreign.chart")}
+              title={
+                selected?.class
+                  ? `${symbol} · ${classLabel(lang, selected.class)}`
+                  : `${symbol} · ${t(lang, "foreign.chart")}`
+              }
               option={chartOption}
               fill
               group="foreign-module"

@@ -318,7 +318,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     };
   }, [rows, colors, lang]);
 
-  const gridH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 160);
+  const gridCapRows = 10;
+  const gridCapH = 24 + 22 * gridCapRows + 4;
+  const gridAuto = rows.length <= gridCapRows;
 
   return (
     <div className="uc-panel-stack" data-testid="blotter-panel">
@@ -332,44 +334,46 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
 
-      {/* 1 — order grid (auto-height, capped) */}
+      {/* 1 — orders grid + summary (row); grid autoHeight capped ~10 rows */}
       <div
-        className="ag-theme-uc"
-        data-uc-section="blotter-grid"
-        style={{ flex: "0 0 auto", height: gridH, overflow: "hidden" }}
-        data-testid="blotter-grid"
-      >
-        <AgGridReact<OrderRow>
-          theme={theme}
-          rowData={rows}
-          columnDefs={cols}
-          defaultColDef={gridDefaultColDef}
-          localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
-          onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
-        />
-      </div>
-
-      {/* 2 — summary + IS chart side by side ≤ 260px */}
-      <div
-        data-uc-section="blotter-summary-is"
+        data-uc-section="blotter-grid-summary"
         style={{
           display: "flex",
+          flexDirection: "row",
+          alignItems: "flex-start",
           gap: 8,
           flex: "0 0 auto",
-          height: 260,
-          maxHeight: 260,
-          minHeight: 220,
-          overflow: "hidden",
-          borderTop: "1px solid var(--grid)",
+          width: "100%",
           borderBottom: "1px solid var(--grid)",
         }}
       >
         <div
+          className="ag-theme-uc"
+          style={{
+            flex: "1 1 auto",
+            minWidth: 0,
+            maxHeight: gridCapH,
+            height: gridAuto ? undefined : gridCapH,
+            overflow: gridAuto ? "visible" : "auto",
+          }}
+          data-testid="blotter-grid"
+        >
+          <AgGridReact<OrderRow>
+            theme={theme}
+            rowData={rows}
+            columnDefs={cols}
+            defaultColDef={gridDefaultColDef}
+            localeText={gridLocaleText(lang)}
+            headerHeight={24}
+            rowHeight={22}
+            domLayout={gridAuto ? "autoHeight" : "normal"}
+            onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
+          />
+        </div>
+        <div
           data-testid="blotter-summary"
           style={{
-            flex: "0 0 240px",
+            flex: "0 0 220px",
             padding: "8px 10px",
             fontFamily: "var(--font-mono)",
             fontSize: 12,
@@ -377,7 +381,8 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
             flexDirection: "column",
             gap: 8,
             overflow: "hidden",
-            borderRight: "1px solid var(--grid)",
+            borderLeft: "1px solid var(--grid)",
+            alignSelf: "stretch",
           }}
         >
           <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
@@ -401,19 +406,30 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
               : `${(summary.refusedShare * 100).toFixed(1)}%`}
           </span>
         </div>
-        <div
-          className="uc-chart-host"
-          data-testid="blotter-is-chart"
-          style={{ flex: 1, minWidth: 0, minHeight: 0, height: "100%", overflow: "hidden" }}
-        >
-          <ChartFrame
-            lang={lang}
-            title={t(lang, "blotter.isVsForecast")}
-            option={isChartOpt}
-            fill
-            exportName="blotter-is-forecast"
-          />
-        </div>
+      </div>
+
+      {/* 2 — IS chart */}
+      <div
+        className="uc-chart-host"
+        data-uc-section="blotter-summary-is"
+        data-testid="blotter-is-chart"
+        style={{
+          flex: "0 0 auto",
+          height: 260,
+          maxHeight: 260,
+          minHeight: 260,
+          width: "100%",
+          overflow: "hidden",
+          borderBottom: "1px solid var(--grid)",
+        }}
+      >
+        <ChartFrame
+          lang={lang}
+          title={t(lang, "blotter.isVsForecast")}
+          option={isChartOpt}
+          fill
+          exportName="blotter-is-forecast"
+        />
       </div>
 
       {/* 3 — OrderDetail fills remaining; fills chart ≥ 300px */}

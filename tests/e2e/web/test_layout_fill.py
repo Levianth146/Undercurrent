@@ -153,12 +153,22 @@ def _assert_no_section_overlap(page, *, mid: str = "") -> None:
           for (const panel of panels) {
             const pid = panel.getAttribute('data-testid') || '?';
             // Prefer explicit sections; else direct children of the stack
-            let nodes = [...panel.querySelectorAll('[data-uc-section]')];
-            if (!nodes.length) {
-              const stack = panel.classList.contains('uc-panel-stack')
-                ? panel
-                : panel.querySelector('.uc-panel-stack');
-              nodes = stack ? [...stack.children] : [];
+            // Only direct stack children / top-level sections (ignore nested
+            // data-uc-section inside a section — those intentionally overlap parents).
+            const stack = panel.classList.contains('uc-panel-stack')
+              ? panel
+              : panel.querySelector('.uc-panel-stack');
+            let nodes = [];
+            if (stack) {
+              nodes = [...stack.children].filter(
+                (el) => el.hasAttribute('data-uc-section') || el.getAttribute('data-testid'),
+              );
+              if (!nodes.length) {
+                nodes = [...stack.querySelectorAll(':scope > [data-uc-section]')];
+              }
+              if (!nodes.length) nodes = [...stack.children];
+            } else {
+              nodes = [...panel.querySelectorAll(':scope > [data-uc-section]')];
             }
             const boxes = [];
             for (const el of nodes) {
@@ -270,7 +280,8 @@ def _prepare_module(page, mid: str) -> None:
     page.get_by_test_id(f"nav-{mid}").click()
     if mid == "overview":
         page.wait_for_selector("[data-testid='overview-dq']", timeout=15_000)
-        page.wait_for_timeout(700)
+        page.wait_for_selector("[data-testid='market-strip']", timeout=15_000)
+        page.wait_for_timeout(1200)
     elif mid == "foreign":
         page.wait_for_selector("[data-testid='foreign-ranking-grid']", timeout=15_000)
         page.wait_for_timeout(500)
@@ -282,13 +293,21 @@ def _prepare_module(page, mid: str) -> None:
             page.wait_for_timeout(700)
     elif mid == "book":
         page.wait_for_selector("[data-testid='book-ranking']", timeout=15_000)
-        page.wait_for_timeout(500)
-        first_evt = page.locator(
-            "[data-testid='book-events'] .ag-center-cols-container .ag-row"
+        page.wait_for_timeout(1200)
+        # Prefer a ranking row so the 1m chart mounts; else first event
+        first_rank = page.locator(
+            "[data-testid='book-ranking'] .ag-center-cols-container .ag-row"
         ).first
-        if first_evt.count():
-            first_evt.click()
+        if first_rank.count():
+            first_rank.click()
             page.wait_for_timeout(900)
+        else:
+            first_evt = page.locator(
+                "[data-testid='book-events'] .ag-center-cols-container .ag-row"
+            ).first
+            if first_evt.count():
+                first_evt.click()
+                page.wait_for_timeout(900)
     elif mid == "portfolio":
         page.wait_for_selector("[data-testid='portfolio-panel']", timeout=15_000)
         page.wait_for_timeout(900)

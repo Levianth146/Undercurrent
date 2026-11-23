@@ -417,11 +417,41 @@ def market_strip(
     ).mappings().first()
     session_phase = phase_row["phase"] if phase_row else None
 
+    adv20_row = conn.execute(
+        text(
+            """
+            WITH daily AS (
+              SELECT session_date, COALESCE(SUM(value_vnd), 0) AS day_val
+              FROM ref.daily_bar
+              WHERE session_date < :d
+                AND symbol ~ '^[A-Z]{3}$'
+                AND value_vnd IS NOT NULL
+              GROUP BY session_date
+              ORDER BY session_date DESC
+              LIMIT 20
+            )
+            SELECT AVG(day_val) AS adv20_market_vnd, COUNT(*) AS n FROM daily
+            """
+        ),
+        {"d": session_date},
+    ).mappings().first()
+    liquidity_vs_adv20: float | None = None
+    if (
+        adv20_row
+        and adv20_row.get("n") == 20
+        and adv20_row.get("adv20_market_vnd") is not None
+        and total_matched is not None
+    ):
+        adv20_m = float(adv20_row["adv20_market_vnd"])
+        if adv20_m > 0:
+            liquidity_vs_adv20 = float(total_matched) / adv20_m
+
     session_tiles = {
         "total_matched_vnd": str(total_matched) if total_matched is not None else None,
         "foreign_net_vnd": str(foreign_net) if foreign_net is not None else None,
         "vn30f_oi": oi_val,
         "session_phase": session_phase,
+        "liquidity_vs_adv20": liquidity_vs_adv20,
     }
 
     quality: str = "OK" if any(c.get("last") is not None for c in chips) else "NO_DATA"

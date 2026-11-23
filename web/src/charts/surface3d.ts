@@ -38,6 +38,10 @@ export type GridHeatmapOpts = {
   grid: Grid2D;
   zKind?: "bps" | "qty" | "count";
   markPoints?: { x: number; y: number; name?: string }[];
+  /** Right-side vertical scale; default horizontal strip along bottom. */
+  visualMapVertical?: boolean;
+  /** Override category X axis labels (e.g. time strip). */
+  xAxisLabel?: Record<string, unknown>;
 };
 
 export type Surface3DOpts = {
@@ -105,10 +109,39 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
         ]
       : [];
 
+  const visualMap = opts.visualMapVertical
+    ? {
+        min,
+        max,
+        calculable: true,
+        orient: "vertical" as const,
+        right: 4,
+        top: "middle",
+        itemHeight: 120,
+        inRange: { color: visualMapColors(colors) },
+        text: opts.zKind === "bps" ? ["bps", ""] : undefined,
+        textStyle: { color: colors.muted, fontSize: 10 },
+        formatter: (v: number) => zFmt(v),
+      }
+    : {
+        min,
+        max,
+        calculable: true,
+        orient: "horizontal" as const,
+        left: "center",
+        bottom: 4,
+        inRange: { color: visualMapColors(colors) },
+        textStyle: { color: colors.muted, fontSize: 10 },
+        formatter: (v: number) => zFmt(v),
+      };
+
   return {
     backgroundColor: "transparent",
     animation: false,
-    grid: { ...chartGrid({ bottom: 48 }), top: 8 },
+    grid: {
+      ...chartGrid({ bottom: opts.visualMapVertical ? 28 : 48, right: opts.visualMapVertical ? 56 : 12 }),
+      top: 8,
+    },
     tooltip: {
       position: "top",
       backgroundColor: colors.panel,
@@ -136,7 +169,7 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
       name: opts.xName,
       nameTextStyle: { color: colors.muted, fontSize: 10 },
       splitArea: { show: true },
-      axisLabel: categoryAxisLabel(colors),
+      axisLabel: opts.xAxisLabel ?? categoryAxisLabel(colors),
     },
     yAxis: {
       type: "category",
@@ -146,17 +179,7 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
       splitArea: { show: true },
       axisLabel: categoryAxisLabel(colors),
     },
-    visualMap: {
-      min,
-      max,
-      calculable: true,
-      orient: "horizontal",
-      left: "center",
-      bottom: 4,
-      inRange: { color: visualMapColors(colors) },
-      textStyle: { color: colors.muted, fontSize: 10 },
-      formatter: (v: number) => zFmt(v),
-    },
+    visualMap,
     series: [
       {
         name: opts.zName,
@@ -275,6 +298,14 @@ export function buildSurface3DOption(opts: Surface3DOpts): object {
 }
 
 /** Pivot API cells into a 2D grid (y = rho, x = notional). */
+function compactNotionalAxisLabel(notionalVnd: string, lang: CompactLang): string {
+  const ty = Number(notionalVnd) / 1e9;
+  if (!Number.isFinite(ty)) return notionalVnd;
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const s = ty.toLocaleString(loc, { maximumFractionDigits: ty < 10 ? 1 : 0 });
+  return lang === "en" ? `${s} bn` : `${s} tỷ`;
+}
+
 export function pivotCostSurfaceCells(
   cells: {
     notional_vnd?: string;
@@ -283,6 +314,7 @@ export function pivotCostSurfaceCells(
     impact_bps_lo?: number;
   }[],
   useMidImpact = false,
+  lang: CompactLang = "vi",
 ): Grid2D {
   const notionals = [
     ...new Set(cells.map((c) => c.notional_vnd).filter((n): n is string => n != null && n !== "")),
@@ -302,10 +334,7 @@ export function pivotCostSurfaceCells(
     map.set(key(n, r), z);
   }
   const xNumeric = notionals.map((n) => Math.log10(Math.max(Number(n), 1)));
-  const xLabels = notionals.map((n) => {
-    const bn = Number(n) / 1e9;
-    return Number.isFinite(bn) ? `${bn}B` : n;
-  });
+  const xLabels = notionals.map((n) => compactNotionalAxisLabel(n, lang));
   const yLabels = rhos.map((r) => String(r));
   const yNumeric = [...rhos];
   const values = rhos.map((r) =>

@@ -34,6 +34,7 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [batchRunId] = useState("");
   const [pins, setPins] = useState(() => loadPins());
+  const [focusSymbol, setFocusSymbol] = useState<string | undefined>(undefined);
   const eff = effectiveContext(ctx, pins[active]);
 
   const onLang = useCallback(
@@ -100,6 +101,14 @@ export function App() {
     setOpen([id]);
   };
 
+  const onOpenSymbol = (module: "foreign" | "book", symbol: string) => {
+    const next = { ...ctx, symbol };
+    setCtx(next);
+    saveSharedContext(next);
+    setFocusSymbol(symbol);
+    openModule(module);
+  };
+
   const closeModule = (id: ModuleId) => {
     setOpen((prev) => {
       if (prev.length <= 1) return prev;
@@ -135,6 +144,7 @@ export function App() {
             slot={panelCtx.slot}
             onSlot={setSlot}
             refreshKey={refreshKey}
+            focusSymbol={focusSymbol}
           />
         );
       case "book":
@@ -144,6 +154,7 @@ export function App() {
             date={panelCtx.date}
             slot={panelCtx.slot}
             refreshKey={refreshKey}
+            focusSymbol={focusSymbol}
           />
         );
       case "pretrade":
@@ -164,12 +175,21 @@ export function App() {
   };
 
   return (
-    <div
-      className="uc-app-shell"
-      style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}
-    >
-      <MenuBar lang={lang} theme={theme} onLang={onLang} onTheme={onTheme} onRefresh={onRefresh} />
-      <div style={{ display: "flex", flex: 1, minHeight: 0, overflow: "hidden" }}>
+    <div className="uc-app-shell">
+      <MenuBar
+        lang={lang}
+        theme={theme}
+        onLang={onLang}
+        onTheme={onTheme}
+        onRefresh={onRefresh}
+        refreshKey={refreshKey}
+        date={eff.date}
+        activeModule={active}
+        onSelectDate={setDate}
+        onOpenModule={openModule}
+        onOpenSymbol={onOpenSymbol}
+      />
+      <div className="uc-app-workspace">
         <ModuleTree
           lang={lang}
           active={active}
@@ -177,7 +197,16 @@ export function App() {
           date={eff.date}
           refreshKey={refreshKey}
         />
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
+        <div
+          style={{
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            minWidth: 0,
+            minHeight: 0,
+            overflow: "hidden",
+          }}
+        >
           <div
             style={{
               height: 22,

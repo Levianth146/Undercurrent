@@ -3,7 +3,6 @@ import { MODULES, type ModuleId } from "./moduleRegistry";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { apiGet } from "../api/client";
-import { QualityTag } from "../components/QualityTag";
 
 const GROUPS: { headerKey: string; ids: ModuleId[] }[] = [
   { headerKey: "nav.group.monitor", ids: ["overview", "foreign", "book", "dq"] },
@@ -51,20 +50,6 @@ export function ModuleTree({
     queryKey: ["nav-orders-count", refreshKey],
     queryFn: () => apiGet<{ items?: unknown[] } | unknown[]>("/sim/orders"),
   });
-  const sessions = useQuery({
-    queryKey: ["nav-sessions", refreshKey],
-    queryFn: () =>
-      apiGet<
-        | { session_date?: string; quality?: string }[]
-        | { items?: { session_date?: string; quality?: string }[] }
-      >("/sessions"),
-  });
-  const health = useQuery({
-    queryKey: ["nav-health", refreshKey],
-    queryFn: () =>
-      apiGet<{ engine_config_hash?: string; quality?: string }>("/health"),
-  });
-
   const alertCount = (() => {
     const raw = foreign.data?.body.data;
     const rows = Array.isArray(raw)
@@ -103,20 +88,6 @@ export function ModuleTree({
     return { code, count: 0 };
   };
 
-  const sessRaw = sessions.data?.body.data;
-  const sessRows = Array.isArray(sessRaw)
-    ? sessRaw
-    : ((sessRaw as { items?: { session_date?: string; quality?: string }[] })?.items ||
-      []);
-  const today =
-    sessRows.find((s) => s.session_date === date) || sessRows[0] || null;
-  const hBody = health.data?.body;
-  const cfg = String(
-    (hBody?.data as { engine_config_hash?: string } | undefined)?.engine_config_hash ||
-      hBody?.engine_config_hash ||
-      "",
-  ).slice(0, 8);
-
   return (
     <nav className="uc-module-tree" data-testid="module-tree">
       <div className="uc-module-tree-body">
@@ -154,13 +125,6 @@ export function ModuleTree({
             </ul>
           </div>
         ))}
-      </div>
-      <div className="uc-module-tree-footer" data-testid="module-tree-footer">
-        <div>
-          {date}{" "}
-          {today?.quality ? <QualityTag quality={today.quality} /> : null}
-        </div>
-        <div>cfg {cfg || "—"}</div>
       </div>
     </nav>
   );

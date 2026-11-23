@@ -166,6 +166,7 @@ export function AlertsFeed({
         flex: 0,
         type: "rightAligned",
         cellClass: "uc-num",
+        headerClass: "ag-right-aligned-header",
         valueFormatter: (p) => {
           if (p.value == null || p.value === "") return "—";
           const n = Number(p.value);
@@ -183,6 +184,7 @@ export function AlertsFeed({
         flex: 0,
         type: "rightAligned",
         cellClass: "uc-num",
+        headerClass: "ag-right-aligned-header",
         valueFormatter: (p) => {
           if (p.value == null || p.value === "") return "—";
           const n = Number(p.value);
@@ -197,7 +199,7 @@ export function AlertsFeed({
   );
 
   return (
-    <div style={{ padding: 8, height: "100%", display: "flex", flexDirection: "column" }}>
+    <div style={{ padding: 8, display: "flex", flexDirection: "column", flexShrink: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "overview.alerts")}</strong>
         <label style={{ fontFamily: "var(--font-ui)", fontSize: 11, color: "var(--muted)" }}>
@@ -222,7 +224,7 @@ export function AlertsFeed({
       ) : (
         <div
           className="ag-theme-uc"
-          style={{ flex: 1, minHeight: 160, marginTop: 4 }}
+          style={{ height: 24 + 6 * 22, minHeight: 160, marginTop: 4, width: "100%" }}
           data-testid="alerts-feed"
         >
           <AgGridReact<AlertRow>

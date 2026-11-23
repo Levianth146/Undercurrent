@@ -247,24 +247,15 @@ export function OverviewPanel({
       <MarketStrip lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {sessions.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {sessions.isError ? <PanelState lang={lang} kind="error" /> : null}
+      <div data-uc-section="overview-alerts" style={{ width: "100%", flexShrink: 0 }}>
+        <AlertsFeed lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
+      </div>
       <div
-        className="uc-panel-grow"
-        style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+        className="uc-chart-host"
+        data-uc-section="overview-vn30-chart"
+        style={{ width: "100%", minHeight: 260, flex: "0 0 auto" }}
       >
-        <div
-          style={{
-            flex: 1.2,
-            minWidth: 0,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <AlertsFeed lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
-        </div>
-        <div className="uc-chart-host" style={{ flex: 1.4, minWidth: 320, borderLeft: "1px solid var(--grid)" }}>
-          <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
-        </div>
+        <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       </div>
       {/* Row 3 — sessions grid | DQ KPI (paired; fills panel width) */}
       <div

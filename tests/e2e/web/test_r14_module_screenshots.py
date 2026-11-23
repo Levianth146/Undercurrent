@@ -75,7 +75,7 @@ def test_r14_all_module_screenshots(web_base_url: str, screenshot_dir: Path) -> 
                     }"""
                 )
                 assert tw == 220, f"nav width {tw} != 220"
-                assert page.get_by_test_id("module-tree-footer").is_visible()
+                assert page.get_by_test_id("menu-bar").is_visible()
 
                 for mid in MODULES:
                     _open(page, mid)

@@ -45,4 +45,26 @@
 .ag-theme-alpine .ag-right-aligned-cell {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Header alignment mirrors cell alignment (numbers right, text left) */
+.ag-theme-uc .ag-header-cell.ag-right-aligned-header .ag-header-cell-label,
+.ag-theme-quartz .ag-header-cell.ag-right-aligned-header .ag-header-cell-label,
+.ag-theme-alpine .ag-header-cell.ag-right-aligned-header .ag-header-cell-label,
+.ag-theme-uc .ag-header-cell[col-id].ag-column-last .ag-header-cell-label {
+  justify-content: flex-end;
+}
+
+.ag-theme-uc .ag-header-cell .ag-header-cell-label,
+.ag-theme-quartz .ag-header-cell .ag-header-cell-label,
+.ag-theme-alpine .ag-header-cell .ag-header-cell-label {
+  padding: 0 6px;
+}
+
+.ag-theme-uc .ag-cell,
+.ag-theme-quartz .ag-cell,
+.ag-theme-alpine .ag-cell {
+  padding-left: 6px;
+  padding-right: 6px;
 }

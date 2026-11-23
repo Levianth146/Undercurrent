@@ -66,28 +66,40 @@ export function PretradeCostCurve({
     const hiName = t(lang, "pretrade.impactHi");
     const minName = t(lang, "pretrade.estMinutes");
     const curName = `${t(lang, "pretrade.currentOrder")} (${notionalUnit})`;
+    const warnFmt =
+      warn > 0
+        ? t(lang, "pretrade.warnMarkLine").replace("{n}", String(Math.round(warn * 10) / 10))
+        : "";
+    const rejectFmt =
+      reject > 0
+        ? t(lang, "pretrade.rejectMarkLine").replace("{n}", String(Math.round(reject * 10) / 10))
+        : "";
     const markLineData = [
       warn > 0
         ? {
             xAxis: warn,
-            name: t(lang, "pretrade.warnNotional"),
+            name: warnFmt,
             lineStyle: { color: colors.warn },
             label: {
               ...markLineLabelStyle(colors),
               position: "insideEndTop" as const,
-              formatter: t(lang, "pretrade.warnNotional"),
+              align: "center" as const,
+              rotate: 0,
+              formatter: warnFmt,
             },
           }
         : null,
       reject > 0
         ? {
             xAxis: reject,
-            name: t(lang, "pretrade.rejectNotional"),
+            name: rejectFmt,
             lineStyle: { color: colors.down },
             label: {
               ...markLineLabelStyle(colors),
               position: "insideEndTop" as const,
-              formatter: t(lang, "pretrade.rejectNotional"),
+              align: "center" as const,
+              rotate: 0,
+              formatter: rejectFmt,
             },
           }
         : null,
@@ -100,7 +112,7 @@ export function PretradeCostCurve({
         showSymbol: false,
         lineStyle: { width: 1, color: colors.accent },
         areaStyle: { opacity: 0 },
-        markLine: { symbol: "none", data: markLineData, label: markLineLabelStyle(colors) },
+        markLine: { symbol: "none", data: markLineData },
       },
       {
         name: hiName,

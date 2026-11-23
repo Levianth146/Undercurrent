@@ -67,19 +67,22 @@ export function ForeignRankingGrid({
   const cols = useMemo<ColDef<ForeignRankRow>[]>(
     () => [
       {
-        field: "rank",
-        headerName: t(lang, "col.rank"),
-        minWidth: 56,
-        flex: 0.5,
-        type: "rightAligned",
-        cellClass: "uc-num",
-      },
-      {
         field: "symbol",
         headerName: t(lang, "col.symbol"),
         minWidth: 72,
-        flex: 0.7,
+        width: 72,
+        flex: 0,
         pinned: "left",
+      },
+      {
+        field: "rank",
+        headerName: t(lang, "col.rank"),
+        minWidth: 44,
+        width: 48,
+        flex: 0,
+        type: "rightAligned",
+        cellClass: "uc-num",
+        headerClass: "ag-right-aligned-header",
       },
       {
         colId: "flags",

@@ -6,6 +6,7 @@ import type { Lang } from "../../state/prefs";
 import { formatPrice } from "../../format/price";
 import { formatVnd } from "../../format/vnd";
 import { formatQty } from "../../format/qty";
+import { formatPct } from "../../format/pct";
 
 type Chip = {
   symbol?: string;
@@ -28,6 +29,7 @@ type SessionTiles = {
   foreign_net_vnd?: string | null;
   vn30f_oi?: number | null;
   session_phase?: string | null;
+  liquidity_vs_adv20?: number | null;
 };
 
 function Spark({ values, up }: { values: number[]; up: boolean }) {
@@ -147,6 +149,14 @@ export function MarketStrip({
       <div className="uc-market-chip" data-testid="tile-matched">
         <span className="uc-sym">{t(lang, "market.matched")}</span>
         <span className="uc-last">{formatVnd(tiles.total_matched_vnd, lang)}</span>
+      </div>
+      <div className="uc-market-chip" data-testid="tile-liquidity-adv20">
+        <span className="uc-sym">{t(lang, "market.liquidityVsAdv20")}</span>
+        <span className="uc-last">
+          {tiles.liquidity_vs_adv20 == null
+            ? "—"
+            : formatPct(Number(tiles.liquidity_vs_adv20), lang, { asFraction: true, digits: 1 })}
+        </span>
       </div>
       <div className="uc-market-chip" data-testid="tile-foreign-net">
         <span className="uc-sym">{t(lang, "market.foreignNet")}</span>

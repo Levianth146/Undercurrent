@@ -245,19 +245,24 @@ def foreign_series(
 
 def _book_report_stale(
     session_date: date, config_hash: str
-) -> tuple[int | None, int | None, int | None, list[dict[str, Any]]]:
-    """Return (stale_total, stale_symbols, universe_n, report_pulls) from published report."""
+) -> tuple[int | None, int | None, int | None, list[dict[str, Any]], bool]:
+    """Return (stale_total, stale_symbols, universe_n, report_pulls, diags_empty).
+
+    ``diags_empty`` is True when the report exists but ``pull_diagnostics`` is
+    missing/empty — callers should fall back to silver A→B→A when total is 0.
+    """
     from pathlib import Path
 
     path = Path("reports/book") / f"{session_date.isoformat()}.json"
     if not path.is_file():
-        return None, None, None, []
+        return None, None, None, [], True
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return None, None, None, []
+        return None, None, None, [], True
     _ = config_hash  # report is the published day artifact
     diags = payload.get("pull_diagnostics") or []
+    diags_empty = not bool(diags)
     stale_total: int | None
     if "stale_book_total" in payload:
         stale_total = int(payload.get("stale_book_total") or 0)
@@ -270,12 +275,74 @@ def _book_report_stale(
     )
     universe_n = len(diags) if diags else None
     pulls = [dict(p) for p in (payload.get("pulls") or []) if isinstance(p, dict)]
-    return stale_total, stale_syms, universe_n, pulls
+    return stale_total, stale_syms, universe_n, pulls, diags_empty
+
+
+_SILVER_STALE_CACHE: dict[date, tuple[int, int]] = {}
+
+
+def _silver_stale_book_totals(
+    conn: Connection, session_date: date
+) -> tuple[int, int]:
+    """Count silver L3 A→B→A flickers within 1s (FORMULAS §B8a).
+
+    Returns ``(total_flickers, n_symbols_with_flicker)``. Cached per process —
+    the full-session scan is O(quotes) and must not repeat on every book GET.
+    """
+    cached = _SILVER_STALE_CACHE.get(session_date)
+    if cached is not None:
+        return cached
+    row = conn.execute(
+        text(
+            """
+            WITH ordered AS (
+              SELECT exchange_ts, symbol,
+                     bid_px_1, bid_qty_1, bid_px_2, bid_qty_2, bid_px_3, bid_qty_3,
+                     ask_px_1, ask_qty_1, ask_px_2, ask_qty_2, ask_px_3, ask_qty_3,
+                     lag(exchange_ts) OVER w AS prev_ts,
+                     lag(bid_px_1) OVER w AS p_b1, lag(bid_qty_1) OVER w AS p_bq1,
+                     lag(bid_px_2) OVER w AS p_b2, lag(bid_qty_2) OVER w AS p_bq2,
+                     lag(bid_px_3) OVER w AS p_b3, lag(bid_qty_3) OVER w AS p_bq3,
+                     lag(ask_px_1) OVER w AS p_a1, lag(ask_qty_1) OVER w AS p_aq1,
+                     lag(ask_px_2) OVER w AS p_a2, lag(ask_qty_2) OVER w AS p_aq2,
+                     lag(ask_px_3) OVER w AS p_a3, lag(ask_qty_3) OVER w AS p_aq3,
+                     lead(exchange_ts) OVER w AS next_ts,
+                     lead(bid_px_1) OVER w AS n_b1, lead(bid_qty_1) OVER w AS n_bq1,
+                     lead(bid_px_2) OVER w AS n_b2, lead(bid_qty_2) OVER w AS n_bq2,
+                     lead(bid_px_3) OVER w AS n_b3, lead(bid_qty_3) OVER w AS n_bq3,
+                     lead(ask_px_1) OVER w AS n_a1, lead(ask_qty_1) OVER w AS n_aq1,
+                     lead(ask_px_2) OVER w AS n_a2, lead(ask_qty_2) OVER w AS n_aq2,
+                     lead(ask_px_3) OVER w AS n_a3, lead(ask_qty_3) OVER w AS n_aq3
+              FROM mkt.quote_snapshot
+              WHERE session_date = :d AND symbol ~ '^[A-Z]{3}$'
+              WINDOW w AS (PARTITION BY symbol ORDER BY exchange_ts)
+            ),
+            flickers AS (
+              SELECT symbol FROM ordered
+              WHERE prev_ts IS NOT NULL AND next_ts IS NOT NULL
+                AND extract(epoch from (next_ts - prev_ts)) BETWEEN 0 AND 1
+                AND (p_b1,p_bq1,p_b2,p_bq2,p_b3,p_bq3,p_a1,p_aq1,p_a2,p_aq2,p_a3,p_aq3)
+                  IS NOT DISTINCT FROM
+                    (n_b1,n_bq1,n_b2,n_bq2,n_b3,n_bq3,n_a1,n_aq1,n_a2,n_aq2,n_a3,n_aq3)
+                AND (p_b1,p_bq1,p_b2,p_bq2,p_b3,p_bq3,p_a1,p_aq1,p_a2,p_aq2,p_a3,p_aq3)
+                  IS DISTINCT FROM
+                    (bid_px_1,bid_qty_1,bid_px_2,bid_qty_2,bid_px_3,bid_qty_3,
+                     ask_px_1,ask_qty_1,ask_px_2,ask_qty_2,ask_px_3,ask_qty_3)
+            )
+            SELECT COUNT(*)::int AS n, COUNT(DISTINCT symbol)::int AS n_sym
+            FROM flickers
+            """
+        ),
+        {"d": session_date},
+    ).mappings().one()
+    out = (int(row["n"] or 0), int(row["n_sym"] or 0))
+    _SILVER_STALE_CACHE[session_date] = out
+    return out
 
 
 def _book_stale_total(session_date: date, config_hash: str) -> int | None:
     """Prefer reports/book/<date>.json stale_book_total (pull_diagnostics sum)."""
-    total, _, _, _ = _book_report_stale(session_date, config_hash)
+    total, _, _, _, _ = _book_report_stale(session_date, config_hash)
     return total
 
 
@@ -341,23 +408,39 @@ def book_day(
 
     events = conn.execute(text(event_sql), params).mappings().all()
 
-    stale_report, stale_syms, universe_n, report_pulls = _book_report_stale(
+    stale_report, stale_syms, universe_n, report_pulls, diags_empty = _book_report_stale(
         session_date, config_hash
     )
-    if stale_report is None:
-        stale = conn.execute(
-            text(
-                """
-                SELECT COUNT(*)::int FROM analytics.alert
-                WHERE session_date = :d AND config_hash = :h
-                  AND alert_type = 'STALE_BOOK'
-                """
-            ),
-            params,
-        ).scalar()
-        stale_total = int(stale or 0)
+    # Prefer published report when pull_diagnostics are present. Empty diags with
+    # stale_book_total==0 (e.g. 2026-11-20 after PULL-latch report rewrite) means
+    # the counter was not persisted — fall back to silver A→B→A.
+    need_silver = stale_report is None or (diags_empty and int(stale_report or 0) == 0)
+    if need_silver:
+        silver_n, silver_syms = _silver_stale_book_totals(conn, session_date)
+        if silver_n > 0:
+            stale_total = silver_n
+            if stale_syms is None:
+                stale_syms = silver_syms
+        elif stale_report is None:
+            stale = conn.execute(
+                text(
+                    """
+                    SELECT COUNT(*)::int FROM analytics.alert
+                    WHERE session_date = :d AND config_hash = :h
+                      AND alert_type = 'STALE_BOOK'
+                    """
+                ),
+                params,
+            ).scalar()
+            stale_total = int(stale or 0)
+        else:
+            stale_total = int(stale_report or 0)
     else:
-        stale_total = stale_report
+        stale_total = int(stale_report or 0)
+        # Report total without per-symbol diags → still need silver for symbol count
+        if diags_empty and stale_syms is None and stale_total > 0:
+            _, silver_syms = _silver_stale_book_totals(conn, session_date)
+            stale_syms = silver_syms
 
     # Module-B alerts for overview feed (PULL/WALL — never SWEEP as alert)
     b_alerts = conn.execute(

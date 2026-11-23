@@ -46,6 +46,24 @@ def _s_display(row: dict[str, Any]) -> tuple[str, float | None]:
     return "S", _round2(max(spf, snf))
 
 
+def _ff_thresholds() -> tuple[float, float]:
+    """``(day_z_high, cusum_h)`` from configs/analytics.yaml — never hardcode."""
+    from pathlib import Path
+
+    import yaml
+
+    path = Path("configs/analytics.yaml")
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except OSError:
+        return 2.0, 4.0
+    ff = raw.get("foreign_flow") or raw.get("foreign") or {}
+    day_z = float(ff.get("day_z_high", 2.0))
+    cusum = ff.get("cusum") or {}
+    h = float(cusum.get("h", 4.0))
+    return day_z, h
+
+
 def ranking_at(
     conn: Connection,
     *,
@@ -127,11 +145,12 @@ def ranking_at(
         if isinstance(flags, list) and "quality_flags" not in by_sym[sym]:
             by_sym[sym]["quality_flags"] = list(flags)
 
-    # Open Module A alerts at as_of
+    # Open Module A alerts at as_of — include value/threshold for Overview grid
+    cfg_day_z, cfg_h = _ff_thresholds()
     alert_rows = conn.execute(
         text(
             f"""
-            SELECT symbol, alert_type, severity, ts
+            SELECT symbol, alert_type, severity, ts, explanation
             FROM analytics.alert
             WHERE session_date = :d
               AND module = 'A'
@@ -145,11 +164,44 @@ def ranking_at(
     ).mappings().all()
     open_by_sym: dict[str, list[dict[str, Any]]] = {}
     for a in alert_rows:
+        expl = a.get("explanation")
+        if isinstance(expl, str):
+            try:
+                expl = json.loads(expl)
+            except json.JSONDecodeError:
+                expl = {}
+        if not isinstance(expl, dict):
+            expl = {}
+        # |zA| vs day_z_high / spike_z; S± vs CUSUM h (config fallback)
+        z_a = expl.get("z_a")
+        abs_z = abs(float(z_a)) if z_a is not None else expl.get("abs_z")
+        s_pos = expl.get("s_pos")
+        s_neg = expl.get("s_neg")
+        h = expl.get("h")
+        if h is None:
+            h = cfg_h
+        day_z = expl.get("day_z_high") or expl.get("spike_z")
+        if day_z is None:
+            day_z = cfg_day_z
+        value: float | None = None
+        threshold: float | None = None
+        atype = str(a["alert_type"] or "").upper()
+        if "CUSUM" in atype or atype.endswith("_ACCUMULATION") or atype.endswith("_DISTRIBUTION"):
+            # Stealth/aggressive classes: show dominant S± vs h
+            sp = float(s_pos or 0)
+            sn = float(s_neg or 0)
+            value = sp if sp >= sn else sn
+            threshold = float(h) if h is not None else None
+        elif abs_z is not None:
+            value = float(abs_z)
+            threshold = float(day_z) if day_z is not None else None
         open_by_sym.setdefault(str(a["symbol"]), []).append(
             {
                 "alert_type": a["alert_type"],
                 "severity": a["severity"],
                 "ts": a["ts"],
+                "value": value,
+                "threshold": threshold,
             }
         )
 

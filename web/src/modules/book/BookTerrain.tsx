@@ -5,8 +5,8 @@ import type { EChartsType } from "echarts";
 import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
-import { formatClock } from "../../format/time";
-import { cssChartColors, exportChartPng } from "../../charts/ucChart";
+import { formatClockHm } from "../../format/time";
+import { categoryAxisLabel, cssChartColors, exportChartPng } from "../../charts/ucChart";
 import {
   buildGridHeatmapOption,
   buildSurface3DOption,
@@ -39,7 +39,7 @@ function terrainGrid(data: TerrainPayload | undefined): Grid2D {
   const times = data?.times || [];
   const qty = data?.qty || [];
   return {
-    xLabels: times.map((ts) => formatClock(ts)),
+    xLabels: times.map((ts) => formatClockHm(ts)),
     yLabels: offsets.map((o) => String(o)),
     values: offsets.map((_, oi) =>
       times.map((_, ti) => {
@@ -141,6 +141,8 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
       grid,
       zKind: "qty" as const,
       markPoints: marks,
+      xAxisLabel: { ...categoryAxisLabel(colors), rotate: 0, hideOverlap: true, interval: "auto" as const },
+      visualMapVertical: true,
     };
     if (view === "3d" && glOk) {
       return buildSurface3DOption(common);
@@ -153,9 +155,9 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
 
   return (
     <div
-      className="uc-panel-section"
+      className="uc-chart-host uc-panel-section"
       data-testid="book-terrain"
-      style={{ minHeight: 260 }}
+      style={{ minHeight: 260, flex: "0 0 auto" }}
     >
       <div className="uc-chart-toolbar">
         <span>{title}</span>

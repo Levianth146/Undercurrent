@@ -266,56 +266,79 @@ def foreign_quick_read(
     )
 
 
-def _vnd(e: Mapping[str, Any]) -> float:
-    raw = e.get("details")
-    det: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    if det.get("qty_vnd") is not None:
-        try:
-            return float(det["qty_vnd"])
-        except (TypeError, ValueError):
-            pass
-    try:
-        return float(e.get("price") or 0) * float(e.get("qty") or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def _pull_qty(e: Mapping[str, Any]) -> int:
+    """Pulled net shares — FORMULAS §B8 net_cancel; never wall_qty_t0."""
     raw = e.get("details")
     det: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    for k in ("net_cancel", "wall_qty_t0"):
+    for k in ("pulled_net", "net_cancel", "net_cancelled_qty"):
         if det.get(k) is not None:
             try:
                 return int(det[k])
             except (TypeError, ValueError):
                 pass
+    # Top-level qty on PULL rows is often wall size — only use if no details
+    if not det:
+        try:
+            return int(e.get("qty") or 0)
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
+def _vnd(e: Mapping[str, Any]) -> float:
+    """Pulled notional = pulled_net × price (not wall × price / qty_vnd)."""
+    qty = _pull_qty(e)
     try:
-        return int(e.get("qty") or 0)
+        px = float(e.get("price") or 0)
     except (TypeError, ValueError):
-        return 0
+        px = 0.0
+    if qty and px:
+        return float(qty) * px
+    raw = e.get("details")
+    det: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    for k in ("pulled_vnd", "net_cancelled_vnd"):
+        if det.get(k) is not None:
+            try:
+                return float(det[k])
+            except (TypeError, ValueError):
+                pass
+    return 0.0
 
 
 def _clock_hhmm(ts: Any) -> str:
-    s = str(ts or "")
-    if "T" in s:
-        try:
-            from datetime import datetime
+    """HH:MM in Asia/Ho_Chi_Minh — never leave UTC clock as-is."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
 
-            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-            from zoneinfo import ZoneInfo
-
-            local = dt.astimezone(ZoneInfo("Asia/Ho_Chi_Minh"))
-            return local.strftime("%H:%M")
-        except (TypeError, ValueError):
-            pass
+    hcm = ZoneInfo("Asia/Ho_Chi_Minh")
+    if isinstance(ts, datetime):
+        # Naive wire clocks are UTC (same as ISO strings without offset).
+        dt = ts if ts.tzinfo is not None else ts.replace(tzinfo=ZoneInfo("UTC"))
+        return dt.astimezone(hcm).strftime("%H:%M")
+    s = str(ts or "").strip()
+    if not s:
+        return "—"
+    # ISO with T or space; Z → +00:00
+    cand = s.replace("Z", "+00:00")
+    if " " in cand and "T" not in cand[:20]:
+        # "2026-11-20 07:28:08+00:00" from str(datetime)
+        cand = cand.replace(" ", "T", 1)
+    try:
+        dt = datetime.fromisoformat(cand)
+        if dt.tzinfo is None:
+            # Naive: treat as UTC if looks like exchange wire, else HCM
+            dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+        return dt.astimezone(hcm).strftime("%H:%M")
+    except (TypeError, ValueError):
+        pass
     m = __import__("re").search(r"(\d{2}:\d{2})", s)
     return m.group(1) if m else "—"
 
 
 def _vnd_billions(v: float) -> tuple[str, str]:
     b = v / 1e9
-    vi = f"~{_f(b, 1).replace('.', ',')} tỷ"
-    en = f"~{_f(b, 1)} bn VND"
+    vi = f"~{_f(b, 2, vi=True)} tỷ"
+    en = f"~{_f(b, 2)} bn VND"
     return vi, en
 
 
@@ -325,12 +348,8 @@ def _pull_phrase(e: Mapping[str, Any]) -> tuple[str, str]:
     qty = _pull_qty(e)
     vnd = _vnd(e)
     vi_b, en_b = _vnd_billions(vnd)
-    raw_det = e.get("details")
-    wall: dict[str, Any] = raw_det if isinstance(raw_det, dict) else {}
-    wall_q = wall.get("wall_qty_t0")
-    wall_s = f" wall {_mono(_i(wall_q))}" if wall_q is not None else ""
-    vi = f"{_bold(sym)} {_mono(hhmm)} rút {_mono(_i(qty))} cp ({_mono(vi_b)}){wall_s}"
-    en = f"{_bold(sym)} {_mono(hhmm)} pulled {_mono(_i(qty))} sh ({_mono(en_b)}){wall_s}"
+    vi = f"{_bold(sym)} {_mono(hhmm)} rút {_mono(_i(qty))} cp ({_mono(vi_b)})"
+    en = f"{_bold(sym)} {_mono(hhmm)} pulled {_mono(_i(qty))} sh ({_mono(en_b)})"
     return vi, en
 
 

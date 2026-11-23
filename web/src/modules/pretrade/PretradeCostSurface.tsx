@@ -68,7 +68,10 @@ export function PretradeCostSurface({
     enabled: !!symbol && !!asOf,
   });
 
-  const grid = useMemo(() => pivotCostSurfaceCells(q.data?.body.data?.cells || []), [q.data]);
+  const grid = useMemo(
+    () => pivotCostSurfaceCells(q.data?.body.data?.cells || [], false, lang),
+    [q.data, lang],
+  );
 
   const markPoints = useMemo(() => {
     const nTarget = currentNotional ? Number(currentNotional) : NaN;
@@ -84,8 +87,6 @@ export function PretradeCostSurface({
     return [{ x: xi, y: yi, name: t(lang, "pretrade.currentOrder") }];
   }, [currentNotional, currentRho, grid.yNumeric, lang, q.data]);
 
-  const notionalUnit = lang === "en" ? "bn VND" : "tỷ VND";
-
   const option = useMemo(() => {
     if (!grid.xLabels.length || !grid.yLabels.length) {
       return { backgroundColor: "transparent", series: [] };
@@ -93,18 +94,19 @@ export function PretradeCostSurface({
     const common = {
       lang,
       colors,
-      xName: notionalUnit,
-      yName: "ρ",
+      xName: t(lang, "pretrade.axisNotionalTy"),
+      yName: t(lang, "pretrade.rho"),
       zName: t(lang, "pretrade.impactBps"),
       grid,
       zKind: "bps" as const,
       markPoints,
+      visualMapVertical: true,
     };
     if (view === "3d" && glOk) {
       return buildSurface3DOption(common);
     }
     return buildGridHeatmapOption(common);
-  }, [grid, colors, lang, markPoints, notionalUnit, view, glOk]);
+  }, [grid, colors, lang, markPoints, view, glOk]);
 
   const title = t(lang, "pretrade.costSurface");
   const showChart = view === "2d" || glOk;

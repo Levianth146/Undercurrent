@@ -1,11 +1,34 @@
 /* F009 round 6 — spacing / hierarchy (docs/DESIGN.md) */
 /* Round 10 — shell fills viewport; panels flex; charts above status bar */
 
+:root {
+  --uc-header-h: 24px; /* menu bar */
+  --uc-context-h: 22px; /* date/slot strip */
+  --uc-status-h: 22px;
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+}
+
+.uc-app-shell {
+  height: 100vh;
+  max-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.uc-app-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: calc(100vh - var(--uc-header-h) - var(--uc-status-h));
+  max-height: calc(100vh - var(--uc-header-h) - var(--uc-status-h));
+  display: flex;
   overflow: hidden;
 }
 
@@ -127,16 +150,85 @@ body,
   border-left-color: var(--accent);
 }
 
-.uc-module-tree-footer {
-  flex: 0 0 auto;
-  border-top: 1px solid var(--grid);
-  padding: 8px 12px;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  color: var(--muted);
+.uc-menu-bar {
+  height: 24px;
+  flex: 0 0 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--grid);
+  background: var(--panel);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.uc-menu-drop {
+  position: relative;
+}
+
+.uc-menu-drop-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 2px 6px;
+  height: 22px;
+}
+
+.uc-menu-drop-btn:hover,
+.uc-menu-drop-btn[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+.uc-menu-drop-panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 40;
+  min-width: 200px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--grid);
+  box-shadow: none;
+}
+
+.uc-menu-drop-panel button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--grid);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.uc-menu-drop-panel li:last-child button {
+  border-bottom: none;
+}
+
+.uc-menu-drop-panel button:hover,
+.uc-menu-drop-panel button:focus {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  color: var(--accent);
+  outline: none;
+}
+
+.uc-dock-panel {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .uc-dock-panel > .uc-panel-stack {
@@ -146,6 +238,8 @@ body,
   max-height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
+  padding-bottom: 16px;
+  box-sizing: border-box;
 }
 
 .uc-panel-stack {
@@ -184,6 +278,10 @@ body,
 .uc-panel-stack > .ag-theme-uc,
 .uc-panel-stack [data-uc-grid-min] {
   min-height: 160px; /* 24 header + 6×22 rows + padding */
+}
+
+.uc-panel-stack [data-uc-grid-min="8"] {
+  min-height: 200px; /* 24 header + 8×22 rows */
 }
 
 .uc-panel-section {
@@ -258,19 +356,24 @@ body,
   width: calc(100% - 16px);
   display: flex;
   flex-direction: row;
-  align-items: stretch;
-  gap: 12px;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
 }
 
 .uc-quick-read-main {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: none;
 }
 
 .uc-quick-read-stats {
   flex: 0 0 auto;
-  min-width: 140px;
+  min-width: 132px;
   max-width: 220px;
+  margin-left: 0; /* flush right of text — no empty middle */
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   gap: 4px;

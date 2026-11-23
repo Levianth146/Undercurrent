@@ -297,9 +297,7 @@ def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -
                 assert pair.get("err") is None, pair
                 assert pair["sameRow"], f"DQ issues|KPI not same row: {pair}"
 
-            # Nav footer present
-            foot = page.get_by_test_id("module-tree-footer")
-            assert foot.is_visible()
+            assert page.get_by_test_id("menu-bar").is_visible()
 
         assert not all_clip, f"chart text clip/overlap: {all_clip[:12]}"
         assert not all_width, f"one-sided dead space (width < 90%): {all_width}"
