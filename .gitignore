@@ -19,6 +19,9 @@ web/.next/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.testmondata
+.testmondata-*
+.dmypy.json
 coverage/
 .DS_Store
 *.tmp

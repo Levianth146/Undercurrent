@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from tests.integration.conftest import TEST_DB_NAME, database_name
+from tests.integration.conftest import database_name
 
 from undercurrent.engine.main import persist_sim_results
 from undercurrent.engine.sim_execution_module import SimExecutionModule
@@ -82,7 +82,8 @@ def _seed_filled_order(conn: object, *, pid: int) -> int:
 def test_replay_recomputes_filled_order_tca_idempotent(
     db_engine: Engine, test_database: str
 ) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     path = Path("configs/portfolio_init.yaml")
     if not path.is_file():
         pytest.skip("portfolio_init.yaml missing")
@@ -225,7 +226,8 @@ def test_replay_recomputes_filled_order_tca_idempotent(
 
 @pytest.mark.usefixtures("test_database")
 def test_live_prepare_skips_filled(db_engine: Engine, test_database: str) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     path = Path("configs/portfolio_init.yaml")
     if not path.is_file():
         pytest.skip("portfolio_init.yaml missing")

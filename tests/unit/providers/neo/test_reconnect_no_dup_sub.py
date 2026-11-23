@@ -23,6 +23,7 @@ async def test_connect_clears_subs() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.slow
 async def test_n_reconnects_one_handshake_one_sub_set_each() -> None:
     """Simulate loop: connect+subscribe at top only; except only sleeps."""
     handshakes: list[str] = []

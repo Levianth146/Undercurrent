@@ -645,19 +645,23 @@ def run_engine(args: argparse.Namespace) -> int:
         portfolio=sim_port if sim_port.get() is not None else None,
         portfolio_id=int(sim_portfolio_id or 0),
     )
-    _load_sim_orders_for_mode(
-        sim_mod,
-        mode=str(args.mode),
-        session_date=d,
-        config_hash_s=chash,
-        default_rho=rho_p,
-        fee_rate=fee_r,
-    )
-    if sim_mod.orders:
-        print(
-            f"sim_orders_loaded={len(sim_mod.orders)} mode={args.mode} "
-            f"portfolio_id={sim_mod.portfolio_id}"
+    # dry_run must never clear/recompute live sim fills (unit bars/hash tests).
+    if want_sim and not bool(args.dry_run):
+        _load_sim_orders_for_mode(
+            sim_mod,
+            mode=str(args.mode),
+            session_date=d,
+            config_hash_s=chash,
+            default_rho=rho_p,
+            fee_rate=fee_r,
         )
+        if sim_mod.orders:
+            print(
+                f"sim_orders_loaded={len(sim_mod.orders)} mode={args.mode} "
+                f"portfolio_id={sim_mod.portfolio_id}"
+            )
+    elif want_sim and bool(args.dry_run):
+        print("sim_orders_loaded=0 mode=dry-run (sim load skipped)")
     if str(args.mode) == "REPLAY":
         _warn_stale_later_dates(
             session_date=d,

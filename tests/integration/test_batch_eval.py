@@ -7,6 +7,7 @@ import pytest
 from undercurrent.execution.batch_eval import main
 
 
+@pytest.mark.slow
 def test_batch_eval_writes_report(tmp_path: Path) -> None:
     bronze = Path("bronze")
     if not (bronze / "2026-11-16").is_dir():

@@ -409,6 +409,7 @@ def test_7_speed_sleep_before_process(capsys: pytest.CaptureFixture[str]) -> Non
         bars = True
         config = None
         dry_run = True
+        modules = "bars"
 
     sleeps: list[float] = []
 

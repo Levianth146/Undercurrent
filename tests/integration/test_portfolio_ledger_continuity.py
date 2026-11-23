@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from tests.integration.conftest import TEST_DB_NAME, database_name
+from tests.integration.conftest import database_name
 
 from undercurrent.risk.portfolio import SimPortfolioProvider
 from undercurrent.risk.portfolio_ledger import load_provider_for_session
@@ -24,7 +24,8 @@ CFG = "ledger_cfg_test"
 
 @pytest.mark.usefixtures("test_database")
 def test_ledger_t2_and_replay_stable_open(db_engine: Engine, test_database: str) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     if not INIT.is_file():
         pytest.skip("portfolio_init.yaml missing")
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import sync_playwright
 from tests.e2e.web.viewports import VIEWPORTS
 
@@ -84,6 +85,7 @@ def _assert_scroll_and_no_overlap(page, *, tag: str, mid: str) -> None:
     assert info.get("ok"), f"section overlap [{mid} {tag}]: {info.get('overlaps')}"
 
 
+@pytest.mark.e2e_web
 def test_r17_four_viewports_layout_and_screenshots(web_base_url: str, screenshot_dir: Path) -> None:
     out = screenshot_dir
     out.mkdir(parents=True, exist_ok=True)

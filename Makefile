@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow web-lint test-web
+.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow test-web web-lint quick check ruff-changed
 
 DATE ?=
 SPEED ?= 0
@@ -9,15 +9,44 @@ RECORD ?=
 DATES ?=
 N ?= 100
 SEED ?= 42
-
+# xdist workers for make check (cap so total RSS ≤ 1.5 GB — measured ~4)
+PYTEST_WORKERS ?= 4
 
 lint:
 	uv run ruff check src tests
 	uv run mypy src/undercurrent
 	@if [ -f web/package.json ]; then $(MAKE) web-lint; fi
 
+# Changed Python files vs HEAD (tracked diffs + untracked).
+ruff-changed:
+	@files=$$({ git diff --name-only HEAD -- '*.py'; git ls-files --others --exclude-standard -- '*.py'; } | sort -u | tr '\n' ' '); \
+	if [ -n "$$files" ]; then \
+		echo "ruff check (changed): $$files"; \
+		uv run ruff check $$files; \
+	else \
+		echo "ruff: no changed Python files"; \
+	fi
+
 web-lint:
 	cd web && npm run typecheck && npm run check-i18n && npm run check-ui-strings
+
+# Fast iteration loop (target < 60 s). Skills: none.
+quick: ruff-changed
+	uv run dmypy run -- src/undercurrent
+	uv run pytest -q --testmon --testmon-forceselect -m "not slow" -x
+	@if [ -f web/package.json ]; then cd web && npm exec -- vitest run --changed; fi
+
+# Full gate before saying a task is done. Report wall time.
+# E2E (Playwright + shared uvicorn) runs serially after xdist — same worker group still
+# races the session web server under load; keep Chromium off the parallel pool.
+check:
+	@echo "=== make check (HYPOTHESIS_PROFILE=ci, -n $(PYTEST_WORKERS)) ==="
+	uv run ruff check src tests
+	uv run mypy src/undercurrent
+	HYPOTHESIS_PROFILE=ci uv run pytest -q -n $(PYTEST_WORKERS) --dist loadgroup \
+		-m "not slow and not e2e_web"
+	HYPOTHESIS_PROFILE=ci uv run pytest -q -m "e2e_web"
+	@if [ -f web/package.json ]; then $(MAKE) web-lint; cd web && npm test && npm run check-i18n; fi
 
 test:
 	uv run pytest -q -m "not slow"
@@ -68,4 +97,3 @@ pretrade:
 
 batch-eval:
 	uv run python -m undercurrent.execution.batch_eval --dates $(DATES) --n $(N) --seed $(SEED) --bronze-root $(BRONZE_ROOT)
-

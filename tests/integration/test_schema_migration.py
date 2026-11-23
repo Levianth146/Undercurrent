@@ -5,12 +5,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from tests.integration.conftest import TEST_DB_NAME, database_name
+from tests.integration.conftest import database_name
 
 
 @pytest.mark.usefixtures("test_database")
 def test_schema_has_ts_source_and_foreign_net(db_engine: Engine, test_database: str) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     with db_engine.connect() as conn:
         cols = {
             r[0]
@@ -36,12 +37,13 @@ def test_schema_has_ts_source_and_foreign_net(db_engine: Engine, test_database: 
         assert "meta" in dcols
         # Safety: connected DB must be the test database
         current = conn.execute(text("SELECT current_database()")).scalar_one()
-        assert current == TEST_DB_NAME
+        assert str(current).startswith("undercurrent_test")
 
 
 @pytest.mark.usefixtures("test_database")
 def test_schema_f003_bar_config_hash_and_dq_source(db_engine: Engine, test_database: str) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     with db_engine.connect() as conn:
         bcols = {
             r[0]
@@ -96,7 +98,8 @@ def test_schema_f003_bar_config_hash_and_dq_source(db_engine: Engine, test_datab
 
 @pytest.mark.usefixtures("test_database")
 def test_schema_f004_metric_alert_config_hash(db_engine: Engine, test_database: str) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     with db_engine.connect() as conn:
         mcols = {
             r[0]
@@ -134,7 +137,8 @@ def test_schema_f004_metric_alert_config_hash(db_engine: Engine, test_database: 
 @pytest.mark.usefixtures("test_database")
 def test_schema_f005_book_event_and_alert_side(db_engine: Engine, test_database: str) -> None:
     """F005: book_event partition cols + alert.side UNIQUE NULLS NOT DISTINCT."""
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     with db_engine.connect() as conn:
         becols = {
             r[0]
@@ -181,7 +185,8 @@ def test_schema_f005_book_event_and_alert_side(db_engine: Engine, test_database:
 @pytest.mark.usefixtures("test_database")
 def test_schema_f007_sim_fill_config_hash(db_engine: Engine, test_database: str) -> None:
     """F007: sim_fill.config_hash for REPLAY replace-per-config."""
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     with db_engine.connect() as conn:
         cols = {
             r[0]

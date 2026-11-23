@@ -10,8 +10,19 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 
-TEST_DB_NAME = "undercurrent_test"
+_BASE_TEST_DB = "undercurrent_test"
 _ADMIN_DB_NAME = "postgres"
+
+
+def _test_db_name(worker_id: str) -> str:
+    """Per-xdist-worker database so parallel integration suites do not collide."""
+    if worker_id in ("master", ""):
+        return _BASE_TEST_DB
+    return f"{_BASE_TEST_DB}_{worker_id}"
+
+
+# Back-compat alias (serial default name); parallel workers use a suffix.
+TEST_DB_NAME = _BASE_TEST_DB
 
 
 def rewrite_database_url(url: str, database: str) -> str:
@@ -55,22 +66,33 @@ def _alembic_upgrade() -> None:
     command.upgrade(cfg, "head")
 
 
-@pytest.fixture(scope="session")
-def test_database() -> Iterator[str]:
-    """Create ``undercurrent_test``, point DATABASE_URL at it, migrate, drop on teardown.
+def _clear_settings_cache() -> None:
+    from undercurrent.common import settings as settings_mod
 
-    Integration tests must request this fixture (or ``db_engine``). The env var is set
-    only for the test process; the dev database name ``undercurrent`` is never targeted.
+    getter = getattr(settings_mod, "get_settings", None)
+    clear = getattr(getter, "cache_clear", None) if getter is not None else None
+    if callable(clear):
+        clear()
+
+
+@pytest.fixture(scope="session")
+def _itest_db_url(worker_id: str) -> Iterator[str]:
+    """Provision per-worker test DB + migrate; do **not** leave DATABASE_URL set.
+
+    Leaving DATABASE_URL on the test DB for the whole session poisoned contract /
+    e2e tests under serial ``pytest --testmon`` (same process).
     """
+    dbname = _test_db_name(worker_id)
     try:
         base = _base_server_url()
     except Exception as exc:  # noqa: BLE001 — skip if settings unusable
         pytest.skip(f"cannot load DATABASE_URL for itest: {exc}")
 
     admin_url = rewrite_database_url(base, _ADMIN_DB_NAME)
-    test_url = rewrite_database_url(base, TEST_DB_NAME)
-    assert database_name(test_url) == TEST_DB_NAME
+    test_url = rewrite_database_url(base, dbname)
+    assert database_name(test_url) == dbname
     assert database_name(test_url) != "undercurrent"
+    assert database_name(test_url).startswith(_BASE_TEST_DB)
 
     admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     try:
@@ -80,32 +102,47 @@ def test_database() -> Iterator[str]:
         admin.dispose()
         pytest.skip(f"postgres unavailable for itest: {exc}")
 
-    _terminate_and_drop(admin, TEST_DB_NAME)
-    _create_database(admin, TEST_DB_NAME)
+    _terminate_and_drop(admin, dbname)
+    _create_database(admin, dbname)
 
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = test_url
     try:
         _alembic_upgrade()
-        # Confirm we did not migrate the wrong database
-        assert database_name(os.environ["DATABASE_URL"]) == TEST_DB_NAME
-        yield test_url
+        assert database_name(os.environ["DATABASE_URL"]) == dbname
     finally:
+        # Restore immediately so non-integration tests keep the live DB URL.
         if previous is None:
             os.environ.pop("DATABASE_URL", None)
         else:
             os.environ["DATABASE_URL"] = previous
+        _clear_settings_cache()
+
+    try:
+        yield test_url
+    finally:
         try:
-            _terminate_and_drop(admin, TEST_DB_NAME)
+            _terminate_and_drop(admin, dbname)
         finally:
             admin.dispose()
 
 
+@pytest.fixture
+def test_database(_itest_db_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Point DATABASE_URL at the itest DB for **this test only**."""
+    monkeypatch.setenv("DATABASE_URL", _itest_db_url)
+    _clear_settings_cache()
+    try:
+        yield _itest_db_url
+    finally:
+        _clear_settings_cache()
+
+
 @pytest.fixture(scope="session")
-def db_engine(test_database: str) -> Iterator[Engine]:
-    """SQLAlchemy engine bound to ``undercurrent_test`` only."""
-    assert database_name(test_database) == TEST_DB_NAME
-    eng = create_engine(test_database, pool_pre_ping=True)
+def db_engine(_itest_db_url: str) -> Iterator[Engine]:
+    """SQLAlchemy engine bound to the per-worker test database only."""
+    assert database_name(_itest_db_url).startswith(_BASE_TEST_DB)
+    eng = create_engine(_itest_db_url, pool_pre_ping=True)
     try:
         yield eng
     finally:

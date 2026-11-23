@@ -17,6 +17,7 @@ def _args(speed: int) -> object:
         bars = True
         config = None
         dry_run = True
+        modules = "bars"
 
     a = A()
     a.speed = speed

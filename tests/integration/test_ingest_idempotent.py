@@ -6,7 +6,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from tests.integration.conftest import TEST_DB_NAME, database_name
+from tests.integration.conftest import database_name
 
 from undercurrent.common.settings import get_settings
 from undercurrent.store.ingest import run_ingest
@@ -15,10 +15,12 @@ SLICE = Path("tests/fixtures/neo/bronze_slice_2026-11-16")
 
 
 def test_reingest_no_new_quotes(db_engine: Engine, test_database: str) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
-    assert database_name(get_settings().database_url) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
+    assert database_name(get_settings().database_url).startswith("undercurrent_test")
     with db_engine.connect() as conn:
-        assert conn.execute(text("SELECT current_database()")).scalar_one() == TEST_DB_NAME
+        cur = str(conn.execute(text("SELECT current_database()")).scalar_one())
+        assert cur.startswith("undercurrent_test")
 
     run_ingest(session_date="2026-11-16", bronze_root=SLICE)
     with db_engine.connect() as conn:
@@ -32,7 +34,8 @@ def test_reingest_no_new_quotes(db_engine: Engine, test_database: str) -> None:
 
 def test_reingest_dq_issue_count_stable(db_engine: Engine, test_database: str) -> None:
     """Re-ingest fixture slice twice → identical dq_issue count; PHASE_MISMATCH dated."""
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     run_ingest(session_date="2026-11-16", bronze_root=SLICE)
     with db_engine.connect() as conn:
         n1 = int(

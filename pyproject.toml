@@ -26,6 +26,8 @@ dependencies = [
 dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.24",
+  "pytest-xdist>=3.6",
+  "pytest-testmon>=2.1",
   "hypothesis>=6.0",
   "ruff>=0.8",
   "mypy>=1.13",
@@ -64,8 +66,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+# Default -n for make check (override with PYTEST_WORKERS). Keep total RSS ≤ 1.5 GB.
+addopts = "--strict-markers"
 markers = [
-  "slow: full-day API latency / heavy fixture checks (run before F008 commits)",
+  "slow: >10s or full-day / heavy bronze (excluded from make quick/check default)",
+  "integration: needs Postgres and/or bronze / large fixtures",
   "e2e_web: Playwright console screenshots / first-load (needs Chromium)",
 ]
 

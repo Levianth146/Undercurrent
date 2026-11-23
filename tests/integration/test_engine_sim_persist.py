@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from tests.integration.conftest import TEST_DB_NAME, database_name
+from tests.integration.conftest import database_name
 
 from undercurrent.engine.main import persist_sim_results
 from undercurrent.engine.sim_execution_module import SimExecutionModule
@@ -33,7 +33,8 @@ HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap(
     db_engine: Engine, test_database: str
 ) -> None:
-    assert database_name(test_database) == TEST_DB_NAME
+    assert database_name(test_database).startswith("undercurrent_test")
+    assert database_name(test_database) != "undercurrent"
     eng = db_engine
 
     path = Path("configs/portfolio_init.yaml")
