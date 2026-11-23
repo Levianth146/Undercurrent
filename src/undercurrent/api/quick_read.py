@@ -343,13 +343,38 @@ def _vnd_billions(v: float) -> tuple[str, str]:
 
 
 def _pull_phrase(e: Mapping[str, Any]) -> tuple[str, str]:
+    """FORMULAS §B8 — PULL / REPRICE phrasing for quick-read."""
     sym = str(e.get("symbol") or "—")
     hhmm = _clock_hhmm(e.get("ts"))
+    kind = str(e.get("kind") or "PULL").upper()
+    raw = e.get("details")
+    det: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    at_touch = bool(det.get("at_touch") or e.get("at_touch"))
+    if kind == "REPRICE":
+        moved = int(det.get("moved_qty") or _pull_qty(e) or 0)
+        new_px = det.get("new_price") or e.get("new_price")
+        try:
+            px_s = _i(int(float(new_px))) if new_px is not None else "—"
+        except (TypeError, ValueError):
+            px_s = "—"
+        vi = (
+            f"{_bold(sym)} {_mono(hhmm)} dời giá tích cực {_mono(_i(moved))} cp"
+            f" → {_mono(px_s)}"
+        )
+        en = (
+            f"{_bold(sym)} {_mono(hhmm)} reprice {_mono(_i(moved))} sh"
+            f" → {_mono(px_s)}"
+        )
+        return vi, en
     qty = _pull_qty(e)
     vnd = _vnd(e)
     vi_b, en_b = _vnd_billions(vnd)
-    vi = f"{_bold(sym)} {_mono(hhmm)} rút {_mono(_i(qty))} cp ({_mono(vi_b)})"
-    en = f"{_bold(sym)} {_mono(hhmm)} pulled {_mono(_i(qty))} sh ({_mono(en_b)})"
+    if at_touch:
+        verb_vi, verb_en = "rút lệnh tại giá tốt nhất", "pulled at touch"
+    else:
+        verb_vi, verb_en = "rút lệnh (bẫy thanh khoản)", "pulled (liquidity trap)"
+    vi = f"{_bold(sym)} {_mono(hhmm)} {verb_vi} {_mono(_i(qty))} cp ({_mono(vi_b)})"
+    en = f"{_bold(sym)} {_mono(hhmm)} {verb_en} {_mono(_i(qty))} sh ({_mono(en_b)})"
     return vi, en
 
 

@@ -84,5 +84,13 @@ def test_fpt_false_pull_window_emits_zero_pulls() -> None:
         )
     mod.flush_lookahead()
 
-    pulls = [e for e in mod.events if e.get("kind") == "PULL"]
-    assert pulls == [], f"expected 0 pulls, got {pulls}"
+    # Target regression: ASK 50,900 false PULL (§B8a flicker). L1 at_touch
+    # PULLs elsewhere in the window are in-scope under §B8.3.
+    ask_50900 = [
+        e
+        for e in mod.events
+        if e.get("kind") == "PULL"
+        and str(e.get("side") or "").upper() == "ASK"
+        and float(e.get("price") or 0) == 50900.0
+    ]
+    assert ask_50900 == [], f"expected 0 ASK 50900 pulls, got {ask_50900}"

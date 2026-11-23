@@ -31,6 +31,14 @@ book:                    # FORMULAS §B
   stale_book_max_sec: 1.0
   pull_removed_frac: 0.8
   pull_max_seconds: 60
+  # FORMULAS §B8.1 REPRICE — aggressive same-side move of ≥ frac of GrossDrop
+  reprice_moved_frac: 0.50
+  reprice_look_max_sec: 1.0
+  reprice_max_ticks: 3
+  # FORMULAS §B8.4 MULTI_LEVEL_PULL — multi-level cancel cluster
+  multi_pull_min_levels: 2
+  multi_pull_max_sec: 1.0
+  multi_pull_level_frac: 0.50
   trap_window_min: 5
   trap_min_pulls: 2
   trap_cancel_z: 3.0

@@ -40,7 +40,9 @@ from undercurrent.analytics.book import (
     BookParams,
     BookSide,
     BookSnapshot,
+    MultiLevelPullEvent,
     PullEvent,
+    RepriceEvent,
     VirtualBookState,
     WallRegistry,
     WallState,
@@ -48,8 +50,10 @@ from undercurrent.analytics.book import (
     book_params_from_cfg,
     cancel_ratio,
     cancellations_per_level,
+    classify_reprice,
     depth_shares,
     depth_vnd,
+    detect_multi_level_pull,
     detect_pull,
     is_stale_book_reversion,
     is_sweep,
@@ -59,6 +63,8 @@ from undercurrent.analytics.book import (
     ofi_l1_l3,
     pull_confirmed,
     removed_depth_per_level,
+    reprice_dest_confirmed,
+    retreated_qty_at,
     snap_level_qtys,
     spread_ticks,
     sweep_pre_ref,
@@ -136,6 +142,25 @@ class _PendingPull:
     dist_t1: int
     net_cancel_qty: int
     bronze_refs: list[dict[str, Any]]
+    at_touch: bool = False
+    retreated_qty: int = 0
+
+
+@dataclass
+class _PendingReprice:
+    wall: WallState
+    event: RepriceEvent
+    bronze_refs: list[dict[str, Any]]
+
+
+@dataclass
+class _LevelDropObs:
+    ts: datetime
+    side: BookSide
+    price: float
+    q0: int
+    gross_drop: int
+    armed: bool
 
 
 @dataclass
@@ -189,9 +214,17 @@ class SymbolBState:
     pulls: list[tuple[int, PullEvent]] = field(default_factory=list)
     exec_at_wall: dict[tuple[BookSide, float], int] = field(default_factory=dict)
     pending_pulls: list[_PendingPull] = field(default_factory=list)
-    # Latch: once a PULL is emitted for (side, price, wall.t0), do not re-emit
+    pending_reprices: list[_PendingReprice] = field(default_factory=list)
+    # Latch: once a PULL/REPRICE is emitted for (side, price, wall.t0), do not re-emit
     # until a new wall arms (new t0) at that level.
     emitted_pull_keys: set[tuple[BookSide, float, datetime]] = field(default_factory=set)
+    emitted_reprice_keys: set[tuple[BookSide, float, datetime]] = field(
+        default_factory=set
+    )
+    recent_level_drops: list[_LevelDropObs] = field(default_factory=list)
+    emitted_multi_keys: set[tuple[BookSide, tuple[float, ...]]] = field(
+        default_factory=set
+    )
     stale_book_n: int = 0
     virtual_book: VirtualBookState = field(default_factory=VirtualBookState)
     cr_history_bid: list[float] = field(default_factory=list)
@@ -497,15 +530,18 @@ class BookIntegrityModule:
             st.bar_acc.pull_count_ask += 1
         details: dict[str, Any] = {
             "dt": pull.dt_seconds,
-            "qty_vnd": pull.qty_vnd,
+            "qty_vnd": float(pull.cancel_sum) * float(pull.price),
             "distance_ticks_before": pull.dist_t0,
             "distance_ticks_after": pull.dist_t1,
             "t0": pull.t0.isoformat(),
             "t1": pull.t1.isoformat(),
             "net_cancel": pull.cancel_sum,
             "wall_qty_t0": pull.qty,
+            "at_touch": bool(pull.at_touch),
             "bronze_refs": list(bronze_refs),
         }
+        if pull.retreated_qty:
+            details["retreated_qty"] = pull.retreated_qty
         if st.walls is not None and st.walls.level_size_warmup:
             details["warmup"] = [WARMUP_SAME_SESSION]
         self.events.append(
@@ -517,6 +553,95 @@ class BookIntegrityModule:
                 "side": pull.side.value,
                 "price": pull.price,
                 "qty": pull.qty,
+                "details": details,
+                "session_date": self.session_date,
+                "config_hash": self.config_hash,
+                "run_id": self.run_id,
+            }
+        )
+
+    def _emit_reprice(
+        self,
+        *,
+        symbol: str,
+        st: SymbolBState,
+        ev: RepriceEvent,
+        ts: datetime,
+        bronze_refs: list[dict[str, Any]],
+    ) -> None:
+        latch_key = (ev.side, float(ev.price), ev.t0)
+        if latch_key in st.emitted_reprice_keys or latch_key in st.emitted_pull_keys:
+            return
+        st.emitted_reprice_keys.add(latch_key)
+        # Latch also blocks a later PULL on the same wall (mutually exclusive)
+        st.emitted_pull_keys.add(latch_key)
+        eid = self._alloc_event()
+        details: dict[str, Any] = {
+            "dt": ev.dt_seconds,
+            "t0": ev.t0.isoformat(),
+            "t1": ev.t1.isoformat(),
+            "new_price": ev.new_price,
+            "moved_qty": ev.moved_qty,
+            "cancelled_net": ev.cancelled_net,
+            "wall_qty_t0": ev.wall_qty_t0,
+            "net_cancel": ev.cancelled_net,
+            "gross_drop": ev.gross_drop,
+            "qty_vnd": float(ev.cancelled_net) * float(ev.price),
+            "distance_ticks_before": ev.dist_t0,
+            "distance_ticks_after": ev.dist_t1,
+            "at_touch": bool(ev.at_touch),
+            "bronze_refs": list(bronze_refs),
+        }
+        if st.walls is not None and st.walls.level_size_warmup:
+            details["warmup"] = [WARMUP_SAME_SESSION]
+        self.events.append(
+            {
+                "event_id": eid,
+                "ts": ts,
+                "symbol": symbol,
+                "kind": "REPRICE",
+                "side": ev.side.value,
+                "price": ev.price,
+                "qty": ev.wall_qty_t0,
+                "details": details,
+                "session_date": self.session_date,
+                "config_hash": self.config_hash,
+                "run_id": self.run_id,
+            }
+        )
+
+    def _emit_multi_level_pull(
+        self,
+        *,
+        symbol: str,
+        st: SymbolBState,
+        ev: MultiLevelPullEvent,
+        bronze_refs: list[dict[str, Any]],
+    ) -> None:
+        # Latch by side + price set so the same cluster does not re-fire every snap
+        key = (ev.side, tuple(sorted(px for px, _ in ev.levels)))
+        if key in st.emitted_multi_keys:
+            return
+        st.emitted_multi_keys.add(key)
+        eid = self._alloc_event()
+        details: dict[str, Any] = {
+            "levels": [
+                {"price": px, "gross_drop": gd} for px, gd in ev.levels
+            ],
+            "total_qty": ev.total_qty,
+            "total_vnd": ev.total_vnd,
+            "net_cancel": ev.total_qty,
+            "bronze_refs": list(bronze_refs),
+        }
+        self.events.append(
+            {
+                "event_id": eid,
+                "ts": ev.t1,
+                "symbol": symbol,
+                "kind": "MULTI_LEVEL_PULL",
+                "side": ev.side.value,
+                "price": ev.levels[0][0] if ev.levels else None,
+                "qty": ev.total_qty,
                 "details": details,
                 "session_date": self.session_date,
                 "config_hash": self.config_hash,
@@ -645,7 +770,36 @@ class BookIntegrityModule:
                         key = (side, price)
                         st.exec_at_wall[key] = st.exec_at_wall.get(key, 0) + int(eqty)
 
-                # Confirm pending pulls with this snap as t1+1
+                # Confirm pending REPRICE (dest qty) then PULL (source qty)
+                still_reprices: list[_PendingReprice] = []
+                for pend_r in st.pending_reprices:
+                    q_dest = level_qty_in_window(
+                        snap, side=pend_r.event.side, price=pend_r.event.new_price
+                    )
+                    if q_dest is None:
+                        continue
+                    if reprice_dest_confirmed(
+                        qty_dest_next=q_dest, moved_qty=pend_r.event.moved_qty
+                    ):
+                        # Also require source level not restored above q at t1
+                        q_src = level_qty_in_window(
+                            snap, side=pend_r.event.side, price=pend_r.event.price
+                        )
+                        src_ok = q_src is None or pull_confirmed(
+                            q_t1=max(0, pend_r.wall.qty0 - pend_r.event.gross_drop),
+                            q_next=int(q_src),
+                        )
+                        if src_ok:
+                            self._emit_reprice(
+                                symbol=symbol,
+                                st=st,
+                                ev=pend_r.event,
+                                ts=pend_r.event.t1,
+                                bronze_refs=pend_r.bronze_refs,
+                            )
+                    # else drop
+                st.pending_reprices = still_reprices
+
                 still_pending: list[_PendingPull] = []
                 for pend_p in st.pending_pulls:
                     q_next = level_qty_in_window(
@@ -665,6 +819,8 @@ class BookIntegrityModule:
                             dist_t1=pend_p.dist_t1,
                             dt_seconds=(pend_p.t1 - pend_p.wall.t0).total_seconds(),
                             cancel_sum=pend_p.net_cancel_qty,
+                            at_touch=pend_p.at_touch,
+                            retreated_qty=pend_p.retreated_qty,
                         )
                         self._emit_pull(
                             symbol=symbol,
@@ -676,8 +832,11 @@ class BookIntegrityModule:
                     # else restored → drop candidate
                 st.pending_pulls = still_pending
 
-                # Net-cancel pull candidates vs walls armed as of t−1 (before wall update)
+                # Net-cancel candidates vs walls armed as of t−1 (before wall update)
                 pending_keys = {(pp.wall.side, pp.wall.price) for pp in st.pending_pulls}
+                pending_keys |= {
+                    (pr.wall.side, pr.wall.price) for pr in st.pending_reprices
+                }
                 for wall in st.walls.armed_walls():
                     key = (wall.side, wall.price)
                     latch_key = (wall.side, float(wall.price), wall.t0)
@@ -685,6 +844,7 @@ class BookIntegrityModule:
                         ts <= wall.t0
                         or key in pending_keys
                         or latch_key in st.emitted_pull_keys
+                        or latch_key in st.emitted_reprice_keys
                     ):
                         continue
                     q_t1 = level_qty_in_window(snap, side=wall.side, price=wall.price)
@@ -699,12 +859,44 @@ class BookIntegrityModule:
                         st.walls.note_cancel_touch(wall.side, wall.price)
                     if wall.side is BookSide.BID and snap.bid:
                         best = snap.bid[0].price
+                        opp = snap.ask[0].price if snap.ask else None
                     elif wall.side is BookSide.ASK and snap.ask:
                         best = snap.ask[0].price
+                        opp = snap.bid[0].price if snap.bid else None
                     else:
                         best = wall.price
+                        opp = None
                     dist1 = ticks_between(
                         _tick_exchange(exchange), wall.price, best, config=cfg
+                    )
+                    at_touch = wall.dist_t0 == 0
+                    # §B8.1 REPRICE before PULL (mutually exclusive under defaults)
+                    rep = classify_reprice(
+                        wall=wall,
+                        t1=ts,
+                        gross_drop=nc,
+                        snap_t0=prev,
+                        snap_t1=snap,
+                        opposite_touch=opp,
+                        params=p,
+                        exchange=_tick_exchange(exchange),
+                        config=cfg,
+                        exec_map_t1=(
+                            exec_ask_c if wall.side is BookSide.ASK else exec_bid_c
+                        ),
+                        at_touch=at_touch,
+                    )
+                    if rep is not None:
+                        st.pending_reprices.append(
+                            _PendingReprice(
+                                wall=wall,
+                                event=rep,
+                                bronze_refs=list(interval_refs),
+                            )
+                        )
+                        continue
+                    retreated = retreated_qty_at(
+                        side=wall.side, p=wall.price, snap_t0=prev, snap_t1=snap
                     )
                     cand = detect_pull(
                         wall=wall,
@@ -712,6 +904,8 @@ class BookIntegrityModule:
                         net_cancel_qty=nc,
                         dist_t1=dist1,
                         params=p,
+                        at_touch=at_touch,
+                        retreated_qty=retreated,
                     )
                     if cand is not None:
                         st.pending_pulls.append(
@@ -722,7 +916,74 @@ class BookIntegrityModule:
                                 dist_t1=dist1,
                                 net_cancel_qty=nc,
                                 bronze_refs=list(interval_refs),
+                                at_touch=at_touch,
+                                retreated_qty=retreated,
                             )
+                        )
+
+                # §B8.4 MULTI_LEVEL_PULL — top-3 GrossDrop cluster
+                cutoff = ts - timedelta(seconds=p.multi_pull_max_sec)
+                for side, rem_map, exec_map in (
+                    (BookSide.BID, rem_bid, exec_bid_c),
+                    (BookSide.ASK, rem_ask, exec_ask_c),
+                ):
+                    levels_prev = (
+                        list(prev.bid[:3])
+                        if side is BookSide.BID
+                        else list(prev.ask[:3])
+                    )
+                    for lv in levels_prev:
+                        px = float(lv.price)
+                        q0 = int(lv.qty)
+                        rem = int(rem_map.get(px, 0))
+                        ex = int(exec_map.get(px, 0))
+                        gd = max(0, rem - ex)
+                        if gd <= 0 or q0 <= 0:
+                            continue
+                        armed = st.walls.armed_wall(side, px) is not None
+                        st.recent_level_drops.append(
+                            _LevelDropObs(
+                                ts=ts,
+                                side=side,
+                                price=px,
+                                q0=q0,
+                                gross_drop=gd,
+                                armed=armed,
+                            )
+                        )
+                st.recent_level_drops = [
+                    o for o in st.recent_level_drops if o.ts >= cutoff
+                ]
+                wall_thr = float(st.walls.wall_qty_threshold() or 0.0)
+                for side in (BookSide.BID, BookSide.ASK):
+                    # Sum GrossDrop per price across the window; keep earliest q0
+                    acc: dict[float, list[Any]] = {}
+                    for o in sorted(
+                        (x for x in st.recent_level_drops if x.side is side),
+                        key=lambda x: x.ts,
+                    ):
+                        cur = acc.get(o.price)
+                        if cur is None:
+                            acc[o.price] = [o.q0, o.gross_drop, o.armed]
+                        else:
+                            cur[1] += o.gross_drop
+                            cur[2] = bool(cur[2] or o.armed)
+                    multi = detect_multi_level_pull(
+                        side=side,
+                        t1=ts,
+                        level_drops=[
+                            (px, int(v[0]), int(v[1]), bool(v[2]))
+                            for px, v in acc.items()
+                        ],
+                        wall_qty_threshold=wall_thr,
+                        params=p,
+                    )
+                    if multi is not None:
+                        self._emit_multi_level_pull(
+                            symbol=symbol,
+                            st=st,
+                            ev=multi,
+                            bronze_refs=list(interval_refs),
                         )
 
                 wall_upd = st.walls.on_snapshot(

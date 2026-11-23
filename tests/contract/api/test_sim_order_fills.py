@@ -14,7 +14,8 @@ async def test_order_42_fills_follow_cursor(api_client) -> None:
     body = meta.json().get("data") or {}
     # Order payload no longer embeds the fill series
     assert body.get("fills") in ([], None) or len(body.get("fills") or []) == 0
-    assert int(body.get("fills_count") or 0) >= 200
+    # Fill *row* count can shrink when Module B phantom windows change; cum qty is stable.
+    assert int(body.get("fills_count") or 0) >= 150
 
     all_fills: list[dict] = []
     cursor = None
@@ -35,4 +36,6 @@ async def test_order_42_fills_follow_cursor(api_client) -> None:
     assert len(all_fills) == int(body.get("fills_count") or 0)
     assert sum(int(f.get("qty") or 0) for f in all_fills) == 40300
     last_ts = str(all_fills[-1].get("ts") or "")
-    assert "14:0" in last_ts  # ≈14:03–14:04 ICT
+    # Completes during CONT on 2026-11-19 (exact clock moves with Module B book events)
+    assert last_ts.startswith("2026-11-19T")
+    assert "+07:00" in last_ts

@@ -93,6 +93,12 @@ class BookParams:
     level_size_min_points: int = 300
     level_size_sample_cap: int = 2000
     stale_book_max_sec: float = 1.0
+    reprice_moved_frac: float = 0.50
+    reprice_look_max_sec: float = 1.0
+    reprice_max_ticks: int = 3
+    multi_pull_min_levels: int = 2
+    multi_pull_max_sec: float = 1.0
+    multi_pull_level_frac: float = 0.50
 
 
 def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
@@ -113,6 +119,12 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
         level_size_min_points=int(book.get("level_size_min_points", 300)),
         level_size_sample_cap=int(book.get("level_size_sample_cap", 2000)),
         stale_book_max_sec=float(book.get("stale_book_max_sec", 1.0)),
+        reprice_moved_frac=float(book.get("reprice_moved_frac", 0.50)),
+        reprice_look_max_sec=float(book.get("reprice_look_max_sec", 1.0)),
+        reprice_max_ticks=int(book.get("reprice_max_ticks", 3)),
+        multi_pull_min_levels=int(book.get("multi_pull_min_levels", 2)),
+        multi_pull_max_sec=float(book.get("multi_pull_max_sec", 1.0)),
+        multi_pull_level_frac=float(book.get("multi_pull_level_frac", 0.50)),
     )
 
 
@@ -266,6 +278,38 @@ class PullEvent:
     dist_t1: int
     dt_seconds: float
     cancel_sum: int
+    at_touch: bool = False
+    retreated_qty: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class RepriceEvent:
+    """FORMULAS §B8.1 — aggressive same-side move of wall qty."""
+
+    side: BookSide
+    price: float
+    new_price: float
+    t0: datetime
+    t1: datetime
+    wall_qty_t0: int
+    moved_qty: int
+    cancelled_net: int
+    gross_drop: int
+    dist_t0: int
+    dist_t1: int
+    dt_seconds: float
+    at_touch: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MultiLevelPullEvent:
+    """FORMULAS §B8.4 — multi-level cancel cluster on one side."""
+
+    side: BookSide
+    t1: datetime
+    levels: tuple[tuple[float, int], ...]  # (price, gross_drop)
+    total_qty: int
+    total_vnd: float
 
 
 def _levels(side: list[BookLevel]) -> list[BookLevel]:
@@ -777,6 +821,10 @@ class WallRegistry:
         self._wall_qty_min_cache = val
         return val
 
+    def wall_qty_threshold(self) -> float | None:
+        """Public pct90 wall size threshold (FORMULAS §B8 / §B8.4)."""
+        return self._wall_qty_min()
+
     def ingest_level_sizes(self, values: Sequence[float], *, rng_seed: int = 0) -> None:
         """Append / reservoir-sample level qtys (same-session cold-start)."""
         self.level_size_seen = reservoir_add(
@@ -883,11 +931,12 @@ class WallRegistry:
                             self.armed_ever_ask += 1
                 elif key in self._armed:
                     prev = self._armed[key]
+                    # Peak wall size during the arm episode (FORMULAS §B8 wall_qty_t0)
                     self._armed[key] = WallState(
                         side=prev.side,
                         price=prev.price,
                         t0=prev.t0,
-                        qty0=prev.qty0,
+                        qty0=max(prev.qty0, int(lv.qty)),
                         dist_t0=prev.dist_t0,
                         consecutive=streak,
                     )
@@ -910,17 +959,20 @@ def detect_pull(
     net_cancel_qty: int,
     dist_t1: int,
     params: BookParams,
+    at_touch: bool = False,
+    retreated_qty: int = 0,
 ) -> PullEvent | None:
-    """FORMULAS §B8 — net cancel ≥ frac·q0, dist decreased, within pull_max_seconds.
+    """FORMULAS §B8.2 — GrossDrop ≥ frac·q0; dist decreased or L1 at_touch.
 
     Caller must confirm with the next accepted snapshot (level not restored).
+    Mutually exclusive with REPRICE under default fracs (§B8.2).
     """
     dt = (t1 - wall.t0).total_seconds()
     if dt < 0 or dt > params.pull_max_seconds:
         return None
     if net_cancel_qty < params.pull_removed_frac * wall.qty0:
         return None
-    if dist_t1 >= wall.dist_t0:
+    if not at_touch and dist_t1 >= wall.dist_t0:
         return None
     return PullEvent(
         side=wall.side,
@@ -933,12 +985,201 @@ def detect_pull(
         dist_t1=dist_t1,
         dt_seconds=dt,
         cancel_sum=net_cancel_qty,
+        at_touch=at_touch,
+        retreated_qty=max(0, int(retreated_qty)),
     )
 
 
 def pull_confirmed(*, q_t1: int, q_next: int) -> bool:
     """FORMULAS §B8 — next accepted snap does not restore the level above q_t1."""
     return q_next <= q_t1
+
+
+def _qty_at(snap: BookSnapshot, *, side: BookSide, price: float) -> int:
+    q = level_qty_in_window(snap, side=side, price=price)
+    return int(q or 0)
+
+
+def aggressive_gain_at(
+    *,
+    side: BookSide,
+    p: float,
+    p_star: float,
+    snap_t0: BookSnapshot,
+    snap_t1: BookSnapshot,
+    exec_at_p_star: int = 0,
+) -> int:
+    """Qty newly present at p* after removing exec attribution (FORMULAS §B8.1).
+
+    If p* only had a nascent size at t0 (< 25% of t1), treat Moved as the t1 size
+    (same-frame appearance; FPT 44,200 grew 2,400→104,900 one snap later).
+    """
+    if side is BookSide.BID:
+        if p_star <= p:
+            return 0
+    elif p_star >= p:
+        return 0
+    q0 = _qty_at(snap_t0, side=side, price=p_star)
+    q1 = _qty_at(snap_t1, side=side, price=p_star)
+    ex = max(0, int(exec_at_p_star))
+    if q1 <= 0:
+        return 0
+    if q0 < 0.25 * q1:
+        return max(0, q1 - ex)
+    return max(0, q1 - q0 - ex)
+
+
+def classify_reprice(
+    *,
+    wall: WallState,
+    t1: datetime,
+    gross_drop: int,
+    snap_t0: BookSnapshot,
+    snap_t1: BookSnapshot,
+    opposite_touch: float | None,
+    params: BookParams,
+    exchange: str,
+    config: dict[str, Any] | None,
+    exec_map_t1: dict[float, int] | None = None,
+    at_touch: bool = False,
+) -> RepriceEvent | None:
+    """FORMULAS §B8.1 — pick best aggressive p*; moved_qty = min(Moved, GrossDrop).
+
+    Destination next-snap confirm is the caller's responsibility.
+    """
+    if gross_drop <= 0:
+        return None
+    # Substantial drop vs wall size — avoid latching on tiny flicker GrossDrop
+    if gross_drop < params.reprice_moved_frac * wall.qty0:
+        return None
+    dt = (t1 - wall.t0).total_seconds()
+    if dt < 0 or dt > params.pull_max_seconds:
+        return None
+    levels = _levels(snap_t1.ask if wall.side is BookSide.ASK else snap_t1.bid)
+    best: tuple[float, int] | None = None
+    exec_map = exec_map_t1 or {}
+    for lv in levels:
+        p_star = float(lv.price)
+        # within reprice_max_ticks of p
+        try:
+            n_ticks = ticks_between(exchange, wall.price, p_star, config=config)
+        except (TypeError, ValueError):
+            continue
+        if n_ticks > params.reprice_max_ticks:
+            continue
+        # must not cross opposite touch
+        if opposite_touch is not None:
+            if wall.side is BookSide.BID and p_star >= opposite_touch:
+                continue
+            if wall.side is BookSide.ASK and p_star <= opposite_touch:
+                continue
+        moved = aggressive_gain_at(
+            side=wall.side,
+            p=wall.price,
+            p_star=p_star,
+            snap_t0=snap_t0,
+            snap_t1=snap_t1,
+            exec_at_p_star=int(exec_map.get(p_star, 0)),
+        )
+        if moved <= 0:
+            continue
+        if best is None or moved > best[1] or (moved == best[1] and p_star < best[0]):
+            best = (p_star, moved)
+    if best is None:
+        return None
+    p_star, moved_raw = best
+    moved_qty = min(int(moved_raw), int(gross_drop))
+    if moved_qty < params.reprice_moved_frac * gross_drop:
+        return None
+    cancelled_net = max(0, int(gross_drop) - moved_qty)
+    if wall.side is BookSide.BID and snap_t1.bid:
+        best_px = snap_t1.bid[0].price
+    elif wall.side is BookSide.ASK and snap_t1.ask:
+        best_px = snap_t1.ask[0].price
+    else:
+        best_px = wall.price
+    try:
+        dist1 = ticks_between(exchange, wall.price, best_px, config=config)
+    except (TypeError, ValueError):
+        dist1 = wall.dist_t0
+    return RepriceEvent(
+        side=wall.side,
+        price=wall.price,
+        new_price=p_star,
+        t0=wall.t0,
+        t1=t1,
+        wall_qty_t0=wall.qty0,
+        moved_qty=moved_qty,
+        cancelled_net=cancelled_net,
+        gross_drop=int(gross_drop),
+        dist_t0=wall.dist_t0,
+        dist_t1=dist1,
+        dt_seconds=dt,
+        at_touch=at_touch,
+    )
+
+
+def reprice_dest_confirmed(*, qty_dest_next: int, moved_qty: int) -> bool:
+    """FORMULAS §B8.1 — qty at p* after t1′ ≥ 0.8 · moved_qty."""
+    return int(qty_dest_next) >= int(0.8 * moved_qty)
+
+
+def retreated_qty_at(
+    *,
+    side: BookSide,
+    p: float,
+    snap_t0: BookSnapshot,
+    snap_t1: BookSnapshot,
+) -> int:
+    """Informational: qty gain at a less-aggressive price (deeper than p)."""
+    levels = _levels(snap_t1.ask if side is BookSide.ASK else snap_t1.bid)
+    total = 0
+    for lv in levels:
+        p2 = float(lv.price)
+        if side is BookSide.BID:
+            if p2 >= p:
+                continue
+        elif p2 <= p:
+            continue
+        q0 = _qty_at(snap_t0, side=side, price=p2)
+        q1 = _qty_at(snap_t1, side=side, price=p2)
+        total += max(0, q1 - q0)
+    return total
+
+
+def detect_multi_level_pull(
+    *,
+    side: BookSide,
+    t1: datetime,
+    level_drops: Sequence[tuple[float, int, int, bool]],
+    # (price, q_t0, gross_drop, is_armed_wall)
+    wall_qty_threshold: float,
+    params: BookParams,
+) -> MultiLevelPullEvent | None:
+    """FORMULAS §B8.4 — ≥N top-3 levels with GrossDrop ≥ frac·q0; Σ ≥ wall pct90."""
+    qualifying: list[tuple[float, int]] = []
+    any_armed = False
+    for price, q0, gd, armed in level_drops:
+        if q0 <= 0 or gd < params.multi_pull_level_frac * q0:
+            continue
+        qualifying.append((float(price), int(gd)))
+        if armed:
+            any_armed = True
+    if len(qualifying) < params.multi_pull_min_levels or not any_armed:
+        return None
+    total = sum(gd for _, gd in qualifying)
+    if total < wall_qty_threshold:
+        return None
+    # Sort by price ascending for stable output
+    qualifying.sort(key=lambda x: x[0])
+    total_vnd = sum(px * gd for px, gd in qualifying)
+    return MultiLevelPullEvent(
+        side=side,
+        t1=t1,
+        levels=tuple(qualifying),
+        total_qty=total,
+        total_vnd=float(total_vnd),
+    )
 
 
 def is_l1_fully_executed(

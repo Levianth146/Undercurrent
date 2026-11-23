@@ -133,7 +133,7 @@ def book_timeline(
             SELECT event_id, ts, kind, side, price, qty, details
             FROM analytics.book_event
             WHERE session_date = :d AND config_hash = :h AND symbol = :s
-              AND kind IN ('PULL', 'WALL', 'SWEEP')
+              AND kind IN ('PULL', 'REPRICE', 'MULTI_LEVEL_PULL', 'WALL', 'SWEEP')
             ORDER BY ts ASC
             LIMIT 2000
             """
@@ -267,7 +267,7 @@ def book_terrain(
                 SELECT event_id, ts, kind, side, price, qty
                 FROM analytics.book_event
                 WHERE session_date = :d AND config_hash = :h AND symbol = :s
-                  AND kind IN ('PULL', 'WALL')
+                  AND kind IN ('PULL', 'REPRICE', 'MULTI_LEVEL_PULL', 'WALL')
                 ORDER BY ts ASC
                 LIMIT 2000
                 """
