@@ -80,6 +80,10 @@ class BookParams:
 
     wall_size_pct: float
     wall_min_snapshots: int
+    wall_min_age_sec: float
+    l1_min_age_sec: float
+    echo_lookback_sec: float
+    echo_exec_frac: float
     pull_removed_frac: float
     pull_max_seconds: float
     thin_book_depth_pct: float
@@ -106,6 +110,10 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
     return BookParams(
         wall_size_pct=float(book["wall_size_pct"]),
         wall_min_snapshots=int(book["wall_min_snapshots"]),
+        wall_min_age_sec=float(book.get("wall_min_age_sec", 1.0)),
+        l1_min_age_sec=float(book.get("l1_min_age_sec", 3.0)),
+        echo_lookback_sec=float(book.get("echo_lookback_sec", 2.0)),
+        echo_exec_frac=float(book.get("echo_exec_frac", 0.50)),
         pull_removed_frac=float(book["pull_removed_frac"]),
         pull_max_seconds=float(book["pull_max_seconds"]),
         thin_book_depth_pct=float(book["thin_book_depth_pct"]),
@@ -126,6 +134,23 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
         multi_pull_max_sec=float(book.get("multi_pull_max_sec", 1.0)),
         multi_pull_level_frac=float(book.get("multi_pull_level_frac", 0.50)),
     )
+
+
+def confirm_window_sec(params: BookParams) -> float:
+    """FORMULAS §B8 — confirm horizon after t1."""
+    return max(float(params.stale_book_max_sec), 1.0)
+
+
+def is_aggressor_echo(
+    *,
+    exec_at_level: int,
+    wall_qty_t0: int,
+    params: BookParams,
+) -> bool:
+    """FORMULAS §B8 — filled aggressor echoed as a brief wall (ECHO_SUPPRESSED)."""
+    if wall_qty_t0 <= 0:
+        return False
+    return int(exec_at_level) >= params.echo_exec_frac * int(wall_qty_t0)
 
 
 def snap_level_qtys(snap: BookSnapshot) -> list[float]:
@@ -264,6 +289,7 @@ class WallState:
     qty0: int
     dist_t0: int
     consecutive: int
+    first_seen: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -791,19 +817,25 @@ class WallUpdate:
 
 @dataclass
 class WallRegistry:
-    """FORMULAS §B8 — track large levels across consecutive accepted snapshots."""
+    """FORMULAS §B8 — track large levels across distinct accepted book states."""
 
     level_size_baseline: list[float]
     params: BookParams
     level_size_warmup: bool = False
     level_size_seen: int = 0
+    # Distinct-state count at (side, price) while continuous & ≥ wall size
     _streak: dict[tuple[BookSide, float], int] = field(default_factory=dict)
+    _last_qty: dict[tuple[BookSide, float], int] = field(default_factory=dict)
+    _first_seen: dict[tuple[BookSide, float], datetime] = field(default_factory=dict)
+    # One persistence pulse when age first crosses the threshold (flat walls).
+    _age_pulsed: dict[tuple[BookSide, float], bool] = field(default_factory=dict)
     _armed: dict[tuple[BookSide, float], WallState] = field(default_factory=dict)
     # Session diagnostics for 0-pull report
     armed_ever_bid: int = 0
     armed_ever_ask: int = 0
     cancel_touch_bid: int = 0
     cancel_touch_ask: int = 0
+    echo_suppressed_n: int = 0
     _armed_logged: set[tuple[BookSide, float]] = field(default_factory=set)
     _cancel_logged: set[tuple[BookSide, float]] = field(default_factory=set)
     # Cached pctile of baseline (sorting 2k floats every snapshot dominated the hot path).
@@ -873,6 +905,9 @@ class WallRegistry:
         dropped: list[tuple[BookSide, float]],
     ) -> None:
         self._streak.pop(key, None)
+        self._last_qty.pop(key, None)
+        self._first_seen.pop(key, None)
+        self._age_pulsed.pop(key, None)
         if key in self._armed:
             self._armed.pop(key, None)
             dropped.append(key)
@@ -886,8 +921,9 @@ class WallRegistry:
         floor: float,
         ceiling: float,
         config: dict[str, Any] | None = None,
+        exec_since_first: dict[tuple[BookSide, float], int] | None = None,
     ) -> WallUpdate:
-        """Update consecutive presence; arm walls after wall_min_snapshots."""
+        """Update distinct-state presence; arm after N distinct + age (FORMULAS §B8)."""
         qty_min = self._wall_qty_min()
         newly: list[tuple[BookSide, float]] = []
         dropped: list[tuple[BookSide, float]] = []
@@ -895,6 +931,7 @@ class WallRegistry:
             # Baseline still warming — do not arm or accumulate streaks yet
             return WallUpdate()
         seen: set[tuple[BookSide, float]] = set()
+        exec_map = exec_since_first or {}
         for side, levels, best in (
             (BookSide.ASK, _levels(snap.ask), snap.ask[0].price if snap.ask else None),
             (BookSide.BID, _levels(snap.bid), snap.bid[0].price if snap.bid else None),
@@ -910,26 +947,63 @@ class WallRegistry:
                 if lv.qty < qty_min:
                     self._drop_key(key, dropped=dropped)
                     continue
-                streak = self._streak.get(key, 0) + 1
-                self._streak[key] = streak
+                prev_qty = self._last_qty.get(key)
+                if key not in self._first_seen:
+                    self._first_seen[key] = ts
+                    self._streak[key] = 1
+                    self._last_qty[key] = int(lv.qty)
+                elif prev_qty is None or int(lv.qty) != int(prev_qty):
+                    # Distinct book state at this level
+                    self._streak[key] = self._streak.get(key, 0) + 1
+                    self._last_qty[key] = int(lv.qty)
+                first = self._first_seen[key]
                 dist = ticks_between(exchange, lv.price, best, config=config)
-                if streak >= self.params.wall_min_snapshots and key not in self._armed:
-                    self._armed[key] = WallState(
-                        side=side,
-                        price=lv.price,
-                        t0=ts,
-                        qty0=lv.qty,
-                        dist_t0=dist,
-                        consecutive=streak,
-                    )
-                    newly.append(key)
-                    if key not in self._armed_logged:
-                        self._armed_logged.add(key)
-                        if side is BookSide.BID:
-                            self.armed_ever_bid += 1
-                        else:
-                            self.armed_ever_ask += 1
-                elif key in self._armed:
+                age_need = (
+                    self.params.l1_min_age_sec
+                    if dist == 0
+                    else self.params.wall_min_age_sec
+                )
+                age_ok = (ts - first).total_seconds() >= age_need
+                # Flat wall: identical frames do not increment, but crossing the
+                # age threshold counts as one persistence "state" so a stable
+                # level can still reach wall_min_snapshots (Bug 1 anti-flicker
+                # still blocks sub-second echoes via age_ok).
+                if (
+                    age_ok
+                    and ts > first  # need a later observation, not the first frame
+                    and not self._age_pulsed.get(key, False)
+                    and self._streak.get(key, 0) < self.params.wall_min_snapshots
+                ):
+                    self._streak[key] = self._streak.get(key, 0) + 1
+                    self._age_pulsed[key] = True
+                streak = self._streak.get(key, 0)
+                echo_qty = int(exec_map.get(key, 0))
+                if key not in self._armed:
+                    if streak >= self.params.wall_min_snapshots and age_ok:
+                        if is_aggressor_echo(
+                            exec_at_level=echo_qty,
+                            wall_qty_t0=int(lv.qty),
+                            params=self.params,
+                        ):
+                            self.echo_suppressed_n += 1
+                            continue
+                        self._armed[key] = WallState(
+                            side=side,
+                            price=lv.price,
+                            t0=ts,
+                            qty0=lv.qty,
+                            dist_t0=dist,
+                            consecutive=streak,
+                            first_seen=first,
+                        )
+                        newly.append(key)
+                        if key not in self._armed_logged:
+                            self._armed_logged.add(key)
+                            if side is BookSide.BID:
+                                self.armed_ever_bid += 1
+                            else:
+                                self.armed_ever_ask += 1
+                else:
                     prev = self._armed[key]
                     # Peak wall size during the arm episode (FORMULAS §B8 wall_qty_t0)
                     self._armed[key] = WallState(
@@ -939,6 +1013,7 @@ class WallRegistry:
                         qty0=max(prev.qty0, int(lv.qty)),
                         dist_t0=prev.dist_t0,
                         consecutive=streak,
+                        first_seen=prev.first_seen or first,
                     )
         for key in list(self._streak):
             if key not in seen:
@@ -950,6 +1025,13 @@ class WallRegistry:
 
     def armed_walls(self) -> list[WallState]:
         return list(self._armed.values())
+
+    def first_seen_at(self, side: BookSide, price: float) -> datetime | None:
+        return self._first_seen.get((side, price))
+
+    def tracked_levels(self) -> list[tuple[BookSide, float, datetime]]:
+        """(side, price, first_seen) for levels currently accumulating presence."""
+        return [(s, p, t) for (s, p), t in self._first_seen.items()]
 
 
 def detect_pull(
@@ -991,8 +1073,13 @@ def detect_pull(
 
 
 def pull_confirmed(*, q_t1: int, q_next: int) -> bool:
-    """FORMULAS §B8 — next accepted snap does not restore the level above q_t1."""
-    return q_next <= q_t1
+    """FORMULAS §B8 — a later accepted state does not restore the level above q_t1."""
+    return int(q_next) <= int(q_t1)
+
+
+def level_restored(*, q_t1: int, q_now: int) -> bool:
+    """FORMULAS §B8 — qty above q_t1 ⇒ A→B→A flicker; suppress emit."""
+    return int(q_now) > int(q_t1)
 
 
 def _qty_at(snap: BookSnapshot, *, side: BookSide, price: float) -> int:

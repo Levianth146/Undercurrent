@@ -51,13 +51,16 @@ from undercurrent.analytics.book import (
     cancel_ratio,
     cancellations_per_level,
     classify_reprice,
+    confirm_window_sec,
     depth_shares,
     depth_vnd,
     detect_multi_level_pull,
     detect_pull,
+    is_aggressor_echo,
     is_stale_book_reversion,
     is_sweep,
     level_qty_in_window,
+    level_restored,
     net_cancel,
     obi,
     ofi_l1_l3,
@@ -144,6 +147,9 @@ class _PendingPull:
     bronze_refs: list[dict[str, Any]]
     at_touch: bool = False
     retreated_qty: int = 0
+    confirm_deadline: datetime | None = None
+    last_qty: int | None = None  # distinct-state tracker during confirm
+    restored: bool = False
 
 
 @dataclass
@@ -151,6 +157,11 @@ class _PendingReprice:
     wall: WallState
     event: RepriceEvent
     bronze_refs: list[dict[str, Any]]
+    confirm_deadline: datetime | None = None
+    last_src_qty: int | None = None
+    last_dest_qty: int | None = None
+    restored: bool = False
+    dest_ok: bool = False
 
 
 @dataclass
@@ -161,6 +172,17 @@ class _LevelDropObs:
     q0: int
     gross_drop: int
     armed: bool
+
+
+@dataclass
+class _PendingMulti:
+    event: MultiLevelPullEvent
+    # (price, q_t1) for restore checks
+    level_q_t1: list[tuple[float, int]]
+    bronze_refs: list[dict[str, Any]]
+    confirm_deadline: datetime
+    last_qty: dict[float, int] = field(default_factory=dict)
+    restored: bool = False
 
 
 @dataclass
@@ -215,6 +237,7 @@ class SymbolBState:
     exec_at_wall: dict[tuple[BookSide, float], int] = field(default_factory=dict)
     pending_pulls: list[_PendingPull] = field(default_factory=list)
     pending_reprices: list[_PendingReprice] = field(default_factory=list)
+    pending_multis: list[_PendingMulti] = field(default_factory=list)
     # Latch: once a PULL/REPRICE is emitted for (side, price, wall.t0), do not re-emit
     # until a new wall arms (new t0) at that level.
     emitted_pull_keys: set[tuple[BookSide, float, datetime]] = field(default_factory=set)
@@ -225,6 +248,9 @@ class SymbolBState:
     emitted_multi_keys: set[tuple[BookSide, tuple[float, ...]]] = field(
         default_factory=set
     )
+    # Recent executions for aggressor-echo guard: (ts, price, qty)
+    recent_execs: list[tuple[datetime, float, int]] = field(default_factory=list)
+    echo_suppressed_n: int = 0
     stale_book_n: int = 0
     virtual_book: VirtualBookState = field(default_factory=VirtualBookState)
     cr_history_bid: list[float] = field(default_factory=list)
@@ -351,6 +377,9 @@ class BookIntegrityModule:
             walls = st.walls
             n_pull_b = sum(1 for _, pe in st.pulls if pe.side is BookSide.BID)
             n_pull_a = sum(1 for _, pe in st.pulls if pe.side is BookSide.ASK)
+            echo_n = st.echo_suppressed_n + (
+                int(walls.echo_suppressed_n) if walls is not None else 0
+            )
             rows.append(
                 {
                     "symbol": sym,
@@ -369,9 +398,65 @@ class BookIntegrityModule:
                         else "no baseline yet"
                     ),
                     "stale_book": st.stale_book_n,
+                    "ECHO_SUPPRESSED": echo_n,
                 }
             )
         return rows
+
+    @staticmethod
+    def _prune_recent_execs(
+        st: SymbolBState, *, now: datetime, lookback: float
+    ) -> None:
+        cutoff = now - timedelta(seconds=max(lookback, 0.0) + 5.0)
+        st.recent_execs = [e for e in st.recent_execs if e[0] >= cutoff]
+
+    @staticmethod
+    def _exec_at_price(
+        st: SymbolBState,
+        *,
+        price: float,
+        t_lo: datetime,
+        t_hi: datetime,
+    ) -> int:
+        """Σ Exec at price p (either side) in [t_lo, t_hi] — FORMULAS §B8 echo."""
+        total = 0
+        px = float(price)
+        for ts, p, q in st.recent_execs:
+            if p == px and t_lo <= ts <= t_hi:
+                total += int(q)
+        return total
+
+    def _echo_exec_map(
+        self, st: SymbolBState, *, ts: datetime, params: BookParams
+    ) -> dict[tuple[BookSide, float], int]:
+        """Per (side, price) echo Σ for WallRegistry arming (price either-side)."""
+        out: dict[tuple[BookSide, float], int] = {}
+        if st.walls is None:
+            return out
+        look = float(params.echo_lookback_sec)
+        for side, price, first in st.walls.tracked_levels():
+            t_lo = first - timedelta(seconds=look)
+            qty = self._exec_at_price(st, price=price, t_lo=t_lo, t_hi=ts)
+            out[(side, float(price))] = qty
+        return out
+
+    def _echo_blocks_wall(
+        self,
+        st: SymbolBState,
+        *,
+        wall: WallState,
+        t1: datetime,
+        params: BookParams,
+    ) -> bool:
+        first = wall.first_seen or wall.t0
+        t_lo = first - timedelta(seconds=float(params.echo_lookback_sec))
+        exec_qty = self._exec_at_price(st, price=wall.price, t_lo=t_lo, t_hi=t1)
+        if is_aggressor_echo(
+            exec_at_level=exec_qty, wall_qty_t0=wall.qty0, params=params
+        ):
+            st.echo_suppressed_n += 1
+            return True
+        return False
 
     def on_quote_frame(
         self,
@@ -756,6 +841,14 @@ class BookIntegrityModule:
 
             if equity:
                 assert st.walls is not None
+                # Record recent execs (either side) for aggressor-echo guard
+                for emap in (attr.exec_bid, attr.exec_ask):
+                    for price, eqty in emap.items():
+                        if eqty > 0:
+                            st.recent_execs.append((ts, float(price), int(eqty)))
+                self._prune_recent_execs(
+                    st, now=ts, lookback=float(p.echo_lookback_sec)
+                )
                 # Accumulate Σ Exec at armed walls over (t0, t]
                 for side, emap in (
                     (BookSide.BID, attr.exec_bid),
@@ -770,67 +863,133 @@ class BookIntegrityModule:
                         key = (side, price)
                         st.exec_at_wall[key] = st.exec_at_wall.get(key, 0) + int(eqty)
 
-                # Confirm pending REPRICE (dest qty) then PULL (source qty)
+                cw = confirm_window_sec(p)
+                # Confirm pending REPRICE over distinct states in confirm window
                 still_reprices: list[_PendingReprice] = []
                 for pend_r in st.pending_reprices:
+                    deadline = pend_r.confirm_deadline or (
+                        pend_r.event.t1 + timedelta(seconds=cw)
+                    )
+                    pend_r.confirm_deadline = deadline
+                    q_src_t1 = max(0, pend_r.wall.qty0 - pend_r.event.gross_drop)
+                    q_src = level_qty_in_window(
+                        snap, side=pend_r.event.side, price=pend_r.event.price
+                    )
                     q_dest = level_qty_in_window(
                         snap, side=pend_r.event.side, price=pend_r.event.new_price
                     )
-                    if q_dest is None:
+                    src_eff = 0 if q_src is None else int(q_src)
+                    dest_eff = 0 if q_dest is None else int(q_dest)
+                    src_changed = (
+                        pend_r.last_src_qty is None or src_eff != pend_r.last_src_qty
+                    )
+                    dest_changed = (
+                        pend_r.last_dest_qty is None or dest_eff != pend_r.last_dest_qty
+                    )
+                    if src_changed:
+                        pend_r.last_src_qty = src_eff
+                        if level_restored(q_t1=q_src_t1, q_now=src_eff):
+                            pend_r.restored = True
+                    if dest_changed:
+                        pend_r.last_dest_qty = dest_eff
+                        if not reprice_dest_confirmed(
+                            qty_dest_next=dest_eff, moved_qty=pend_r.event.moved_qty
+                        ):
+                            # Dest fell below 0.8·moved on a distinct state → fail
+                            pend_r.dest_ok = False
+                    if pend_r.restored:
+                        st.stale_book_n += 1
+                        continue  # STALE_BOOK A→B→A — no emit
+                    if ts < deadline:
+                        still_reprices.append(pend_r)
                         continue
-                    if reprice_dest_confirmed(
-                        qty_dest_next=q_dest, moved_qty=pend_r.event.moved_qty
+                    # Window elapsed: emit only if dest stayed confirmed
+                    if pend_r.dest_ok and not self._echo_blocks_wall(
+                        st, wall=pend_r.wall, t1=pend_r.event.t1, params=p
                     ):
-                        # Also require source level not restored above q at t1
-                        q_src = level_qty_in_window(
-                            snap, side=pend_r.event.side, price=pend_r.event.price
+                        self._emit_reprice(
+                            symbol=symbol,
+                            st=st,
+                            ev=pend_r.event,
+                            ts=pend_r.event.t1,
+                            bronze_refs=pend_r.bronze_refs,
                         )
-                        src_ok = q_src is None or pull_confirmed(
-                            q_t1=max(0, pend_r.wall.qty0 - pend_r.event.gross_drop),
-                            q_next=int(q_src),
-                        )
-                        if src_ok:
-                            self._emit_reprice(
-                                symbol=symbol,
-                                st=st,
-                                ev=pend_r.event,
-                                ts=pend_r.event.t1,
-                                bronze_refs=pend_r.bronze_refs,
-                            )
-                    # else drop
                 st.pending_reprices = still_reprices
 
                 still_pending: list[_PendingPull] = []
                 for pend_p in st.pending_pulls:
+                    deadline = pend_p.confirm_deadline or (
+                        pend_p.t1 + timedelta(seconds=cw)
+                    )
+                    pend_p.confirm_deadline = deadline
                     q_next = level_qty_in_window(
                         snap, side=pend_p.wall.side, price=pend_p.wall.price
                     )
-                    if q_next is None:
+                    q_eff = 0 if q_next is None else int(q_next)
+                    if pend_p.last_qty is None or q_eff != pend_p.last_qty:
+                        pend_p.last_qty = q_eff
+                        if level_restored(q_t1=pend_p.q_t1, q_now=q_eff):
+                            pend_p.restored = True
+                    if pend_p.restored:
+                        st.stale_book_n += 1
+                        continue  # STALE_BOOK — no PULL
+                    if ts < deadline:
+                        still_pending.append(pend_p)
                         continue
-                    if pull_confirmed(q_t1=pend_p.q_t1, q_next=q_next):
-                        pull = PullEvent(
-                            side=pend_p.wall.side,
-                            price=pend_p.wall.price,
-                            t0=pend_p.wall.t0,
-                            t1=pend_p.t1,
-                            qty=pend_p.wall.qty0,
-                            qty_vnd=pend_p.wall.price * pend_p.wall.qty0,
-                            dist_t0=pend_p.wall.dist_t0,
-                            dist_t1=pend_p.dist_t1,
-                            dt_seconds=(pend_p.t1 - pend_p.wall.t0).total_seconds(),
-                            cancel_sum=pend_p.net_cancel_qty,
-                            at_touch=pend_p.at_touch,
-                            retreated_qty=pend_p.retreated_qty,
-                        )
-                        self._emit_pull(
-                            symbol=symbol,
-                            st=st,
-                            pull=pull,
-                            ts=pend_p.t1,
-                            bronze_refs=pend_p.bronze_refs,
-                        )
-                    # else restored → drop candidate
+                    if not pull_confirmed(q_t1=pend_p.q_t1, q_next=q_eff):
+                        continue
+                    if self._echo_blocks_wall(
+                        st, wall=pend_p.wall, t1=pend_p.t1, params=p
+                    ):
+                        continue
+                    pull = PullEvent(
+                        side=pend_p.wall.side,
+                        price=pend_p.wall.price,
+                        t0=pend_p.wall.t0,
+                        t1=pend_p.t1,
+                        qty=pend_p.wall.qty0,
+                        qty_vnd=pend_p.wall.price * pend_p.wall.qty0,
+                        dist_t0=pend_p.wall.dist_t0,
+                        dist_t1=pend_p.dist_t1,
+                        dt_seconds=(pend_p.t1 - pend_p.wall.t0).total_seconds(),
+                        cancel_sum=pend_p.net_cancel_qty,
+                        at_touch=pend_p.at_touch,
+                        retreated_qty=pend_p.retreated_qty,
+                    )
+                    self._emit_pull(
+                        symbol=symbol,
+                        st=st,
+                        pull=pull,
+                        ts=pend_p.t1,
+                        bronze_refs=pend_p.bronze_refs,
+                    )
                 st.pending_pulls = still_pending
+
+                still_multis: list[_PendingMulti] = []
+                for pend_m in st.pending_multis:
+                    for px, q_t1 in pend_m.level_q_t1:
+                        q_now = level_qty_in_window(
+                            snap, side=pend_m.event.side, price=px
+                        )
+                        q_eff = 0 if q_now is None else int(q_now)
+                        prev_q = pend_m.last_qty.get(px)
+                        if prev_q is None or q_eff != prev_q:
+                            pend_m.last_qty[px] = q_eff
+                            if level_restored(q_t1=q_t1, q_now=q_eff):
+                                pend_m.restored = True
+                    if pend_m.restored:
+                        st.stale_book_n += 1
+                        continue
+                    if ts < pend_m.confirm_deadline:
+                        still_multis.append(pend_m)
+                        continue
+                    self._emit_multi_level_pull(
+                        symbol=symbol,
+                        st=st,
+                        ev=pend_m.event,
+                        bronze_refs=pend_m.bronze_refs,
+                    )
+                st.pending_multis = still_multis
 
                 # Net-cancel candidates vs walls armed as of t−1 (before wall update)
                 pending_keys = {(pp.wall.side, pp.wall.price) for pp in st.pending_pulls}
@@ -887,11 +1046,15 @@ class BookIntegrityModule:
                         at_touch=at_touch,
                     )
                     if rep is not None:
+                        if self._echo_blocks_wall(st, wall=wall, t1=ts, params=p):
+                            continue
                         st.pending_reprices.append(
                             _PendingReprice(
                                 wall=wall,
                                 event=rep,
                                 bronze_refs=list(interval_refs),
+                                confirm_deadline=ts + timedelta(seconds=cw),
+                                dest_ok=True,
                             )
                         )
                         continue
@@ -908,6 +1071,8 @@ class BookIntegrityModule:
                         retreated_qty=retreated,
                     )
                     if cand is not None:
+                        if self._echo_blocks_wall(st, wall=wall, t1=ts, params=p):
+                            continue
                         st.pending_pulls.append(
                             _PendingPull(
                                 wall=wall,
@@ -918,6 +1083,8 @@ class BookIntegrityModule:
                                 bronze_refs=list(interval_refs),
                                 at_touch=at_touch,
                                 retreated_qty=retreated,
+                                confirm_deadline=ts + timedelta(seconds=cw),
+                                last_qty=int(q_t1),
                             )
                         )
 
@@ -955,7 +1122,10 @@ class BookIntegrityModule:
                     o for o in st.recent_level_drops if o.ts >= cutoff
                 ]
                 wall_thr = float(st.walls.wall_qty_threshold() or 0.0)
+                pending_multi_sides = {pm.event.side for pm in st.pending_multis}
                 for side in (BookSide.BID, BookSide.ASK):
+                    if side in pending_multi_sides:
+                        continue
                     # Sum GrossDrop per price across the window; keep earliest q0
                     acc: dict[float, list[Any]] = {}
                     for o in sorted(
@@ -979,13 +1149,24 @@ class BookIntegrityModule:
                         params=p,
                     )
                     if multi is not None:
-                        self._emit_multi_level_pull(
-                            symbol=symbol,
-                            st=st,
-                            ev=multi,
-                            bronze_refs=list(interval_refs),
+                        mkey = (multi.side, tuple(sorted(px for px, _ in multi.levels)))
+                        if mkey in st.emitted_multi_keys:
+                            continue
+                        level_q_t1: list[tuple[float, int]] = []
+                        for px, _gd in multi.levels:
+                            qn = level_qty_in_window(snap, side=side, price=px)
+                            level_q_t1.append((float(px), 0 if qn is None else int(qn)))
+                        st.pending_multis.append(
+                            _PendingMulti(
+                                event=multi,
+                                level_q_t1=level_q_t1,
+                                bronze_refs=list(interval_refs),
+                                confirm_deadline=ts + timedelta(seconds=cw),
+                                last_qty={px: q for px, q in level_q_t1},
+                            )
                         )
 
+                echo_map = self._echo_exec_map(st, ts=ts, params=p)
                 wall_upd = st.walls.on_snapshot(
                     snap,
                     ts=ts,
@@ -993,6 +1174,7 @@ class BookIntegrityModule:
                     floor=floor,
                     ceiling=ceiling,
                     config=cfg,
+                    exec_since_first=echo_map,
                 )
                 for key in wall_upd.newly_armed:
                     st.exec_at_wall[key] = 0
@@ -1096,8 +1278,15 @@ class BookIntegrityModule:
             st.open_sweeps = still_open
 
         if equity and st.walls is not None and prev is None:
+            echo_map0 = self._echo_exec_map(st, ts=ts, params=p)
             wall_upd = st.walls.on_snapshot(
-                snap, ts=ts, exchange=exchange, floor=floor, ceiling=ceiling, config=cfg
+                snap,
+                ts=ts,
+                exchange=exchange,
+                floor=floor,
+                ceiling=ceiling,
+                config=cfg,
+                exec_since_first=echo_map0,
             )
             for key in wall_upd.newly_armed:
                 st.exec_at_wall[key] = 0

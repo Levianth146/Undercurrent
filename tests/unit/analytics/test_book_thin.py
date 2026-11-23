@@ -10,6 +10,10 @@ def _params(**over: object) -> BookParams:
     base = dict(
         wall_size_pct=0.90,
         wall_min_snapshots=2,
+        wall_min_age_sec=0.0,
+        l1_min_age_sec=0.0,
+        echo_lookback_sec=2.0,
+        echo_exec_frac=0.50,
         pull_removed_frac=0.8,
         pull_max_seconds=60.0,
         thin_book_depth_pct=0.10,

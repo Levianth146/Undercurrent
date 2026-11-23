@@ -303,7 +303,11 @@ def book_event(
     conn: Annotated[Connection, Depends(db_conn)],
     config_hash: str | None = None,
 ) -> dict[str, Any]:
-    row = q.book_event_detail(conn, event_id=event_id, config_hash=config_hash)
+    from undercurrent.execution.integrity import active_engine_config_hash
+
+    # Default to current engine config so stale v2/v3 event_ids do not surface.
+    chash = config_hash or active_engine_config_hash()
+    row = q.book_event_detail(conn, event_id=event_id, config_hash=chash)
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown event_id")
     details = row.get("details")

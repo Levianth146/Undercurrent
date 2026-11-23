@@ -18,6 +18,10 @@ def _params(**over: object) -> BookParams:
     base = dict(
         wall_size_pct=0.90,
         wall_min_snapshots=2,
+        wall_min_age_sec=0.0,
+        l1_min_age_sec=0.0,
+        echo_lookback_sec=2.0,
+        echo_exec_frac=0.50,
         pull_removed_frac=0.8,
         pull_max_seconds=60.0,
         thin_book_depth_pct=0.10,
@@ -74,6 +78,14 @@ def test_warmup_registry_needs_min_points_before_arm() -> None:
     assert reg.armed_wall(BookSide.ASK, 21200.0) is None
     # Cross min_points with one more ingest (from a prior snap)
     reg.ingest_level_sizes([50.0])
+    from datetime import timedelta
+
+    snap2 = BookSnapshot(
+        bid=[BookLevel(21050.0, 10)],
+        ask=[BookLevel(21100.0, 50), BookLevel(21150.0, 50), BookLevel(21200.0, 1001)],
+    )
     reg.on_snapshot(snap, ts=t, exchange="HOSE", floor=10000.0, ceiling=30000.0)
-    reg.on_snapshot(snap, ts=t, exchange="HOSE", floor=10000.0, ceiling=30000.0)
+    reg.on_snapshot(
+        snap2, ts=t + timedelta(seconds=1), exchange="HOSE", floor=10000.0, ceiling=30000.0
+    )
     assert reg.armed_wall(BookSide.ASK, 21200.0) is not None

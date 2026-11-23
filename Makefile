@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow test-web web-lint quick check ruff-changed
+.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow test-web web-lint quick check check-full ruff-changed
 
 DATE ?=
 SPEED ?= 0
@@ -37,10 +37,25 @@ quick: ruff-changed
 	@if [ -f web/package.json ]; then cd web && npm exec -- vitest run --changed; fi
 
 # Full gate before saying a task is done. Report wall time.
-# E2E (Playwright + shared uvicorn) runs serially after xdist — same worker group still
-# races the session web server under load; keep Chromium off the parallel pool.
+# E2E runs only when web/ or src/undercurrent/api/ changed vs HEAD (plus untracked).
+# Use `make check-full` before any F008/F009 commit (always runs e2e_web).
 check:
 	@echo "=== make check (HYPOTHESIS_PROFILE=ci, -n $(PYTEST_WORKERS)) ==="
+	uv run ruff check src tests
+	uv run mypy src/undercurrent
+	HYPOTHESIS_PROFILE=ci uv run pytest -q -n $(PYTEST_WORKERS) --dist loadgroup \
+		-m "not slow and not e2e_web"
+	@changed=$$({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u); \
+	if echo "$$changed" | rg -q '^(web/|src/undercurrent/api/)'; then \
+		echo "=== e2e_web (web/api touched) ==="; \
+		HYPOTHESIS_PROFILE=ci uv run pytest -q -m "e2e_web"; \
+	else \
+		echo "e2e_web skipped (no web/api change)"; \
+	fi
+	@if [ -f web/package.json ]; then $(MAKE) web-lint; cd web && npm test && npm run check-i18n; fi
+
+check-full:
+	@echo "=== make check-full (always includes e2e_web) ==="
 	uv run ruff check src tests
 	uv run mypy src/undercurrent
 	HYPOTHESIS_PROFILE=ci uv run pytest -q -n $(PYTEST_WORKERS) --dist loadgroup \

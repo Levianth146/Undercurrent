@@ -190,7 +190,17 @@ def load_provider_for_session(
             until=as_of,
             portfolio_id=portfolio_id,
         )
-        wr_rows = repos.load_working_reserves_before(conn, before=as_of, portfolio_id=portfolio_id)
+        from undercurrent.common.clock import session_date_of
+        from undercurrent.execution.replay_semantics import should_carry_overnight
+
+        sess = session_date_of(as_of)
+        wr_rows = [
+            r
+            for r in repos.load_working_reserves_before(
+                conn, before=as_of, portfolio_id=portfolio_id
+            )
+            if should_carry_overnight(r, session_date=sess)
+        ]
         view = open_portfolio_as_of(
             init_path=init,
             fills=fills_from_db_rows(rows),
@@ -206,7 +216,15 @@ def load_provider_for_session(
             before=start,
             portfolio_id=portfolio_id,
         )
-        wr_rows = repos.load_working_reserves_before(conn, before=start, portfolio_id=portfolio_id)
+        from undercurrent.execution.replay_semantics import should_carry_overnight
+
+        wr_rows = [
+            r
+            for r in repos.load_working_reserves_before(
+                conn, before=start, portfolio_id=portfolio_id
+            )
+            if should_carry_overnight(r, session_date=session_date)
+        ]
         view = rebuild_opening(
             init_path=init,
             fills=fills_from_db_rows(rows),

@@ -1222,7 +1222,11 @@ def load_working_reserves_before(
     before: Any,
     portfolio_id: int | None = None,
 ) -> list[Any]:
-    """WORKING non-research orders with arrival_ts < before (overnight carry)."""
+    """WORKING non-research orders with arrival_ts < before (overnight carry).
+
+    Caller must filter day orders via ``should_carry_overnight`` — only GTC
+    (or same-session) reserves apply on a later session_date.
+    """
     params: dict[str, Any] = {"before": before}
     extra = ""
     if portfolio_id is not None:
@@ -1233,7 +1237,8 @@ def load_working_reserves_before(
             text(
                 f"""
                 SELECT order_id, side, symbol, reserve_cash_vnd, reserve_qty,
-                       arrival_ts, decision_ts, qty, participation, limit_px, gate_overall
+                       arrival_ts, decision_ts, qty, participation, limit_px,
+                       gate_overall, pretrade
                 FROM exec.sim_order
                 WHERE status = 'WORKING' AND research_mode = FALSE
                   AND arrival_ts < :before

@@ -77,43 +77,47 @@ def _feed(
 
 
 def test_pull_fires_when_armed_wall_cancelled_with_approach() -> None:
-    """Wall armed (2 snaps), approach, cancel, confirm next snap → exactly one PULL."""
+    """Wall armed (2 distinct states + age), cancel, confirm window → one PULL."""
     mod = _mod()
     t0 = datetime(2026, 11, 16, 2, 30, 0, tzinfo=UTC)
-    wall_present = _snap(
+    wall_a = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21100.0, 50), (21150.0, 50), (21200.0, 1000)],
     )
+    wall_b = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21100.0, 50), (21150.0, 50), (21200.0, 1001)],
+    )
     approached = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
-        [(21150.0, 50), (21200.0, 1000), (21250.0, 40)],
+        [(21150.0, 50), (21200.0, 1001), (21250.0, 40)],
     )
     cancelled = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21250.0, 40), (21300.0, 30)],
     )
-    # Confirm: wall still absent
+    # Confirm: wall still absent (after confirm_window)
     confirmed = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21250.0, 40), (21300.0, 30)],
     )
 
-    _feed(mod, wall_present, ts=t0, cum=1000, last=21100.0, seq=1)
-    _feed(mod, wall_present, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
-    # look-ahead: second feed processes first; need third to process second (arm)
-    _feed(mod, wall_present, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
+    _feed(mod, wall_a, ts=t0, cum=1000, last=21100.0, seq=1)
+    _feed(mod, wall_b, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
+    # look-ahead: third feed processes second (arm)
+    _feed(mod, wall_b, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
 
     st = mod._states["HPG"]
     assert st.walls is not None
     wall = st.walls.armed_wall(BookSide.ASK, 21200.0)
     assert wall is not None
-    assert wall.qty0 == 1000
+    assert wall.qty0 == 1001
     assert wall.dist_t0 == 2
 
     _feed(mod, approached, ts=t0 + timedelta(seconds=3), cum=1000, last=21150.0, seq=4)
     _feed(mod, cancelled, ts=t0 + timedelta(seconds=4), cum=1000, last=21150.0, seq=5)
-    # After cancel processed (via look-ahead of confirm), pending exists; confirm clears
-    _feed(mod, confirmed, ts=t0 + timedelta(seconds=5), cum=1000, last=21150.0, seq=6)
+    # confirm_window = max(stale_book_max_sec, 1.0) → need ≥1s after cancel
+    _feed(mod, confirmed, ts=t0 + timedelta(seconds=5.1), cum=1000, last=21150.0, seq=6)
     mod.flush_lookahead()
 
     pulls = [e for e in mod.events if e.get("kind") == "PULL"]
@@ -121,7 +125,7 @@ def test_pull_fires_when_armed_wall_cancelled_with_approach() -> None:
     ev = pulls[0]
     assert ev["side"] == "ASK"
     assert ev["price"] == 21200.0
-    assert ev["qty"] == 1000
+    assert ev["qty"] == 1001
     d = ev["details"]
     assert d["distance_ticks_before"] == 2
     assert d["distance_ticks_after"] == 1
@@ -147,36 +151,40 @@ def test_wall_consumed_by_trades_is_not_a_pull() -> None:
     """Wall removed by §B5 exec (Δvol), not net cancel → must NOT emit PULL."""
     mod = _mod()
     t0 = datetime(2026, 11, 16, 2, 30, 0, tzinfo=UTC)
-    wall_present = _snap(
+    wall_a = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21100.0, 50), (21150.0, 50), (21200.0, 1000)],
     )
+    wall_b = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21100.0, 50), (21150.0, 50), (21200.0, 1001)],
+    )
     approached = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
-        [(21150.0, 50), (21200.0, 1000), (21250.0, 40)],
+        [(21150.0, 50), (21200.0, 1001), (21250.0, 40)],
     )
     consumed = _snap(
         [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
         [(21150.0, 50), (21250.0, 40), (21300.0, 30)],
     )
 
-    _feed(mod, wall_present, ts=t0, cum=1000, last=21100.0, seq=1)
-    _feed(mod, wall_present, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
-    _feed(mod, wall_present, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
+    _feed(mod, wall_a, ts=t0, cum=1000, last=21100.0, seq=1)
+    _feed(mod, wall_b, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
+    _feed(mod, wall_b, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
     _feed(mod, approached, ts=t0 + timedelta(seconds=3), cum=1000, last=21150.0, seq=4)
     _feed(
         mod,
         consumed,
         ts=t0 + timedelta(seconds=4),
-        cum=2050,
+        cum=2051,
         last=21200.0,
         seq=5,
     )
     _feed(
         mod,
         consumed,
-        ts=t0 + timedelta(seconds=5),
-        cum=2050,
+        ts=t0 + timedelta(seconds=5.1),
+        cum=2051,
         last=21200.0,
         seq=6,
     )
@@ -184,3 +192,43 @@ def test_wall_consumed_by_trades_is_not_a_pull() -> None:
 
     pulls = [e for e in mod.events if e.get("kind") == "PULL"]
     assert pulls == []
+
+
+def test_a_b_a_restore_suppresses_pull() -> None:
+    """Bug 2 — level restored above q_t1 within confirm window → no PULL."""
+    mod = _mod()
+    t0 = datetime(2026, 11, 16, 2, 30, 0, tzinfo=UTC)
+    wall_a = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21100.0, 50), (21150.0, 50), (21200.0, 1000)],
+    )
+    wall_b = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21100.0, 50), (21150.0, 50), (21200.0, 1001)],
+    )
+    approached = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21150.0, 50), (21200.0, 1001), (21250.0, 40)],
+    )
+    dipped = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21150.0, 50), (21200.0, 100), (21250.0, 40)],
+    )
+    restored = _snap(
+        [(21050.0, 100), (21000.0, 80), (20950.0, 60)],
+        [(21150.0, 50), (21200.0, 1001), (21250.0, 40)],
+    )
+
+    _feed(mod, wall_a, ts=t0, cum=1000, last=21100.0, seq=1)
+    _feed(mod, wall_b, ts=t0 + timedelta(seconds=1), cum=1000, last=21100.0, seq=2)
+    _feed(mod, wall_b, ts=t0 + timedelta(seconds=2), cum=1000, last=21100.0, seq=3)
+    _feed(mod, approached, ts=t0 + timedelta(seconds=3), cum=1000, last=21150.0, seq=4)
+    _feed(mod, dipped, ts=t0 + timedelta(seconds=4), cum=1000, last=21150.0, seq=5)
+    # restore before confirm deadline (STALE_BOOK A→B→A)
+    _feed(mod, restored, ts=t0 + timedelta(seconds=4.5), cum=1000, last=21150.0, seq=6)
+    _feed(mod, restored, ts=t0 + timedelta(seconds=5.5), cum=1000, last=21150.0, seq=7)
+    mod.flush_lookahead()
+
+    pulls = [e for e in mod.events if e.get("kind") == "PULL"]
+    assert pulls == []
+    assert mod._states["HPG"].stale_book_n >= 1

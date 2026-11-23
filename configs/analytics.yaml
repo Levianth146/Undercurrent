@@ -22,8 +22,12 @@ foreign_flow:            # FORMULAS §A
   s_floor_vnd: 50000000
 book:                    # FORMULAS §B
   wall_size_pct: 0.90
-  # FORMULAS §B8: wall must appear in ≥ N consecutive accepted snapshots before t0 (anti-flicker)
+  # FORMULAS §B8: ≥ N distinct book states + age before arm (anti-flicker / anti-echo)
   wall_min_snapshots: 2
+  wall_min_age_sec: 1.0
+  l1_min_age_sec: 3.0
+  echo_lookback_sec: 2.0
+  echo_exec_frac: 0.50
   # Level-size baseline cold-start: min sample before pct90; reservoir cap (memory bound)
   level_size_min_points: 300
   level_size_sample_cap: 2000

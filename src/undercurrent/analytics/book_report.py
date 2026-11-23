@@ -257,18 +257,23 @@ def render_markdown(
 def _load_from_db(session_date: str) -> dict[str, Any] | None:
     from sqlalchemy import text
 
+    from undercurrent.execution.integrity import active_engine_config_hash
     from undercurrent.store.db import make_engine
 
+    # Only the current engine config_hash (latest logic version) — avoid mixing
+    # v2/v3/v4 rows when multiple rebuilds share a session_date.
+    chash = active_engine_config_hash()
     eng = make_engine()
     with eng.connect() as conn:
         metrics = (
             conn.execute(
                 text(
                     "SELECT ts, symbol, name, value, details, config_hash "
-                    "FROM analytics.metric WHERE session_date = :d AND name LIKE 'B.%' "
+                    "FROM analytics.metric WHERE session_date = :d AND config_hash = :h "
+                    "AND name LIKE 'B.%' "
                     "ORDER BY ts, symbol, name"
                 ),
-                {"d": session_date},
+                {"d": session_date, "h": chash},
             )
             .mappings()
             .all()
@@ -278,10 +283,11 @@ def _load_from_db(session_date: str) -> dict[str, Any] | None:
                 text(
                     "SELECT alert_id, ts, symbol, alert_type, severity, explanation, "
                     "ended_at, parent_alert_id, side, config_hash "
-                    "FROM analytics.alert WHERE session_date = :d AND module = 'B' "
+                    "FROM analytics.alert WHERE session_date = :d AND config_hash = :h "
+                    "AND module = 'B' "
                     "ORDER BY ts, symbol"
                 ),
-                {"d": session_date},
+                {"d": session_date, "h": chash},
             )
             .mappings()
             .all()
@@ -291,9 +297,10 @@ def _load_from_db(session_date: str) -> dict[str, Any] | None:
                 text(
                     "SELECT event_id, ts, symbol, kind, side, price, qty, details "
                     "FROM analytics.book_event WHERE session_date = :d "
+                    "AND config_hash = :h "
                     "ORDER BY ts, event_id"
                 ),
-                {"d": session_date},
+                {"d": session_date, "h": chash},
             )
             .mappings()
             .all()

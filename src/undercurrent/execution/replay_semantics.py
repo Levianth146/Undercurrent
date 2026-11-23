@@ -43,6 +43,30 @@ def _as_dict(pretrade: Any) -> dict[str, Any]:
     return dict(pretrade)
 
 
+def order_is_gtc(row: OrderRow) -> bool:
+    """Explicit GTC flag in pretrade; default is day order (no overnight carry)."""
+    pt = _as_dict(row.get("pretrade"))
+    if pt.get("gtc") is True:
+        return True
+    tif = str(pt.get("time_in_force") or pt.get("tif") or "").upper()
+    return tif == "GTC"
+
+
+def should_carry_overnight(row: OrderRow, *, session_date: date) -> bool:
+    """FORMULAS / F007 — day orders never carry overnight; GTC may.
+
+    A WORKING order whose decision session is before ``session_date`` is
+    overnight. Only GTC overnight rows continue; day orders must be
+    PARTIAL_EOD/CANCELLED/FILLED on their decision day.
+    """
+    dts = row.get("decision_ts") or row.get("arrival_ts")
+    if dts is None or not isinstance(dts, datetime):
+        return False
+    if session_date_of(dts) >= session_date:
+        return True  # same-day WORKING
+    return order_is_gtc(row)
+
+
 def order_eligible_for_engine(
     row: OrderRow,
     *,

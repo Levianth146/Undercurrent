@@ -63,8 +63,8 @@ def _load_sim_orders_for_mode(
 
     REPLAY: reset every non-research order with decision_ts on ``session_date``
     (any fillable status), clear prior fills for ``config_hash_s``, re-simulate.
-    Also continue overnight WORKING (decision_ts < D) without resetting prior fills.
-    LIVE: WORKING non-research only. No-op if DB unavailable.
+    Overnight WORKING continues only with explicit GTC in pretrade; day orders
+    never carry. LIVE: WORKING non-research only. No-op if DB unavailable.
     """
     from undercurrent.execution.replay_semantics import (
         clear_order_results_for_replay,
@@ -104,8 +104,10 @@ def _load_sim_orders_for_mode(
                             "reserve_qty": s.reserve_qty,
                         },
                     )
-            # Overnight WORKING: continue across days (reserves already on ledger)
+            # Overnight WORKING: GTC only (day orders never carry — order 42).
             if mode == "REPLAY":
+                from undercurrent.execution.replay_semantics import should_carry_overnight
+
                 start = session_start(session_date)
                 overnight_rows = repos.load_working_reserves_before(
                     conn, before=start, portfolio_id=None
@@ -129,6 +131,8 @@ def _load_sim_orders_for_mode(
                     row_full.setdefault("status", "WORKING")
                     row_full.setdefault("research_mode", False)
                     row_full.setdefault("pretrade", {})
+                    if not should_carry_overnight(row_full, session_date=session_date):
+                        continue
                     st = reset_order_state_for_replay(
                         row_full, fee_rate=fee_rate, default_rho=default_rho
                     )
@@ -1133,10 +1137,27 @@ def run_engine(args: argparse.Namespace) -> int:
     ok_sim = True
     if want_sim:
         timer.begin("sim")
+
+        def _persist_sim_and_dq(c: Any) -> None:
+            persist_sim_results(c, sim_mod, config_hash_s=chash)
+            from undercurrent.dq.checks.sim_ledger import check_sim_ledger_invariants
+
+            inv = check_sim_ledger_invariants(
+                c, session_date=d, portfolio_id=sim_portfolio_id
+            )
+            if inv:
+                insert_issues(c, inv, run_id=run_id)
+                for iss in inv:
+                    print(
+                        f"dq_sim_ledger ERROR {iss.issue_type} "
+                        f"order_id={iss.details.get('order_id')}",
+                        file=sys.stderr,
+                    )
+
         ok_sim = _persist_isolated(
             eng,
             name="sim_execution",
-            fn=lambda c: persist_sim_results(c, sim_mod, config_hash_s=chash),
+            fn=_persist_sim_and_dq,
             timer=timer,
         )
         timer.end("sim")
