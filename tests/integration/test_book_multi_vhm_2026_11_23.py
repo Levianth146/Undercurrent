@@ -80,7 +80,8 @@ def test_vhm_multi_level_pull_and_l1_no_pull() -> None:
     levels = {float(x["price"]): int(x["gross_drop"]) for x in det["levels"]}
     assert 60500.0 in levels
     assert 60600.0 in levels
-    assert int(det["total_qty"]) >= 350_000
+    assert 60700.0 in levels
+    assert int(det["total_qty"]) >= 390_000
     # L1 60500 alone should not PULL at ~69% in the first second of 11:17
     pulls_l1_early = [
         e

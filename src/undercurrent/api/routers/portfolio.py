@@ -121,7 +121,10 @@ def portfolio_analysis(
         {"c": code},
     ).mappings().first()
     if port_row:
+        from undercurrent.execution.integrity import active_engine_config_hash
+
         pid = int(port_row["portfolio_id"])
+        chash = active_engine_config_hash()
         fill_rows = conn.execute(
             text(
                 """
@@ -134,12 +137,13 @@ def portfolio_analysis(
                 JOIN exec.sim_order o ON o.order_id = f.order_id
                 WHERE o.portfolio_id = :p
                   AND o.research_mode = FALSE
+                  AND f.config_hash = :h
                   AND (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= :d
                 GROUP BY 1, 2, 3
                 ORDER BY 3, 1
                 """
             ),
-            {"p": pid, "d": date_},
+            {"p": pid, "d": date_, "h": chash},
         ).mappings().all()
         for fr in fill_rows:
             sd = fr["session_date"]

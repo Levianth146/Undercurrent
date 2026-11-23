@@ -1165,13 +1165,20 @@ def load_sim_order(conn: Connection, order_id: int) -> Any | None:
     return row
 
 
-def load_sim_fills(conn: Connection, order_id: int) -> list[Any]:
+def load_sim_fills(
+    conn: Connection, order_id: int, *, config_hash: str | None = None
+) -> list[Any]:
+    """Load fills for an order; default to current engine config_hash."""
+    from undercurrent.execution.integrity import active_engine_config_hash
+
+    chash = config_hash or active_engine_config_hash()
     return list(
         conn.execute(
             text(
-                "SELECT * FROM exec.sim_fill WHERE order_id = :oid ORDER BY ts, fill_id"
+                "SELECT * FROM exec.sim_fill WHERE order_id = :oid "
+                "AND config_hash = :h ORDER BY ts, fill_id"
             ),
-            {"oid": order_id},
+            {"oid": order_id, "h": chash},
         ).mappings()
     )
 

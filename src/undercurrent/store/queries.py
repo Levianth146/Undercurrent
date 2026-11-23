@@ -791,7 +791,10 @@ def dq_day_report(conn: Connection, *, session_date: date) -> dict[str, Any] | N
 def list_sim_orders(
     conn: Connection, *, limit: int = 100, cursor: str | None = None
 ) -> tuple[list[dict[str, Any]], str | None]:
+    from undercurrent.execution.integrity import active_engine_config_hash
+
     after_id = int((decode_cursor(cursor) or {}).get("order_id", 0))
+    chash = active_engine_config_hash()
     rows = conn.execute(
         text(
             """
@@ -806,14 +809,15 @@ def list_sim_orders(
                      CASE WHEN sum(qty) > 0
                           THEN sum(px * qty) / sum(qty)
                           ELSE NULL END AS avg_px
-              FROM exec.sim_fill WHERE order_id = o.order_id
+              FROM exec.sim_fill
+              WHERE order_id = o.order_id AND config_hash = :h
             ) f ON TRUE
             WHERE o.order_id > :after AND o.research_mode = FALSE
             ORDER BY o.order_id ASC
             LIMIT :lim
             """
         ),
-        {"after": after_id, "lim": limit + 1},
+        {"after": after_id, "lim": limit + 1, "h": chash},
     ).mappings().all()
     items = [dict(r) for r in rows]
     for it in items:
@@ -831,15 +835,21 @@ def list_sim_orders(
 
 
 def get_sim_order(conn: Connection, *, order_id: int) -> dict[str, Any] | None:
+    from undercurrent.execution.integrity import active_engine_config_hash
+
     row = conn.execute(
         text("SELECT * FROM exec.sim_order WHERE order_id = :id"),
         {"id": order_id},
     ).mappings().first()
     if not row:
         return None
+    chash = active_engine_config_hash()
     n_fills = conn.execute(
-        text("SELECT count(*)::int FROM exec.sim_fill WHERE order_id = :id"),
-        {"id": order_id},
+        text(
+            "SELECT count(*)::int FROM exec.sim_fill "
+            "WHERE order_id = :id AND config_hash = :h"
+        ),
+        {"id": order_id, "h": chash},
     ).scalar()
     out = dict(row)
     # Fills are served by GET /sim/orders/{id}/fills (paginated) — avoid embedding
@@ -858,12 +868,20 @@ def list_sim_fills(
     order_id: int,
     limit: int = 2000,
     cursor: str | None = None,
+    config_hash: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Paginated fills for one order; cursor on (ts, fill_id)."""
+    """Paginated fills for one order; cursor on (ts, fill_id).
+
+    Defaults to the current engine ``config_hash`` so stale rebuild fills
+    (other hashes) do not inflate filled_qty.
+    """
+    from undercurrent.execution.integrity import active_engine_config_hash
+
     cur = decode_cursor(cursor) or {}
     after_ts = cur.get("ts")
     after_id = int(cur.get("fill_id") or 0)
-    params: dict[str, Any] = {"oid": order_id, "lim": limit + 1}
+    chash = config_hash or active_engine_config_hash()
+    params: dict[str, Any] = {"oid": order_id, "lim": limit + 1, "h": chash}
     extra = ""
     if after_ts:
         params["ats"] = after_ts
@@ -877,7 +895,7 @@ def list_sim_fills(
             f"""
             SELECT fill_id, ts, px, qty, fee_vnd, config_hash
             FROM exec.sim_fill
-            WHERE order_id = :oid
+            WHERE order_id = :oid AND config_hash = :h
             {extra}
             ORDER BY ts ASC, fill_id ASC
             LIMIT :lim

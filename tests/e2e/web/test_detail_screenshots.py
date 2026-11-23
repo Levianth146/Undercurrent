@@ -14,7 +14,10 @@ from undercurrent.store.db import make_engine
 
 
 def _pull_event_id(session_date: str, symbol: str, net_cancel: int) -> int:
+    from undercurrent.execution.integrity import active_engine_config_hash
+
     eng = make_engine()
+    chash = active_engine_config_hash()
     with eng.connect() as conn:
         row = conn.execute(
             text(
@@ -23,14 +26,15 @@ def _pull_event_id(session_date: str, symbol: str, net_cancel: int) -> int:
                 FROM analytics.book_event
                 WHERE session_date = CAST(:d AS date)
                   AND kind = 'PULL' AND symbol = :s
+                  AND config_hash = :h
                   AND (details->>'net_cancel')::bigint = :nc
                 ORDER BY event_id
                 LIMIT 1
                 """
             ),
-            {"d": session_date, "s": symbol, "nc": net_cancel},
+            {"d": session_date, "s": symbol, "nc": net_cancel, "h": chash},
         ).first()
-    assert row, f"missing PULL {symbol} nc={net_cancel} on {session_date}"
+    assert row, f"missing PULL {symbol} nc={net_cancel} on {session_date} cfg={chash[:8]}"
     return int(row[0])
 
 
@@ -86,7 +90,7 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         fills_n = int(detail_el.get_attribute("data-fills-n") or "0")
         assert cum_last == 40300, cum_last
         assert fills_n == len(fills_all), (fills_n, len(fills_all))
-        # Last fill during CONT 2026-11-19 (clock moves with Module B book events)
+        # Day-order: last fill on decision session 2026-11-16 (HCM).
         assert cum_ts, "missing data-cum-ts"
         from datetime import UTC, datetime
         from zoneinfo import ZoneInfo
@@ -95,7 +99,7 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         clock = datetime.fromtimestamp(ms / 1000, tz=UTC).astimezone(
             ZoneInfo("Asia/Ho_Chi_Minh")
         )
-        assert clock.date().isoformat() == "2026-11-19", clock.isoformat()
+        assert clock.date().isoformat() == "2026-11-16", clock.isoformat()
         assert 9 <= clock.hour <= 14, clock.isoformat()
 
         forecast = page.get_by_test_id("order-forecast").inner_text()

@@ -103,6 +103,7 @@ class BookParams:
     multi_pull_min_levels: int = 2
     multi_pull_max_sec: float = 1.0
     multi_pull_level_frac: float = 0.50
+    multi_level_shift_frac: float = 0.10
 
 
 def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
@@ -133,6 +134,7 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
         multi_pull_min_levels=int(book.get("multi_pull_min_levels", 2)),
         multi_pull_max_sec=float(book.get("multi_pull_max_sec", 1.0)),
         multi_pull_level_frac=float(book.get("multi_pull_level_frac", 0.50)),
+        multi_level_shift_frac=float(book.get("multi_level_shift_frac", 0.10)),
     )
 
 
@@ -1234,36 +1236,66 @@ def retreated_qty_at(
     return total
 
 
+def is_level_shift_suppressed(
+    *,
+    qty_t0_sum: int,
+    qty_t1_sum: int,
+    params: BookParams,
+) -> bool:
+    """FORMULAS §B8.4 — Σ qty across counted levels nearly unchanged (LEVEL_SHIFT)."""
+    if qty_t0_sum <= 0:
+        return False
+    frac = float(params.multi_level_shift_frac)
+    return abs(int(qty_t1_sum) - int(qty_t0_sum)) / float(qty_t0_sum) < frac
+
+
 def detect_multi_level_pull(
     *,
     side: BookSide,
     t1: datetime,
-    level_drops: Sequence[tuple[float, int, int, bool]],
-    # (price, q_t0, gross_drop, is_armed_wall)
+    level_drops: Sequence[tuple[float, int, int, bool, bool]],
+    # (price, q_t0, gross_drop, is_armed_wall, age_ok)
     wall_qty_threshold: float,
     params: BookParams,
-) -> MultiLevelPullEvent | None:
-    """FORMULAS §B8.4 — ≥N top-3 levels with GrossDrop ≥ frac·q0; Σ ≥ wall pct90."""
-    qualifying: list[tuple[float, int]] = []
-    any_armed = False
-    for price, q0, gd, armed in level_drops:
+    qty_t1_by_price: dict[float, int] | None = None,
+    qty_cluster_t0_by_price: dict[float, int] | None = None,
+) -> MultiLevelPullEvent | None | str:
+    """FORMULAS §B8.4 — ≥N aged top-3 levels; Σ ≥ wall pct90; not a level-shift.
+
+    Returns ``\"LEVEL_SHIFT_SUPPRESSED\"`` when the adjacent-level qty sum is
+    nearly unchanged (diagnostic); ``None`` when gates fail; else the event.
+
+    ``qty_cluster_t0_by_price`` is Σ-anchor at the start of the multi window
+    (preferred for LEVEL_SHIFT); falls back to per-drop ``q0`` when omitted.
+    """
+    qualifying: list[tuple[float, int, int]] = []  # price, gd, q0
+    for price, q0, gd, _armed, age_ok in level_drops:
         if q0 <= 0 or gd < params.multi_pull_level_frac * q0:
             continue
-        qualifying.append((float(price), int(gd)))
-        if armed:
-            any_armed = True
-    if len(qualifying) < params.multi_pull_min_levels or not any_armed:
+        if not age_ok:
+            continue  # every counted level must satisfy age
+        qualifying.append((float(price), int(gd), int(q0)))
+    if len(qualifying) < params.multi_pull_min_levels:
         return None
-    total = sum(gd for _, gd in qualifying)
+    total = sum(gd for _, gd, _ in qualifying)
     if total < wall_qty_threshold:
         return None
-    # Sort by price ascending for stable output
-    qualifying.sort(key=lambda x: x[0])
-    total_vnd = sum(px * gd for px, gd in qualifying)
+    q_t1_map = qty_t1_by_price or {}
+    q_t0_map = qty_cluster_t0_by_price or {}
+    if q_t0_map:
+        sum_t0 = sum(int(q_t0_map.get(px, q0)) for px, _, q0 in qualifying)
+    else:
+        sum_t0 = sum(q0 for _, _, q0 in qualifying)
+    sum_t1 = sum(int(q_t1_map.get(px, 0)) for px, _, _ in qualifying)
+    if is_level_shift_suppressed(qty_t0_sum=sum_t0, qty_t1_sum=sum_t1, params=params):
+        return "LEVEL_SHIFT_SUPPRESSED"
+    levels = [(px, gd) for px, gd, _ in qualifying]
+    levels.sort(key=lambda x: x[0])
+    total_vnd = sum(px * gd for px, gd in levels)
     return MultiLevelPullEvent(
         side=side,
         t1=t1,
-        levels=tuple(qualifying),
+        levels=tuple(levels),
         total_qty=total,
         total_vnd=float(total_vnd),
     )

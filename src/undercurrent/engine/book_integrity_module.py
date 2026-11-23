@@ -251,6 +251,17 @@ class SymbolBState:
     # Recent executions for aggressor-echo guard: (ts, price, qty)
     recent_execs: list[tuple[datetime, float, int]] = field(default_factory=list)
     echo_suppressed_n: int = 0
+    level_shift_suppressed_n: int = 0
+    # Presence age for top-3 (side, price) — MULTI §B8.4 every counted
+    # level needs age (wall distinct-state / first_seen by price).
+    level_price_first_seen: dict[tuple[BookSide, float], datetime] = field(
+        default_factory=dict
+    )
+    # Recent top-3 qty by side for LEVEL_SHIFT Σ at cluster start.
+    # (ts, side, {price: qty})
+    top3_qty_hist: list[tuple[datetime, BookSide, dict[float, int]]] = field(
+        default_factory=list
+    )
     stale_book_n: int = 0
     virtual_book: VirtualBookState = field(default_factory=VirtualBookState)
     cr_history_bid: list[float] = field(default_factory=list)
@@ -399,6 +410,7 @@ class BookIntegrityModule:
                     ),
                     "stale_book": st.stale_book_n,
                     "ECHO_SUPPRESSED": echo_n,
+                    "LEVEL_SHIFT_SUPPRESSED": st.level_shift_suppressed_n,
                 }
             )
         return rows
@@ -1006,12 +1018,12 @@ class BookIntegrityModule:
                         or latch_key in st.emitted_reprice_keys
                     ):
                         continue
-                    q_t1 = level_qty_in_window(snap, side=wall.side, price=wall.price)
-                    if q_t1 is None:
+                    qty_now = level_qty_in_window(snap, side=wall.side, price=wall.price)
+                    if qty_now is None:
                         continue
                     nc = net_cancel(
                         qty0=wall.qty0,
-                        qty_t1=q_t1,
+                        qty_t1=int(qty_now),
                         exec_sum=st.exec_at_wall.get(key, 0),
                     )
                     if nc > 0:
@@ -1077,18 +1089,19 @@ class BookIntegrityModule:
                             _PendingPull(
                                 wall=wall,
                                 t1=ts,
-                                q_t1=q_t1,
+                                q_t1=int(qty_now),
                                 dist_t1=dist1,
                                 net_cancel_qty=nc,
                                 bronze_refs=list(interval_refs),
                                 at_touch=at_touch,
                                 retreated_qty=retreated,
                                 confirm_deadline=ts + timedelta(seconds=cw),
-                                last_qty=int(q_t1),
+                                last_qty=int(qty_now),
                             )
                         )
 
                 # §B8.4 MULTI_LEVEL_PULL — top-3 GrossDrop cluster
+                # Age uses level_qty_first_seen from prior snaps (updated after).
                 cutoff = ts - timedelta(seconds=p.multi_pull_max_sec)
                 for side, rem_map, exec_map in (
                     (BookSide.BID, rem_bid, exec_bid_c),
@@ -1138,24 +1151,93 @@ class BookIntegrityModule:
                         else:
                             cur[1] += o.gross_drop
                             cur[2] = bool(cur[2] or o.armed)
+                    # Cluster-start Σ: qty of counted prices at/just before
+                    # the earliest drop in the window (not mid-shift q0).
+                    drop_ts = [
+                        o.ts
+                        for o in st.recent_level_drops
+                        if o.side is side and o.price in acc
+                    ]
+                    qty_cluster_t0: dict[float, int] = {}
+                    t_anchor = min(drop_ts) if drop_ts else ts
+                    if drop_ts:
+                        # Strictly before first drop snap (hist is written after
+                        # detect on that snap, same ts as the drop).
+                        hist = [
+                            (hts, m)
+                            for hts, hside, m in st.top3_qty_hist
+                            if hside is side and hts < t_anchor
+                        ]
+                        if hist:
+                            _hts, m0 = hist[-1]
+                            for px in acc:
+                                qty_cluster_t0[float(px)] = int(m0.get(float(px), 0))
+                    # Age: every counted level (not just one armed wall) must
+                    # have price presence ≥ wall/l1 min age (distinct states).
+                    age_by_px: dict[float, bool] = {}
+                    for o in st.recent_level_drops:
+                        if o.side is not side:
+                            continue
+                        if o.price in age_by_px:
+                            continue
+                        first = st.level_price_first_seen.get(
+                            (side, float(o.price))
+                        )
+                        if first is None and st.walls is not None:
+                            first = st.walls.first_seen_at(side, o.price)
+                        # L1 at the drop time: use prev best
+                        if side is BookSide.BID and prev.bid:
+                            best = prev.bid[0].price
+                        elif side is BookSide.ASK and prev.ask:
+                            best = prev.ask[0].price
+                        else:
+                            best = o.price
+                        dist0 = ticks_between(
+                            _tick_exchange(exchange), o.price, best, config=cfg
+                        )
+                        age_need = (
+                            p.l1_min_age_sec if dist0 == 0 else p.wall_min_age_sec
+                        )
+                        age_by_px[o.price] = (
+                            first is not None
+                            and (o.ts - first).total_seconds() >= age_need
+                        )
+                    qty_t1: dict[float, int] = {}
+                    for px in acc:
+                        qn = level_qty_in_window(snap, side=side, price=px)
+                        qty_t1[float(px)] = 0 if qn is None else int(qn)
                     multi = detect_multi_level_pull(
                         side=side,
                         t1=ts,
                         level_drops=[
-                            (px, int(v[0]), int(v[1]), bool(v[2]))
+                            (
+                                px,
+                                int(v[0]),
+                                int(v[1]),
+                                bool(v[2]),
+                                bool(age_by_px.get(px, False)),
+                            )
                             for px, v in acc.items()
                         ],
                         wall_qty_threshold=wall_thr,
                         params=p,
+                        qty_t1_by_price=qty_t1,
+                        qty_cluster_t0_by_price=qty_cluster_t0 or None,
                     )
-                    if multi is not None:
-                        mkey = (multi.side, tuple(sorted(px for px, _ in multi.levels)))
+                    if multi == "LEVEL_SHIFT_SUPPRESSED":
+                        st.level_shift_suppressed_n += 1
+                        continue
+                    if isinstance(multi, MultiLevelPullEvent):
+                        mkey = (
+                            multi.side,
+                            tuple(sorted(px for px, _ in multi.levels)),
+                        )
                         if mkey in st.emitted_multi_keys:
                             continue
-                        level_q_t1: list[tuple[float, int]] = []
-                        for px, _gd in multi.levels:
-                            qn = level_qty_in_window(snap, side=side, price=px)
-                            level_q_t1.append((float(px), 0 if qn is None else int(qn)))
+                        level_q_t1: list[tuple[float, int]] = [
+                            (float(px), qty_t1.get(float(px), 0))
+                            for px, _gd in multi.levels
+                        ]
                         st.pending_multis.append(
                             _PendingMulti(
                                 event=multi,
@@ -1165,6 +1247,27 @@ class BookIntegrityModule:
                                 last_qty={px: q for px, q in level_q_t1},
                             )
                         )
+
+                # Track top-3 price presence + qty hist after MULTI age lookup.
+                hist_cutoff = ts - timedelta(seconds=max(p.multi_pull_max_sec, 2.0) + 1.0)
+                seen_px: set[tuple[BookSide, float]] = set()
+                for side, levels in (
+                    (BookSide.BID, snap.bid[:3]),
+                    (BookSide.ASK, snap.ask[:3]),
+                ):
+                    qty_map = {float(lv.price): int(lv.qty) for lv in levels}
+                    st.top3_qty_hist.append((ts, side, qty_map))
+                    for lv in levels:
+                        px_key = (side, float(lv.price))
+                        seen_px.add(px_key)
+                        if px_key not in st.level_price_first_seen:
+                            st.level_price_first_seen[px_key] = ts
+                st.top3_qty_hist = [
+                    h for h in st.top3_qty_hist if h[0] >= hist_cutoff
+                ]
+                for px_key in list(st.level_price_first_seen):
+                    if px_key not in seen_px:
+                        st.level_price_first_seen.pop(px_key, None)
 
                 echo_map = self._echo_exec_map(st, ts=ts, params=p)
                 wall_upd = st.walls.on_snapshot(

@@ -52,7 +52,7 @@ def check_sim_ledger_invariants(
         status = str(r["status"] or "")
         dts = r.get("decision_ts") or r.get("arrival_ts")
         if status == "WORKING" and dts is not None:
-            if session_date_of(dts) < session_date and not order_is_gtc(r):
+            if session_date_of(dts) < session_date and not order_is_gtc(r):  # type: ignore[arg-type]
                 oid = int(r["order_id"])
                 issues.append(
                     Issue(

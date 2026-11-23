@@ -43,6 +43,8 @@ book:                    # FORMULAS §B
   multi_pull_min_levels: 2
   multi_pull_max_sec: 1.0
   multi_pull_level_frac: 0.50
+  # Suppress when Σ qty across counted levels changes by < frac (level-shift)
+  multi_level_shift_frac: 0.10
   trap_window_min: 5
   trap_min_pulls: 2
   trap_cancel_z: 3.0
