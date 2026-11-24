@@ -44,11 +44,13 @@ export function PretradeResults({
   lang,
   result,
   onSubmit,
+  submitDisabled = false,
   section = "all",
 }: {
   lang: Lang;
   result: PretradeOut;
   onSubmit: () => void;
+  submitDisabled?: boolean;
   /** left = summary+walk+submit; right = checks; all = legacy stacked */
   section?: "all" | "left" | "right";
 }) {
@@ -212,7 +214,7 @@ export function PretradeResults({
           <button
             type="button"
             className="primary"
-            disabled={!canSimSubmit(result.overall)}
+            disabled={!canSimSubmit(result.overall) || submitDisabled}
             onClick={onSubmit}
             style={{ marginTop: 8 }}
             data-testid="pretrade-submit"

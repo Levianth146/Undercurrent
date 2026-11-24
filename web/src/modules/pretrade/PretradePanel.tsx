@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
 import { formatPct } from "../../format/pct";
+import { formatVnd } from "../../format/vnd";
 import { canSimSubmit } from "./submitGate";
 import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
@@ -30,6 +31,19 @@ function defaultTicket(date: string, slot: string): PretradeTicket {
   };
 }
 
+function sessionFromAsOf(asOf: string): string {
+  const m = asOf.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m?.[1] || asOf.slice(0, 10);
+}
+
+type SubmittedOrder = {
+  order_id?: number;
+  status?: string;
+  symbol?: string;
+  side?: string;
+  decision_ts?: string;
+};
+
 export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; slot: string }) {
   const [ticket, setTicket] = useState<PretradeTicket>(() => defaultTicket(date, slot));
   const [result, setResult] = useState<(PretradeOut & { quick_read?: { vi?: string; en?: string } }) | null>(
@@ -37,6 +51,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   );
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [submitted, setSubmitted] = useState<SubmittedOrder | null>(null);
+  const [submitErr, setSubmitErr] = useState<string | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [env, setEnv] = useState<{ quality?: string; run_id?: string; hash?: string }>({});
   const defaultAsOfRef = useRef(defaultAsOf(date, slot));
   const autoKey = useRef<string>("");
@@ -84,7 +103,6 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     }
   }
 
-  // Never idle-empty: auto-run defaults (VIC / Mua / 10 tỷ / ρ 0.10 / as_of = slot).
   useEffect(() => {
     const key = `${date}|${slot}`;
     if (autoKey.current === key) return;
@@ -92,24 +110,68 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     const tkt = defaultTicket(date, slot);
     setTicket(tkt);
     void runPretrade(tkt);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional on date/slot only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date, slot]);
 
+  function openConfirm() {
+    if (!result || !canSimSubmit(result.overall) || submitting) return;
+    setSubmitErr(null);
+    setConfirmOpen(true);
+  }
+
   async function submitSim() {
-    if (!result || !canSimSubmit(result.overall)) return;
-    if (!window.confirm(t(lang, "pretrade.confirm"))) return;
-    const body: Record<string, unknown> = {
-      symbol: ticket.symbol,
-      side: ticket.side,
-      as_of: ticket.asOf,
-      portfolio: ticket.portfolio,
-      pretrade_result_hash: result.result_hash,
-      rho: Number(ticket.rho),
-      limit: ticket.limit || null,
-    };
-    if (ticket.useQty) body.quantity = Number(ticket.qty);
-    else body.notional = ticket.notional;
-    await apiPost("/sim/orders", body);
+    if (!result || !canSimSubmit(result.overall) || submitting) return;
+    setSubmitting(true);
+    setSubmitErr(null);
+    try {
+      const body: Record<string, unknown> = {
+        symbol: ticket.symbol,
+        side: ticket.side,
+        as_of: ticket.asOf,
+        portfolio: ticket.portfolio,
+        pretrade_result_hash: result.result_hash,
+        rho: Number(ticket.rho),
+        limit: ticket.limit || null,
+      };
+      if (ticket.useQty) body.quantity = Number(ticket.qty);
+      else body.notional = ticket.notional;
+      const { body: envBody } = await apiPost<SubmittedOrder>("/sim/orders", body);
+      setSubmitted(envBody.data || null);
+      setConfirmOpen(false);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        const d = e.detail as { order_id?: number; status?: string; message?: string } | undefined;
+        if (d?.order_id != null) {
+          setSubmitted({
+            order_id: d.order_id,
+            status: d.status || "WORKING",
+            symbol: ticket.symbol,
+            side: ticket.side,
+          });
+          setConfirmOpen(false);
+          setSubmitErr(
+            lang === "en"
+              ? `Already submitted — order #${d.order_id}`
+              : `Đã đặt rồi — lệnh #${d.order_id}`,
+          );
+        } else {
+          setSubmitErr(typeof d === "object" && d?.message ? d.message : t(lang, "state.error"));
+        }
+      } else if (e instanceof ApiError) {
+        const d = e.detail;
+        setSubmitErr(
+          typeof d === "string"
+            ? d
+            : typeof d === "object" && d && "message" in d
+              ? String((d as { message: string }).message)
+              : t(lang, "state.error"),
+        );
+      } else {
+        setSubmitErr(t(lang, "state.error"));
+      }
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   const curve = (
@@ -165,10 +227,13 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     result?.impact_bps != null
       ? `${formatBps(result.impact_bps[0])}–${formatBps(result.impact_bps[1])}`
       : "—";
-  const isTxt =
-    result && "is_bps" in result && result.is_bps != null
-      ? formatBps(Number((result as { is_bps?: number }).is_bps))
-      : result?.overall || "—";
+  const sess = sessionFromAsOf(ticket.asOf);
+  const nextStep =
+    lang === "en"
+      ? `REPLAY: fills when session ${sess} is re-run (cycle). LIVE: fills in-session.`
+      : `REPLAY: lệnh sẽ khớp khi chạy lại phiên ${sess} (cycle). LIVE: khớp trong phiên.`;
+
+  const [cancelConfirm, setCancelConfirm] = useState(false);
 
   return (
     <div className="uc-panel-stack" data-testid="pretrade-panel">
@@ -182,9 +247,177 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         configHash={env.hash}
       />
       <QuickRead lang={lang} payload={result?.quick_read} stats={qrStats} />
-      {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
 
-      {/* context strip + row: form (~380) | forecast + curve | surface; charts ≥300 */}
+      <div
+        className="uc-sim-explainer"
+        data-testid="pretrade-sim-explainer"
+        style={{
+          padding: "8px 10px",
+          borderBottom: "1px solid var(--grid)",
+          fontSize: 12,
+          fontFamily: "var(--font-ui)",
+        }}
+      >
+        <strong>{lang === "en" ? "Simulation mechanism" : "Cơ chế mô phỏng"}</strong>
+        <ol style={{ margin: "4px 0 0", paddingLeft: 18, color: "var(--text)" }}>
+          <li>{lang === "en" ? "Run pretrade (impact + gates)" : "Tính pretrade (impact + cổng hạn mức)"}</li>
+          <li>{lang === "en" ? "Place simulated order (no market send)" : "Đặt lệnh mô phỏng (không gửi sàn)"}</li>
+          <li>
+            {lang === "en"
+              ? "Fills on virtual book at ρ during REPLAY/LIVE"
+              : "Khớp theo ρ trên sổ ảo khi REPLAY/LIVE"}
+          </li>
+          <li>{lang === "en" ? "TCA vs forecast band" : "TCA so với dải dự báo"}</li>
+        </ol>
+      </div>
+
+      {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
+      {submitErr ? (
+        <div style={{ color: "var(--warn)", padding: 8 }} data-testid="pretrade-submit-error">
+          {submitErr}
+        </div>
+      ) : null}
+
+      {submitted ? (
+        <div
+          data-testid="sim-order-card"
+          style={{
+            margin: 8,
+            padding: 10,
+            borderLeft: "3px solid var(--accent)",
+            background: "var(--panel)",
+            fontFamily: "var(--font-ui)",
+            fontSize: 12,
+          }}
+        >
+          <strong>
+            {lang === "en" ? "Simulated order" : "Lệnh mô phỏng"} #{submitted.order_id}
+          </strong>
+          <div style={{ fontFamily: "var(--font-mono)", marginTop: 4 }}>
+            {submitted.symbol} · {submitted.side} · {submitted.status || "WORKING"}
+          </div>
+          <div style={{ marginTop: 6, color: "var(--muted)" }}>{nextStep}</div>
+          {submitted.status === "WORKING" ? (
+            <div style={{ marginTop: 8 }}>
+              {!cancelConfirm ? (
+                <button
+                  type="button"
+                  data-testid="sim-order-cancel"
+                  disabled={cancelBusy}
+                  onClick={() => setCancelConfirm(true)}
+                >
+                  {lang === "en" ? "Cancel order" : "Huỷ lệnh"}
+                </button>
+              ) : (
+                <div data-testid="sim-cancel-confirm" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <span>
+                    {lang === "en"
+                      ? `Cancel #${submitted.order_id}? Reserves will be released.`
+                      : `Huỷ #${submitted.order_id}? Giải phóng ký quỹ.`}
+                  </span>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={cancelBusy}
+                    onClick={() => {
+                      setCancelConfirm(false);
+                      void (async () => {
+                        setCancelBusy(true);
+                        try {
+                          const { body: envBody } = await apiPost<SubmittedOrder>(
+                            `/sim/orders/${submitted.order_id}/cancel`,
+                            {},
+                          );
+                          setSubmitted(envBody.data || { ...submitted, status: "CANCELLED" });
+                        } catch (e) {
+                          if (e instanceof ApiError) {
+                            const d = e.detail;
+                            setSubmitErr(
+                              typeof d === "string"
+                                ? d
+                                : typeof d === "object" && d && "message" in d
+                                  ? String((d as { message: string }).message)
+                                  : t(lang, "state.error"),
+                            );
+                          }
+                        } finally {
+                          setCancelBusy(false);
+                        }
+                      })();
+                    }}
+                  >
+                    {lang === "en" ? "Confirm cancel" : "Xác nhận huỷ"}
+                  </button>
+                  <button type="button" onClick={() => setCancelConfirm(false)}>
+                    {lang === "en" ? "Back" : "Quay lại"}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {confirmOpen && result ? (
+        <div
+          data-testid="pretrade-confirm-panel"
+          style={{
+            margin: 8,
+            padding: 12,
+            border: "1px solid var(--grid)",
+            background: "var(--panel)",
+            fontFamily: "var(--font-ui)",
+            fontSize: 12,
+          }}
+        >
+          <strong>{t(lang, "pretrade.confirm")}</strong>
+          <ul style={{ margin: "8px 0", paddingLeft: 18 }}>
+            <li>
+              {ticket.symbol} ·{" "}
+              {ticket.side === "BUY" ? t(lang, "pretrade.side.buy") : t(lang, "pretrade.side.sell")}
+            </li>
+            <li>
+              {lang === "en" ? "Value" : "Giá trị"}:{" "}
+              {ticket.useQty ? ticket.qty : formatVnd(ticket.notional, lang)} · ρ {ticket.rho}
+            </li>
+            <li>
+              {t(lang, "blotter.forecast")}: {forecastBand}
+            </li>
+            <li>
+              {lang === "en" ? "Gate" : "Cổng"}: {result.overall}
+            </li>
+            <li style={{ color: "var(--muted)" }}>
+              {lang === "en" ? "Does not send to the market" : "Không gửi ra thị trường"}
+            </li>
+          </ul>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              className="primary"
+              disabled={submitting}
+              data-testid="pretrade-confirm-yes"
+              onClick={() => void submitSim()}
+            >
+              {submitting
+                ? lang === "en"
+                  ? "Submitting…"
+                  : "Đang gửi…"
+                : lang === "en"
+                  ? "Confirm"
+                  : "Xác nhận"}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              data-testid="pretrade-confirm-no"
+              onClick={() => setConfirmOpen(false)}
+            >
+              {lang === "en" ? "Cancel" : "Huỷ"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div
         className="uc-panel-grow"
         style={{
@@ -217,7 +450,6 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           <span>
             {t(lang, "blotter.forecast")}: {forecastBand}
           </span>
-          <span>IS: {isTxt}</span>
           <span>
             {t(lang, "pretrade.minutes")}: {result?.minutes != null ? String(result.minutes) : "—"}
           </span>
@@ -254,7 +486,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
               <PretradeResults
                 lang={lang}
                 result={result}
-                onSubmit={() => void submitSim()}
+                onSubmit={openConfirm}
+                submitDisabled={submitting || !!submitted}
                 section="left"
               />
             ) : null}

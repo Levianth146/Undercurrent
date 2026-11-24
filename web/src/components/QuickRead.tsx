@@ -17,7 +17,14 @@ export type QuickReadPayload =
   | null
   | undefined;
 
-export type QuickReadStat = { label: string; value: string };
+export type QuickReadStat = {
+  label: string;
+  value: string;
+  /** Optional magnitude for a mini bar (0..barMax). */
+  bar?: number;
+  barMax?: number;
+  tone?: "up" | "down" | "accent";
+};
 
 /** True if token is mostly numeric (mono); symbols stay UI sans. */
 function looksNumeric(s: string): boolean {
@@ -123,12 +130,27 @@ export function QuickRead({
       <div className="uc-quick-read-main">{body}</div>
       {stats && stats.length ? (
         <div className="uc-quick-read-stats" data-testid="quick-read-stats">
-          {stats.map((s) => (
-            <div key={s.label} className="uc-qr-stat">
-              <span className="uc-qr-stat-label">{s.label}</span>
-              <span className="uc-qr-stat-value">{s.value}</span>
-            </div>
-          ))}
+          {stats.map((s) => {
+            const max = s.barMax && s.barMax > 0 ? s.barMax : 0;
+            const pct =
+              max > 0 && s.bar != null && Number.isFinite(s.bar)
+                ? Math.min(100, (Math.abs(s.bar) / max) * 100)
+                : 0;
+            const tone = s.tone || "accent";
+            const barColor =
+              tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--accent)";
+            return (
+              <div key={s.label} className="uc-qr-stat">
+                <span className="uc-qr-stat-label">{s.label}</span>
+                <span className="uc-qr-stat-value-wrap">
+                  {max > 0 ? (
+                    <i className="uc-qr-stat-bar" style={{ width: `${pct}%`, background: barColor }} />
+                  ) : null}
+                  <span className="uc-qr-stat-value">{s.value}</span>
+                </span>
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>

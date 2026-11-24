@@ -41,14 +41,35 @@ function parseExplanation(row: AlertRow): Record<string, unknown> | null {
   return raw && typeof raw === "object" ? raw : null;
 }
 
+function fmtTy(vnd: number, lang: Lang): string {
+  const ty = vnd / 1e9;
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const n = Math.abs(ty).toLocaleString(loc, {
+    maximumFractionDigits: ty >= 10 ? 1 : 2,
+    minimumFractionDigits: 0,
+  });
+  return lang === "en" ? `${n}bn VND` : `${n} tỷ`;
+}
+
+function fmtPricePct(rRun: number, lang: Lang): string {
+  if (!Number.isFinite(rRun) || Math.abs(rRun) < 1e-6) {
+    return lang === "en" ? "unchanged" : "đứng yên";
+  }
+  const pct = (Math.exp(rRun) - 1) * 100;
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const s = Math.abs(pct).toLocaleString(loc, { maximumFractionDigits: 2 });
+  return pct > 0 ? `+${s}%` : `−${s}%`;
+}
+
 /**
- * Plain-language Overview “Diễn giải” from FORMULAS §A6 class + numbers.
- * Example: "Khối ngoại bán ròng đều đặn · zA 30,7 ≈ 7,7× ngưỡng · giá chưa phản ứng"
+ * Natural sentence — money/price, not bare z.
+ * "<Mã>: khối ngoại <mua/bán> ròng <X tỷ> trong <N phút>, gấp ~<k> lần bình thường; giá <…>"
  */
 export function alertExplainLine(lang: Lang, row: AlertRow): string {
   const loc = lang === "en" ? "en-US" : "vi-VN";
   const cls = String(row.class || row.alert_type || row.kind || "").toUpperCase();
   const ex = parseExplanation(row);
+  const sym = row.symbol || "?";
 
   const z =
     ex && typeof ex.z_a === "number"
@@ -63,52 +84,57 @@ export function alertExplainLine(lang: Lang, row: AlertRow): string {
         ? Number(row.threshold)
         : 4;
   const thr = thrRaw > 0 ? thrRaw : 4;
+  const dnfv =
+    ex && typeof ex.dnfv_vnd === "number"
+      ? Number(ex.dnfv_vnd)
+      : ex && typeof ex.delta_nfv === "number"
+        ? Number(ex.delta_nfv)
+        : null;
+  const rRun = ex && typeof ex.r_run === "number" ? Number(ex.r_run) : 0;
+  const direction = String(ex?.direction || "").toUpperCase();
+  const nMin =
+    ex && typeof ex.window_min === "number"
+      ? Number(ex.window_min)
+      : ex && typeof ex.n_bars === "number"
+        ? Number(ex.n_bars)
+        : null;
 
   if (z != null && Number.isFinite(z)) {
-    const absZ = Math.abs(z);
-    const m = absZ / thr;
-    const zStr = absZ.toLocaleString(loc, { maximumFractionDigits: 1 });
-    const mStr = m.toLocaleString(loc, { maximumFractionDigits: 1 });
-    const stealth = cls.includes("STEALTH");
-    const dist = cls.includes("DISTRIBUTION") || z < 0;
-    const accum = cls.includes("ACCUMULATION") || (z > 0 && !dist);
+    const sell =
+      direction === "SELL" ||
+      cls.includes("DISTRIBUTION") ||
+      (dnfv != null && dnfv < 0) ||
+      z < 0;
+    const k = thr > 0 ? Math.abs(z) / thr : Math.abs(z);
+    const kStr = k.toLocaleString(loc, { maximumFractionDigits: 1 });
+    const money = dnfv != null ? fmtTy(Math.abs(dnfv), lang) : null;
+    const price = fmtPricePct(rRun, lang);
+    const mins =
+      nMin != null && nMin > 0
+        ? lang === "en"
+          ? `${nMin} min`
+          : `${nMin} phút`
+        : lang === "en"
+          ? "the signal run"
+          : "đợt tín hiệu";
 
     if (lang === "en") {
-      const flow = dist
-        ? stealth
-          ? "Steady foreign net selling"
-          : "Aggressive foreign net selling"
-        : accum
-          ? stealth
-            ? "Steady foreign net buying"
-            : "Aggressive foreign net buying"
-          : "Foreign flow spike";
-      const price =
-        stealth || cls.includes("FLOW_SPIKE")
-          ? "price has not reacted"
-          : "price moved with the flow";
-      return `${flow} · zA ${zStr} ≈ ${mStr}× threshold · ${price}`;
+      const side = sell ? "net sold" : "net bought";
+      const mon = money ? ` ${money}` : "";
+      return `${sym}: foreign ${side}${mon} over ${mins}, ~${kStr}× usual; price ${price}`;
     }
-
-    const flow = dist
-      ? stealth
-        ? "Khối ngoại bán ròng đều đặn"
-        : "Khối ngoại bán ròng mạnh"
-      : accum
-        ? stealth
-          ? "Khối ngoại mua ròng đều đặn"
-          : "Khối ngoại mua ròng mạnh"
-        : "Dòng ngoại đột biến";
-    const price =
-      stealth || cls.includes("FLOW_SPIKE") ? "giá chưa phản ứng" : "giá đã dịch theo dòng";
-    return `${flow} · zA ${zStr} ≈ ${mStr}× ngưỡng · ${price}`;
+    const side = sell ? "bán" : "mua";
+    const mon = money ? ` ${money}` : "";
+    return `${sym}: khối ngoại ${side} ròng${mon} trong ${mins}, gấp ~${kStr} lần bình thường; giá ${price}`;
   }
 
   if (ex && (ex.net_cancel != null || ex.qty != null)) {
     const qty = Number(ex.net_cancel ?? ex.qty);
     if (Number.isFinite(qty)) {
       const q = qty.toLocaleString(loc);
-      return lang === "en" ? `Pulled ${q} sh (book PULL)` : `Kéo ${q} cp (PULL sổ lệnh)`;
+      return lang === "en"
+        ? `${sym}: pulled ${q} sh (book PULL)`
+        : `${sym}: kéo ${q} cp (PULL sổ lệnh)`;
     }
   }
   return "—";
@@ -251,13 +277,6 @@ export function AlertsFeed({
         flex: 0,
       },
       {
-        field: "module",
-        headerName: t(lang, "col.module"),
-        width: 64,
-        minWidth: 56,
-        flex: 0,
-      },
-      {
         field: "class",
         headerName: t(lang, "col.type"),
         minWidth: 110,
@@ -269,7 +288,7 @@ export function AlertsFeed({
       {
         colId: "explain",
         headerName: t(lang, "col.explain"),
-        minWidth: 280,
+        minWidth: 320,
         flex: 1,
         valueGetter: (p) => (p.data ? alertExplainLine(lang, p.data) : "—"),
         tooltipValueGetter: (p) => String(p.value ?? ""),
@@ -282,25 +301,7 @@ export function AlertsFeed({
         flex: 0,
         valueFormatter: (p) => severityLabel(lang, p.value as string),
       },
-      {
-        field: "value",
-        headerName: t(lang, "col.value"),
-        width: 88,
-        minWidth: 72,
-        flex: 0,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        headerClass: "ag-right-aligned-header",
-        valueFormatter: (p) => {
-          if (p.value == null || p.value === "") return "—";
-          const n = Number(p.value);
-          if (!Number.isFinite(n)) return String(p.value);
-          return n.toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
-            maximumFractionDigits: 2,
-          });
-        },
-      },
-      // Ngưỡng removed — embedded in Diễn giải sentence (FORMULAS §A10 UI cut-offs).
+      // Module / bare value / threshold removed — money+price live in Diễn giải.
     ],
     [lang],
   );
@@ -346,7 +347,7 @@ export function AlertsFeed({
             suppressHorizontalScroll={false}
             onFirstDataRendered={(e) => {
               // Size to header text (not cell "OK") so Loại / severity stay readable
-              e.api.autoSizeColumns(["class", "severity", "module", "symbol", "value", "explain"], false);
+              e.api.autoSizeColumns(["class", "severity", "symbol", "explain"], false);
             }}
           />
         </div>

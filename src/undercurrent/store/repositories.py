@@ -1138,11 +1138,70 @@ def update_sim_order(conn: Connection, order_id: int, fields: dict[str, Any]) ->
             else:
                 parts.append("tca = CAST(:tca AS jsonb)")
                 params["tca"] = v
+        elif k == "pretrade":
+            if v is None:
+                parts.append("pretrade = NULL")
+            else:
+                parts.append("pretrade = CAST(:pretrade AS jsonb)")
+                params["pretrade"] = v if isinstance(v, str) else __import__("json").dumps(v)
         else:
             parts.append(f"{k} = :{k}")
             params[k] = v
     cols = ", ".join(parts)
     conn.execute(text(f"UPDATE exec.sim_order SET {cols} WHERE order_id = :order_id"), params)
+
+
+def find_sim_order_by_pretrade_hash(
+    conn: Connection, *, result_hash: str, portfolio_id: int
+) -> dict[str, Any] | None:
+    """Idempotency key: same pretrade result_hash + portfolio → existing order."""
+    row = conn.execute(
+        text(
+            """
+            SELECT * FROM exec.sim_order
+            WHERE portfolio_id = :pid
+              AND pretrade->>'result_hash' = :rh
+              AND status IN ('WORKING', 'FILLED', 'PARTIAL', 'PARTIAL_EOD', 'CANCELLED')
+            ORDER BY order_id ASC
+            LIMIT 1
+            """
+        ),
+        {"pid": portfolio_id, "rh": result_hash},
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def cancel_working_sim_order(conn: Connection, *, order_id: int) -> dict[str, Any]:
+    """Cancel WORKING order with zero fills; release reserves. Raises ValueError on conflict."""
+    row = conn.execute(
+        text("SELECT * FROM exec.sim_order WHERE order_id = :id FOR UPDATE"),
+        {"id": order_id},
+    ).mappings().first()
+    if not row:
+        raise LookupError("unknown_order")
+    status = str(row["status"] or "")
+    if status != "WORKING":
+        raise ValueError(f"not_working:{status}")
+    n_fills = conn.execute(
+        text("SELECT COUNT(*)::int FROM exec.sim_fill WHERE order_id = :id"),
+        {"id": order_id},
+    ).scalar()
+    if int(n_fills or 0) > 0:
+        raise ValueError("has_fills")
+    update_sim_order(
+        conn,
+        order_id,
+        {
+            "status": "CANCELLED",
+            "reserve_cash_vnd": 0,
+            "reserve_qty": 0,
+        },
+    )
+    out = conn.execute(
+        text("SELECT * FROM exec.sim_order WHERE order_id = :id"),
+        {"id": order_id},
+    ).mappings().first()
+    return dict(out) if out else dict(row)
 
 
 def load_working_orders(conn: Connection, *, symbol: str | None = None) -> list[Any]:

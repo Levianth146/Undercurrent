@@ -1,6 +1,6 @@
 # Undercurrent — Mạch Ngầm
 
-## 1. Lời hứa
+## 1. Giới thiệu
 
 **Đọc dòng chảy ngầm của thị trường cổ phiếu Việt Nam** — không chỉ giá và khối lượng
 tổng hợp trên bảng giá thường.
@@ -51,7 +51,7 @@ mất bao lâu với ρ mặc định, và danh mục mô phỏng có vượt h�
 **Mô phỏng & TCA** — Lệnh chỉ **mô phỏng** (`is_simulated`); không gọi endpoint đặt/hủy
 NEO. So **implementation shortfall (IS)** thực với dải impact trước giao dịch.
 
-## 4. Từ một tick đến một insight
+## 4. Từ tick đến nhận định
 
 ```
  0  NEO WebSocket/REST  +  SSI FastConnect (T+1)
@@ -209,6 +209,13 @@ mid forecast — điển hình **open-loop**: replay không đẩy giá sau lệ
 
 **Đọc trên console:** Pre-trade band và cờ limit; sau sim, TCA table: IS, delay,
 arrival, fee; so sánh IS với dải impact §C.
+
+**Cơ chế mô phỏng (4 bước):**
+
+1. Tính **pretrade** (impact + cổng hạn mức) tại `as_of`.
+2. **Đặt lệnh** mô phỏng — không gửi ra thị trường.
+3. **Khớp theo $\rho$** trên sổ ảo khi REPLAY (cycle) hoặc LIVE.
+4. **TCA** so với dải dự báo (IS, fee, refused_*).
 
 **Giới hạn:** Chỉ depth **quan sát được**; pull 5 phút trước `as_of` → depth không tin
 cậy; ADV20/$\sigma_d$ **T+1 SSI** — có độ trễ.

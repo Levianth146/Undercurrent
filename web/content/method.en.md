@@ -1,6 +1,6 @@
 # Undercurrent
 
-## 1. Hero / promise
+## 1. Overview
 
 **Read the undercurrent of Vietnam equities** — not only last price and printed volume on
 a retail quote board.
@@ -211,6 +211,13 @@ order.
 
 **Console:** Pre-trade band and limit flags; post-sim TCA table (IS, delay, arrival, fee)
 against the §C impact range.
+
+**Simulation mechanism (4 steps):**
+
+1. Run **pretrade** (impact + limit gates) at `as_of`.
+2. **Place** a simulated order — never sent to the market.
+3. **Fill at $\rho$** on the virtual book during REPLAY (cycle) or LIVE.
+4. **TCA** vs the forecast band (IS, fee, refused_*).
 
 **Limits:** Only **observable** depth; pull within 5 min before `as_of` → unreliable
 visible depth; ADV20/$\sigma_d$ are **T+1 SSI** — lagged.

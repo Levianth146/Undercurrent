@@ -78,7 +78,7 @@ export function OrderDetail({
         [legendCum]: "volume",
         [legendPx]: "price",
       }),
-      dataZoom: timeDataZoom(),
+      dataZoom: timeDataZoom({ right: 120 }),
       legend: {
         ...chartLegend(colors),
         data: [
@@ -256,21 +256,39 @@ export function OrderDetail({
           </div>
         </div>
       </div>
-      <div
-        className="uc-chart-host"
-        data-testid="blotter-fills-chart"
-        style={{ flex: "0 0 auto", height: 300, minHeight: 300, maxHeight: 300 }}
-      >
-        <ChartFrame
-          key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
-          lang={lang}
-          title={fillsTitle}
-          option={option}
-          fill
-          group="blotter-module"
-          exportName="order-fills"
-        />
-      </div>
+      {fills.length === 0 ? (
+        <div
+          data-testid="blotter-fills-pending"
+          style={{
+            marginTop: 8,
+            padding: 10,
+            borderLeft: "3px solid var(--accent)",
+            fontFamily: "var(--font-ui)",
+            fontSize: 12,
+            color: "var(--text)",
+          }}
+        >
+          {lang === "en"
+            ? "No fills yet. REPLAY: order fills when its decision session is re-run (cycle). LIVE: fills in-session."
+            : "Chưa có khớp. REPLAY: lệnh sẽ khớp khi chạy lại phiên quyết định (cycle). LIVE: khớp trong phiên."}
+        </div>
+      ) : (
+        <div
+          className="uc-chart-host"
+          data-testid="blotter-fills-chart"
+          style={{ flex: "0 0 auto", height: 300, minHeight: 300, maxHeight: 300 }}
+        >
+          <ChartFrame
+            key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
+            lang={lang}
+            title={fillsTitle}
+            option={option}
+            fill
+            group="blotter-module"
+            exportName="order-fills"
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -14,11 +14,9 @@ import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
-import { formatVnd } from "../../format/vnd";
-import { formatPrice } from "../../format/price";
-import { formatQty } from "../../format/qty";
 import { BookEventInspector } from "./BookEventInspector";
 import { BookTerrain } from "./BookTerrain";
+import { bookEventDetailLine } from "./bookEventDetail";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import {
@@ -64,6 +62,9 @@ export function BookPanel({
     if (focusSymbol) setSymbol(focusSymbol.toUpperCase());
   }, [focusSymbol]);
   const [wholeDay, setWholeDay] = useState(false);
+  /** Default PULL+REPRICE; optional SWEEP / STALE toggles. */
+  const [showSweep, setShowSweep] = useState(false);
+  const [showStale, setShowStale] = useState(false);
   useEffect(() => {
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent<{ eventId?: number }>).detail?.eventId;
@@ -102,7 +103,16 @@ export function BookPanel({
   });
   const data = day.data?.body.data;
   const ranking = (data?.ranking || []) as RankRow[];
-  const events = (data?.events || []) as Record<string, unknown>[];
+  const eventsAll = (data?.events || []) as Record<string, unknown>[];
+  const events = useMemo(() => {
+    const keep = new Set(["PULL", "REPRICE"]);
+    if (showSweep) keep.add("SWEEP");
+    if (showStale) {
+      keep.add("STALE");
+      keep.add("STALE_BOOK");
+    }
+    return eventsAll.filter((e) => keep.has(String(e.kind || "").toUpperCase()));
+  }, [eventsAll, showSweep, showStale]);
   const tl = timeline.data?.body.data;
 
   // Prefer ranking symbol; else first event — keeps 1m chart filling remaining height
@@ -122,19 +132,6 @@ export function BookPanel({
     for (const r of ranking) m = Math.max(m, Math.abs(Number(r.z_cr) || 0));
     return m;
   }, [ranking]);
-  const maxPull = useMemo(() => {
-    let m = 1;
-    for (const e of events) {
-      const det = (e.details || {}) as Record<string, unknown>;
-      const vnd =
-        Number(det.qty_vnd) ||
-        Number(e.price ?? e.px ?? 0) * Number(e.qty ?? 0) ||
-        0;
-      m = Math.max(m, Math.abs(vnd));
-    }
-    return m;
-  }, [events]);
-
   const rankCols = useMemo<ColDef<RankRow>[]>(
     () => [
       {
@@ -195,70 +192,22 @@ export function BookPanel({
         field: "kind",
         headerName: t(lang, "col.kind"),
         minWidth: 88,
-        flex: 1,
+        flex: 0.9,
         cellRenderer: (p: ICellRendererParams) => (
           <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
         ),
       },
       { field: "side", headerName: t(lang, "col.side"), minWidth: 64, flex: 0.5 },
       {
-        field: "price",
-        headerName: t(lang, "col.price"),
-        minWidth: 96,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueGetter: (p) => p.data?.price ?? p.data?.px,
-        valueFormatter: (p) => formatPrice(p.value as string | number | null | undefined, lang),
-      },
-      {
-        field: "qty",
-        headerName: t(lang, "col.sweepQty"),
-        minWidth: 88,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueGetter: (p) => {
-          const det = (p.data?.details || {}) as Record<string, unknown>;
-          return det.wall_qty_t0 ?? p.data?.qty;
-        },
-        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
-      },
-      {
-        colId: "net_cancel",
-        headerName: t(lang, "col.netCancel"),
-        minWidth: 88,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueGetter: (p) => {
-          const det = (p.data?.details || {}) as Record<string, unknown>;
-          return det.net_cancel ?? null;
-        },
-        valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
-      },
-      {
-        colId: "value_vnd",
-        headerName: t(lang, "col.valueVnd"),
-        minWidth: 110,
-        flex: 1.2,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueGetter: (p) => {
-          const det = (p.data?.details || {}) as Record<string, unknown>;
-          if (det.qty_vnd != null) return Number(det.qty_vnd);
-          const px = Number(p.data?.price ?? p.data?.px ?? 0);
-          const qty = Number(p.data?.qty ?? 0);
-          return px && qty ? px * qty : null;
-        },
-        cellRenderer: (p: ICellRendererParams) => {
-          const v = p.value as number | null;
-          const text = v == null ? "—" : formatVnd(v, lang);
-          return <InCellBar value={v} max={maxPull} text={text} tone="warn" />;
-        },
+        colId: "detail",
+        headerName: t(lang, "col.detail"),
+        minWidth: 220,
+        flex: 2,
+        valueGetter: (p) => (p.data ? bookEventDetailLine(lang, p.data) : "—"),
+        tooltipValueGetter: (p) => String(p.value ?? ""),
       },
     ],
-    [lang, maxPull],
+    [lang],
   );
 
   const colors = useMemo(() => cssChartColors(), []);
@@ -430,9 +379,37 @@ export function BookPanel({
           />
         </div>
       )}
-      <strong style={{ padding: "0 10px", fontFamily: "var(--font-ui)" }}>
-        {t(lang, "book.events")}
-      </strong>
+      <div
+        style={{
+          padding: "0 10px",
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          fontFamily: "var(--font-ui)",
+          fontSize: 12,
+        }}
+      >
+        <strong>{t(lang, "book.events")}</strong>
+        <span style={{ color: "var(--muted)" }}>PULL + REPRICE</span>
+        <label>
+          <input
+            type="checkbox"
+            checked={showSweep}
+            onChange={(e) => setShowSweep(e.target.checked)}
+            data-testid="book-filter-sweep"
+          />{" "}
+          SWEEP
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={showStale}
+            onChange={(e) => setShowStale(e.target.checked)}
+            data-testid="book-filter-stale"
+          />{" "}
+          STALE
+        </label>
+      </div>
       <div
         className="ag-theme-uc uc-panel-grow"
         style={{

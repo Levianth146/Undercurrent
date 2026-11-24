@@ -94,11 +94,24 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
 
   useEffect(() => {
     if (autoPicked || !rows.length) return;
+    // Prefer a FILLED order for TCA detail; skip CANCELLED.
     let best: OrderRow | null = null;
     for (const r of rows) {
       const oid = Number(r.order_id);
       if (!Number.isFinite(oid)) continue;
-      if (!best || oid > Number(best.order_id)) best = r;
+      const st = String(r.status || "").toUpperCase();
+      if (st === "CANCELLED") continue;
+      const filled = st === "FILLED";
+      if (!best) {
+        best = r;
+        continue;
+      }
+      const bestFilled = String(best.status || "").toUpperCase() === "FILLED";
+      if (filled && !bestFilled) {
+        best = r;
+        continue;
+      }
+      if (filled === bestFilled && oid > Number(best.order_id)) best = r;
     }
     if (best?.order_id != null) {
       setId(String(best.order_id));

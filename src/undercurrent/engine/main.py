@@ -62,7 +62,8 @@ def _load_sim_orders_for_mode(
     """Load sim orders for engine mode (REPLAY recompute vs LIVE WORKING-only).
 
     REPLAY: reset every non-research order with decision_ts on ``session_date``
-    (any fillable status), clear prior fills for ``config_hash_s``, re-simulate.
+    (WORKING/FILLED/PARTIAL_EOD — not CANCELLED), clear prior fills for
+    ``config_hash_s``, re-simulate.
     Overnight WORKING continues only with explicit GTC in pretrade; day orders
     never carry. LIVE: WORKING non-research only. No-op if DB unavailable.
     """

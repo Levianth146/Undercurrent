@@ -42,3 +42,24 @@ async def require_api_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key",
         )
+
+
+async def require_owner_api_key(
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> None:
+    """Owner-only mutations (cancel). Requires UC_API_KEY to be configured and match.
+
+    Unlike ``require_api_key``, an empty configured key is refused (401) so cancel
+    cannot run open on loopback by accident.
+    """
+    expected = get_settings().uc_api_key
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Owner API key not configured (UC_API_KEY)",
+        )
+    if not x_api_key or x_api_key != expected:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing API key",
+        )

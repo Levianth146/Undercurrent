@@ -19,6 +19,7 @@ from undercurrent.api.deps import (
     verify_pretrade_inputs,
 )
 from undercurrent.api.envelope import wrap
+from undercurrent.api.security import require_owner_api_key
 from undercurrent.api.sim_gate import apply_live_portfolio_gate
 from undercurrent.execution.cli import HCM, _parse_as_of, _submit_sim_order
 from undercurrent.execution.integrity import active_engine_config_hash
@@ -153,9 +154,39 @@ def post_sim_order(
         )
     pid = int(prow["portfolio_id"])
     run_id = f"API-SUBMIT-{session_d.isoformat()}"
+    rh = str(snap.get("result_hash") or body.pretrade_result_hash)
+
+    # Idempotency: same pretrade_result_hash + portfolio → 409 + existing order.
+    existing = repos.find_sim_order_by_pretrade_hash(
+        conn, result_hash=rh, portfolio_id=pid
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error": "DUPLICATE_PRETRADE",
+                "order_id": int(existing["order_id"]),
+                "status": existing.get("status"),
+                "message": "Order already submitted for this pretrade_result_hash + portfolio",
+            },
+        )
 
     eng = get_engine()
     with eng.begin() as wconn:
+        # Re-check inside the write txn to close the race window.
+        again = repos.find_sim_order_by_pretrade_hash(
+            wconn, result_hash=rh, portfolio_id=pid
+        )
+        if again is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error": "DUPLICATE_PRETRADE",
+                    "order_id": int(again["order_id"]),
+                    "status": again.get("status"),
+                    "message": "Order already submitted for this pretrade_result_hash + portfolio",
+                },
+            )
         result = apply_live_portfolio_gate(
             result,
             conn=wconn,
@@ -200,6 +231,53 @@ def post_sim_order(
             "engine_status": "dirty",
             "message": "Submit marked engine dirty from session date; re-run cycle",
         },
+    )
+
+
+@router.post("/sim/orders/{order_id}/cancel", dependencies=[Depends(require_owner_api_key)])
+def cancel_sim_order(
+    order_id: int,
+    conn: Annotated[Connection, Depends(db_conn)],
+) -> dict[str, Any]:
+    """Cancel WORKING sim order with no fills; release reserves. Owner API key required."""
+    eng = get_engine()
+    try:
+        with eng.begin() as wconn:
+            order = repos.cancel_working_sim_order(wconn, order_id=order_id)
+            # Decision session may need a clean ledger view on next cycle.
+            dts = order.get("decision_ts")
+            if dts is not None:
+                session_d = dts.astimezone(HCM).date() if hasattr(dts, "astimezone") else None
+                if session_d is not None:
+                    mark_engine_dirty_from(wconn, from_date=session_d)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Unknown order_id") from exc
+    except ValueError as exc:
+        msg = str(exc)
+        if msg.startswith("not_working"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"error": "NOT_WORKING", "message": msg},
+            ) from exc
+        if msg == "has_fills":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error": "HAS_FILLS",
+                    "message": "Cannot cancel order that already has fills",
+                },
+            ) from exc
+        raise HTTPException(status_code=400, detail=msg) from exc
+
+    return wrap(
+        order,
+        data_as_of=order.get("decision_ts"),
+        mode="REPLAY",
+        source="NEO",
+        quality="OK",
+        run_id=str(order.get("run_id")) if order.get("run_id") else None,
+        engine_config_hash=active_engine_config_hash(),
+        stage_hint={"message": "Order CANCELLED; reserves released"},
     )
 
 

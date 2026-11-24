@@ -70,9 +70,11 @@ def test_replay_skips_research_and_other_session() -> None:
         decision_ts=datetime(2026, 11, 17, 10, 0, tzinfo=HCM),
     )
     rejected = _row(status="REJECTED")
+    cancelled = _row(status="CANCELLED")
     assert not order_eligible_for_engine(research, mode="REPLAY", session_date=D)
     assert not order_eligible_for_engine(other_day, mode="REPLAY", session_date=D)
     assert not order_eligible_for_engine(rejected, mode="REPLAY", session_date=D)
+    assert not order_eligible_for_engine(cancelled, mode="REPLAY", session_date=D)
 
 
 def test_live_includes_working_only() -> None:

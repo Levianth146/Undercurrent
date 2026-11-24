@@ -8,6 +8,7 @@ import { InCellBar } from "../../components/InCellBar";
 import { SeverityTag } from "../../components/SeverityTag";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
+import { flagLabel } from "./flagLabel";
 
 export type ForeignRankRow = {
   rank?: number;
@@ -22,18 +23,21 @@ export type ForeignRankRow = {
   open_alerts?: unknown[];
 };
 
-function FlagTags({ row }: { row: ForeignRankRow }) {
+function FlagTags({ lang, row }: { lang: Lang; row: ForeignRankRow }) {
   const tags: string[] = [];
   if (row.warmup) tags.push("warmup");
   for (const f of row.quality_flags || []) tags.push(String(f));
   if (!tags.length) return <span>—</span>;
   return (
     <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-      {tags.map((tag) => (
-        <span key={tag} className="uc-severity-tag stale">
-          {tag}
-        </span>
-      ))}
+      {tags.map((tag) => {
+        const { label, tip } = flagLabel(lang, tag);
+        return (
+          <span key={tag} className="uc-severity-tag stale" title={tip}>
+            {label}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -63,92 +67,103 @@ export function ForeignRankingGrid({
     }
     return m;
   }, [rows]);
+  const anyClass = useMemo(
+    () => rows.some((r) => r.class != null && String(r.class).trim() !== ""),
+    [rows],
+  );
 
   const cols = useMemo<ColDef<ForeignRankRow>[]>(
-    () => [
-      {
-        field: "symbol",
-        headerName: t(lang, "col.symbol"),
-        minWidth: 72,
-        width: 72,
-        flex: 0,
-        pinned: "left",
-      },
-      {
-        field: "rank",
-        headerName: t(lang, "col.rank"),
-        minWidth: 44,
-        width: 48,
-        flex: 0,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        headerClass: "ag-right-aligned-header",
-      },
-      {
-        colId: "flags",
-        headerName: t(lang, "col.flags"),
-        minWidth: 88,
-        flex: 1,
-        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) =>
-          p.data ? <FlagTags row={p.data} /> : null,
-      },
-      {
-        field: "class",
-        headerName: t(lang, "col.class"),
-        flex: 1.4,
-        minWidth: 140,
-        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => (
-          <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
-        ),
-      },
-      {
-        field: "s_pos",
-        headerName: t(lang, "col.sPos"),
-        minWidth: 88,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        headerTooltip: t(lang, "tip.sPos"),
-        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
-          const v = p.value as number | null;
-          const text =
-            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
-          return <InCellBar value={v} max={maxS} text={text} tone="up" />;
+    () => {
+      const out: ColDef<ForeignRankRow>[] = [
+        {
+          field: "symbol",
+          headerName: t(lang, "col.symbol"),
+          minWidth: 72,
+          width: 72,
+          flex: 0,
+          pinned: "left",
         },
-      },
-      {
-        field: "s_neg",
-        headerName: t(lang, "col.sNeg"),
-        minWidth: 88,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        headerTooltip: t(lang, "tip.sNeg"),
-        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
-          const v = p.value as number | null;
-          const text =
-            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
-          return <InCellBar value={v} max={maxS} text={text} tone="down" />;
+        {
+          field: "rank",
+          headerName: t(lang, "col.rank"),
+          minWidth: 56,
+          width: 64,
+          flex: 0,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          headerClass: "ag-right-aligned-header",
         },
-      },
-      {
-        colId: "abs_z",
-        headerName: t(lang, "col.absZ"),
-        minWidth: 90,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueGetter: (p) =>
-          p.data?.abs_z ?? (p.data?.z_a != null ? Math.abs(p.data.z_a) : null),
-        cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
-          const v = p.value as number | null;
-          const text =
-            v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
-          return <InCellBar value={v} max={maxZ} text={text} tone="accent" />;
+        {
+          colId: "flags",
+          headerName: t(lang, "col.flags"),
+          minWidth: 120,
+          flex: 1.2,
+          cellRenderer: (p: ICellRendererParams<ForeignRankRow>) =>
+            p.data ? <FlagTags lang={lang} row={p.data} /> : null,
         },
-      },
-    ],
-    [lang, maxS, maxZ],
+      ];
+      if (anyClass) {
+        out.push({
+          field: "class",
+          headerName: t(lang, "col.class"),
+          flex: 1.4,
+          minWidth: 140,
+          cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => (
+            <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
+          ),
+        });
+      }
+      out.push(
+        {
+          field: "s_pos",
+          headerName: t(lang, "col.sPos"),
+          minWidth: 88,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          headerTooltip: t(lang, "tip.sPos"),
+          cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
+            const v = p.value as number | null;
+            const text =
+              v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+            return <InCellBar value={v} max={maxS} text={text} tone="up" />;
+          },
+        },
+        {
+          field: "s_neg",
+          headerName: t(lang, "col.sNeg"),
+          minWidth: 88,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          headerTooltip: t(lang, "tip.sNeg"),
+          cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
+            const v = p.value as number | null;
+            const text =
+              v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+            return <InCellBar value={v} max={maxS} text={text} tone="down" />;
+          },
+        },
+        {
+          colId: "abs_z",
+          headerName: t(lang, "col.absZ"),
+          minWidth: 90,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          valueGetter: (p) =>
+            p.data?.abs_z ?? (p.data?.z_a != null ? Math.abs(p.data.z_a) : null),
+          cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
+            const v = p.value as number | null;
+            const text =
+              v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+            return <InCellBar value={v} max={maxZ} text={text} tone="accent" />;
+          },
+        },
+      );
+      return out;
+    },
+    [lang, maxS, maxZ, anyClass],
   );
 
   return (
@@ -170,7 +185,10 @@ export function ForeignRankingGrid({
           headerHeight={24}
           rowHeight={22}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
-          onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
+          onFirstDataRendered={(e) => {
+            fitAgGridToViewport(e.api);
+            e.api.autoSizeColumns(["rank", "symbol"], false);
+          }}
           onRowClicked={(e) => {
             const s = e.data?.symbol;
             if (s && onSelect) onSelect(s);

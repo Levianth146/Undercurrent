@@ -320,7 +320,14 @@ def _prepare_module(page, mid: str) -> None:
         page.wait_for_timeout(1200)
     elif mid == "blotter":
         page.wait_for_selector("[data-testid='blotter-panel']", timeout=15_000)
-        page.wait_for_selector("[data-testid='order-detail']", timeout=15_000)
+        page.wait_for_selector("[data-testid='blotter-grid']", timeout=15_000)
+        # Prefer a FILLED row so order-detail mounts with TCA
+        filled = page.locator(
+            "[data-testid='blotter-grid'] .ag-center-cols-container .ag-row"
+        ).filter(has_text="FILLED").first
+        if filled.count():
+            filled.click()
+        page.wait_for_selector("[data-testid='order-detail']", timeout=20_000)
         page.wait_for_timeout(800)
     elif mid in ("batch", "method"):
         page.wait_for_timeout(500)

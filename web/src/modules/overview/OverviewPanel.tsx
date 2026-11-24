@@ -25,6 +25,7 @@ type SessionRow = {
   ingest?: string;
   engine?: string;
   quality?: string;
+  quality_reason?: string;
   complete?: boolean;
 };
 
@@ -165,7 +166,13 @@ export function OverviewPanel({
         headerName: t(lang, "col.quality"),
         minWidth: 100,
         flex: 1,
-        cellRenderer: (p: { value?: string }) => <QualityTag quality={p.value} />,
+        cellRenderer: (p: { value?: string; data?: SessionRow }) => (
+          <QualityTag
+            quality={p.value}
+            lang={lang}
+            stageHint={(p.data as { quality_reason?: string } | undefined)?.quality_reason}
+          />
+        ),
       },
       {
         field: "ssi",
@@ -195,11 +202,12 @@ export function OverviewPanel({
   const kpi = deriveKpi(dq.data?.body.data);
   const sessionH = Math.min(24 + 22 * Math.max(rows.length, 1) + 4, 140);
   const loc = lang === "en" ? "en-US" : "vi-VN";
-  const kpiItems: { key: string; label: string; value: string }[] = [
+  const kpiItems: { key: string; label: string; value: string; tip?: string }[] = [
     {
       key: "frames",
       label: t(lang, "dq.kpi.frames"),
       value: (kpi.frames ?? 0).toLocaleString(loc),
+      tip: t(lang, "dq.kpi.frames.tip"),
     },
     { key: "p50", label: t(lang, "dq.kpi.p50"), value: `${roundMs(kpi.p50_ms)} ms` },
     { key: "p95", label: t(lang, "dq.kpi.p95"), value: `${roundMs(kpi.p95_ms)} ms` },
@@ -322,7 +330,7 @@ export function OverviewPanel({
           <strong className="uc-dq-block-title">{t(lang, "dq.kpi.title")}</strong>
           <dl className="uc-dq-kpi-grid">
             {kpiItems.map((it) => (
-              <div key={it.key} className="uc-dq-kpi-item">
+              <div key={it.key} className="uc-dq-kpi-item" title={it.tip || it.label}>
                 <dt>{it.label}</dt>
                 <dd className="uc-num">{it.value}</dd>
               </div>

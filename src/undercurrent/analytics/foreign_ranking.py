@@ -202,6 +202,8 @@ def ranking_at(
                 "ts": a["ts"],
                 "value": value,
                 "threshold": threshold,
+                # Full §A10 explanation for Overview Diễn giải (ΔNFV, r_run, …)
+                "explanation": expl,
             }
         )
 

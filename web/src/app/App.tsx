@@ -32,7 +32,6 @@ export function App() {
   const [active, setActive] = useState<ModuleId>("overview");
   const [open, setOpen] = useState<ModuleId[]>(() => [...START_OPEN]);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [batchRunId] = useState("");
   const [pins, setPins] = useState(() => loadPins());
   const [focusSymbol, setFocusSymbol] = useState<string | undefined>(undefined);
   const eff = effectiveContext(ctx, pins[active]);
@@ -166,7 +165,7 @@ export function App() {
           <PortfolioPanel lang={lang} date={panelCtx.date} refreshKey={refreshKey} />
         );
       case "batch":
-        return <BatchEvalPanel lang={lang} runId={batchRunId} refreshKey={refreshKey} />;
+        return <BatchEvalPanel lang={lang} refreshKey={refreshKey} />;
       case "method":
         return <MethodPanel lang={lang} />;
       default:

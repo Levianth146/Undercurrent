@@ -68,6 +68,8 @@ def web_base_url() -> Iterator[str]:
 
     env = os.environ.copy()
     env["UC_WEB_DIST"] = str(DIST)
+    # Loopback e2e SPA has no VITE_UC_API_KEY; clear server key so reads stay open.
+    env.pop("UC_API_KEY", None)
     # DEVNULL: capturing stdout without a reader fills the OS pipe under heavy
     # e2e load (4 viewports) and deadlocks uvicorn mid-suite.
     proc = subprocess.Popen(

@@ -1,9 +1,10 @@
 """F007 REPLAY semantics — recompute non-research day-D sim orders from scratch.
 
-REPLAY(date D): every non-research order with decision_ts on D (any fillable
-status) is reset (fills/TCA/reserves for the run) and re-simulated in
-(arrival_ts, order_id) order. Results replace per (order_id, config_hash)
-like analytics.bar. LIVE: WORKING non-research only.
+REPLAY(date D): every non-research order with decision_ts on D and a fillable
+status (WORKING / FILLED / PARTIAL_EOD — not CANCELLED) is reset and
+re-simulated in (arrival_ts, order_id) order. Owner-cancelled orders stay
+CANCELLED across replays. Results replace per (order_id, config_hash) like
+analytics.bar. LIVE: WORKING non-research only.
 """
 
 from __future__ import annotations
@@ -28,7 +29,8 @@ Mode = Literal["LIVE", "REPLAY"]
 OrderRow = Mapping[str, Any]
 
 # REJECTED never entered the fill path; research_mode is batch_eval-owned.
-_REPLAY_STATUSES = frozenset({"WORKING", "FILLED", "PARTIAL_EOD", "CANCELLED"})
+# CANCELLED is owner-final — do not resurrect on REPLAY.
+_REPLAY_STATUSES = frozenset({"WORKING", "FILLED", "PARTIAL_EOD"})
 _LIVE_STATUSES = frozenset({"WORKING"})
 
 
@@ -190,7 +192,7 @@ def load_orders_for_mode(
                 """
                 SELECT * FROM exec.sim_order
                 WHERE research_mode = FALSE
-                  AND status IN ('WORKING', 'FILLED', 'PARTIAL_EOD', 'CANCELLED')
+                  AND status IN ('WORKING', 'FILLED', 'PARTIAL_EOD')
                 ORDER BY arrival_ts, order_id
                 """
             )
@@ -291,7 +293,7 @@ def clear_order_results_for_replay(
                 SET status = 'WORKING', tca = NULL
                 WHERE order_id = :oid
                   AND research_mode = FALSE
-                  AND status IN ('WORKING', 'FILLED', 'PARTIAL_EOD', 'CANCELLED')
+                  AND status IN ('WORKING', 'FILLED', 'PARTIAL_EOD')
                 """
             ),
             {"oid": oid},

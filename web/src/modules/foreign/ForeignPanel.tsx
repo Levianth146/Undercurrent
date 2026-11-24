@@ -97,7 +97,7 @@ export function ForeignPanel({
   const chartOption = useMemo(() => {
     const { min: xMin, max: xMax } = sessionTimeBounds(date);
     const { net, sPos, sNeg, alertPts } = mapForeignSeriesPoints(points);
-    const zoom = timeDataZoom().map((z) => ({ ...z, start: 0, end: 100 }));
+    const zoom = timeDataZoom({ right: 48 }).map((z) => ({ ...z, start: 0, end: 100 }));
     return {
       backgroundColor: "transparent",
       animation: false,
@@ -188,38 +188,41 @@ export function ForeignPanel({
         lang={lang}
         payload={data?.quick_read}
         stats={(() => {
-          const byBuy = [...rows].sort(
-            (a, b) => Number(b.s_pos ?? 0) - Number(a.s_pos ?? 0),
-          );
-          const bySell = [...rows].sort(
-            (a, b) => Number(b.s_neg ?? 0) - Number(a.s_neg ?? 0),
-          );
-          const topBuy = byBuy[0];
-          const topSell = bySell[0];
-          const openN = rows.reduce(
-            (n, r) => n + (Array.isArray(r.open_alerts) ? r.open_alerts.length : 0),
-            0,
-          );
+          const byBuy = [...rows]
+            .filter((r) => Number(r.s_pos ?? 0) > 0)
+            .sort((a, b) => Number(b.s_pos ?? 0) - Number(a.s_pos ?? 0))
+            .slice(0, 3);
+          const bySell = [...rows]
+            .filter((r) => Number(r.s_neg ?? 0) > 0)
+            .sort((a, b) => Number(b.s_neg ?? 0) - Number(a.s_neg ?? 0))
+            .slice(0, 3);
+          const maxBuy = Math.max(1, ...byBuy.map((r) => Number(r.s_pos) || 0));
+          const maxSell = Math.max(1, ...bySell.map((r) => Number(r.s_neg) || 0));
           const fmtS = (v: number | null | undefined) =>
             v == null || Number.isNaN(Number(v))
               ? "—"
               : Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
                   maximumFractionDigits: 1,
                 });
-          const stats: QuickReadStat[] = [
-            {
-              label: t(lang, "quickRead.stat.topBuy"),
-              value: topBuy?.symbol ? `${topBuy.symbol} S+ ${fmtS(topBuy.s_pos)}` : "—",
-            },
-            {
-              label: t(lang, "quickRead.stat.topSell"),
-              value: topSell?.symbol ? `${topSell.symbol} S− ${fmtS(topSell.s_neg)}` : "—",
-            },
-            {
-              label: t(lang, "quickRead.stat.openAlerts"),
-              value: String(openN),
-            },
-          ];
+          const stats: QuickReadStat[] = [];
+          byBuy.forEach((r, i) => {
+            stats.push({
+              label: i === 0 ? t(lang, "foreign.topBuy") : " ",
+              value: `${r.symbol} ${fmtS(r.s_pos)}`,
+              bar: Number(r.s_pos) || 0,
+              barMax: maxBuy,
+              tone: "up",
+            });
+          });
+          bySell.forEach((r, i) => {
+            stats.push({
+              label: i === 0 ? t(lang, "foreign.topSell") : " ",
+              value: `${r.symbol} ${fmtS(r.s_neg)}`,
+              bar: Number(r.s_neg) || 0,
+              barMax: maxSell,
+              tone: "down",
+            });
+          });
           return stats;
         })()}
       />

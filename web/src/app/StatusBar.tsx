@@ -109,12 +109,12 @@ export function StatusBar({
     : "—";
   const neoTitle =
     sessionFrames != null
-      ? `${t(lang, "status.neo")}: ${date} · ${Number(sessionFrames).toLocaleString(
+      ? `${t(lang, "status.neo.tip")}: ${date} · ${Number(sessionFrames).toLocaleString(
           lang === "en" ? "en-US" : "vi-VN",
-        )} frames`
+        )}`
       : neo?.last_frame_ts
         ? `${t(lang, "status.neo")}: ${formatMarketTs(neo.last_frame_ts)}`
-        : t(lang, "status.neo");
+        : t(lang, "status.neo.tip");
   const ssiTitle = ssi?.last_daily_bar_date
     ? `${t(lang, "status.ssi")}: ${ssi.last_daily_bar_date}${
         ssi.missing_vs_calendar != null ? ` · missing ${ssi.missing_vs_calendar}` : ""
@@ -139,7 +139,12 @@ export function StatusBar({
           value={asOfVal}
           title={`${t(lang, "status.asOf.full")}: ${formatMarketTs(dataTime)}`}
         />
-        <Chip label={t(lang, "status.neo")} value={neoVal} title={neoTitle} />
+        <Chip
+          label={t(lang, "status.frames")}
+          value={neoVal}
+          title={neoTitle}
+          testId="status-neo-frames"
+        />
         <Chip label={t(lang, "status.ssi")} value={ssiVal} title={ssiTitle} />
         <Chip
           label={t(lang, "status.latency")}
