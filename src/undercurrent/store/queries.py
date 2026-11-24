@@ -70,25 +70,51 @@ def list_session_summaries(
         complete = all(statuses[s] == "ok" for s in ("ssi", "ingest", "engine"))
         dq = _dq_rollup(conn, d)
         # Session quality: never map a recorded engine failure to NO_DATA.
+        # skipped/dirty → PENDING_RERUN (not DEGRADED). DEGRADED = real DQ only.
         quality_reason: str | None = None
+        eng_row = stage_rows.get("engine")
+        eng_fp = ""
+        if eng_row and eng_row.get("input_fingerprint") is not None:
+            eng_fp = str(eng_row.get("input_fingerprint") or "")
+        dirty_fp = eng_fp.startswith("DIRTY:")
         if complete:
-            quality = "OK"
+            # Stages ok — DEGRADED only when DQ rollup reports real ERROR/CRITICAL.
+            by_sev = (dq or {}).get("by_severity") or {}
+            dq_err = int(by_sev.get("ERROR") or by_sev.get("error") or 0) + int(
+                by_sev.get("CRITICAL") or by_sev.get("critical") or 0
+            )
+            if dq_err > 0:
+                quality = "DEGRADED"
+                quality_reason = f"dq errors={dq_err}"
+            else:
+                quality = "OK"
         elif statuses.get("engine") == "error":
             quality = "FAILED"
-            oh = stage_rows["engine"].get("output_hashes") if stage_rows["engine"] else None
+            oh = eng_row.get("output_hashes") if eng_row else None
             if isinstance(oh, dict) and oh.get("error"):
                 quality_reason = str(oh["error"])
             else:
                 quality_reason = "engine stage_run status=error"
-        elif statuses.get("engine") in ("running", "skipped") or any(
-            statuses[s] not in ("ok", "missing") for s in ("ssi", "ingest", "engine")
-        ):
-            quality = "DEGRADED"
+        elif statuses.get("engine") == "skipped" or dirty_fp:
+            quality = "PENDING_RERUN"
+            bad = [f"{s}={statuses[s]}" for s in ("ssi", "ingest", "engine") if statuses[s] != "ok"]
+            if dirty_fp:
+                bad.append("fingerprint=DIRTY")
+            quality_reason = "; ".join(bad) if bad else "engine skipped (dirty)"
+        elif statuses.get("engine") == "running":
+            quality = "PENDING_RERUN"
+            quality_reason = "engine running"
+        elif statuses.get("engine") == "ok":
+            # Engine finished but SSI/ingest incomplete — treat as re-run pending, not DQ.
+            quality = "PENDING_RERUN"
+            bad = [f"{s}={statuses[s]}" for s in ("ssi", "ingest") if statuses[s] != "ok"]
+            quality_reason = (
+                "; ".join(bad) if bad else "upstream stage incomplete"
+            )
+        elif any(statuses[s] not in ("ok", "missing") for s in ("ssi", "ingest", "engine")):
+            quality = "PENDING_RERUN"
             bad = [f"{s}={statuses[s]}" for s in ("ssi", "ingest", "engine") if statuses[s] != "ok"]
             quality_reason = "; ".join(bad) if bad else "stage not ok"
-        elif statuses.get("engine") == "ok":
-            quality = "DEGRADED"
-            quality_reason = "upstream stage incomplete"
         else:
             quality = "NO_DATA"
         item: dict[str, Any] = {

@@ -22,55 +22,115 @@ export type AlertRow = {
   explanation?: Record<string, unknown> | string | null;
 };
 
-/** One-line alert explain for Overview grid (e.g. "zA 37,02 > 4 · 4 bar liên tiếp"). */
-export function alertExplainLine(lang: Lang, row: AlertRow): string {
+/** FORMULAS §A10 UI display severity by |signal|/threshold multiple. */
+export function severityFromMultiple(m: number): "INFO" | "WARN" | "ALERT" {
+  if (m >= 10) return "ALERT";
+  if (m >= 3) return "WARN";
+  return "INFO";
+}
+
+function parseExplanation(row: AlertRow): Record<string, unknown> | null {
   const raw = row.explanation;
-  const ex =
-    typeof raw === "string"
-      ? (() => {
-          try {
-            return JSON.parse(raw) as Record<string, unknown>;
-          } catch {
-            return null;
-          }
-        })()
-      : raw && typeof raw === "object"
-        ? raw
-        : null;
-  if (ex && typeof ex.z_a === "number") {
-    const z = Number(ex.z_a);
-    const h = typeof ex.h === "number" ? Number(ex.h) : null;
-    const thr = 4;
-    const zStr = Math.abs(z).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
-      maximumFractionDigits: 2,
-    });
-    const cmp = z >= thr ? ">" : z <= -thr ? "<" : "·";
-    const bars =
-      h != null
-        ? lang === "en"
-          ? `${h} bars`
-          : `${h} bar liên tiếp`
-        : "";
-    const sign = z < 0 ? "−" : "";
-    return bars
-      ? `zA ${sign}${zStr} ${cmp} ${thr} · ${bars}`
-      : `zA ${sign}${zStr} ${cmp} ${thr}`;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
   }
+  return raw && typeof raw === "object" ? raw : null;
+}
+
+/**
+ * Plain-language Overview “Diễn giải” from FORMULAS §A6 class + numbers.
+ * Example: "Khối ngoại bán ròng đều đặn · zA 30,7 ≈ 7,7× ngưỡng · giá chưa phản ứng"
+ */
+export function alertExplainLine(lang: Lang, row: AlertRow): string {
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const cls = String(row.class || row.alert_type || row.kind || "").toUpperCase();
+  const ex = parseExplanation(row);
+
+  const z =
+    ex && typeof ex.z_a === "number"
+      ? Number(ex.z_a)
+      : row.value != null && Number.isFinite(Number(row.value))
+        ? Number(row.value)
+        : null;
+  const thrRaw =
+    ex && typeof ex.h === "number"
+      ? Number(ex.h)
+      : row.threshold != null && Number.isFinite(Number(row.threshold))
+        ? Number(row.threshold)
+        : 4;
+  const thr = thrRaw > 0 ? thrRaw : 4;
+
+  if (z != null && Number.isFinite(z)) {
+    const absZ = Math.abs(z);
+    const m = absZ / thr;
+    const zStr = absZ.toLocaleString(loc, { maximumFractionDigits: 1 });
+    const mStr = m.toLocaleString(loc, { maximumFractionDigits: 1 });
+    const stealth = cls.includes("STEALTH");
+    const dist = cls.includes("DISTRIBUTION") || z < 0;
+    const accum = cls.includes("ACCUMULATION") || (z > 0 && !dist);
+
+    if (lang === "en") {
+      const flow = dist
+        ? stealth
+          ? "Steady foreign net selling"
+          : "Aggressive foreign net selling"
+        : accum
+          ? stealth
+            ? "Steady foreign net buying"
+            : "Aggressive foreign net buying"
+          : "Foreign flow spike";
+      const price =
+        stealth || cls.includes("FLOW_SPIKE")
+          ? "price has not reacted"
+          : "price moved with the flow";
+      return `${flow} · zA ${zStr} ≈ ${mStr}× threshold · ${price}`;
+    }
+
+    const flow = dist
+      ? stealth
+        ? "Khối ngoại bán ròng đều đặn"
+        : "Khối ngoại bán ròng mạnh"
+      : accum
+        ? stealth
+          ? "Khối ngoại mua ròng đều đặn"
+          : "Khối ngoại mua ròng mạnh"
+        : "Dòng ngoại đột biến";
+    const price =
+      stealth || cls.includes("FLOW_SPIKE") ? "giá chưa phản ứng" : "giá đã dịch theo dòng";
+    return `${flow} · zA ${zStr} ≈ ${mStr}× ngưỡng · ${price}`;
+  }
+
   if (ex && (ex.net_cancel != null || ex.qty != null)) {
     const qty = Number(ex.net_cancel ?? ex.qty);
     if (Number.isFinite(qty)) {
-      const q = qty.toLocaleString(lang === "en" ? "en-US" : "vi-VN");
-      return lang === "en" ? `pulled ${q} sh` : `kéo ${q} cp`;
-    }
-  }
-  if (row.value != null && row.threshold != null) {
-    const v = Number(row.value);
-    const th = Number(row.threshold);
-    if (Number.isFinite(v) && Number.isFinite(th)) {
-      return `${v.toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 })} > ${th}`;
+      const q = qty.toLocaleString(loc);
+      return lang === "en" ? `Pulled ${q} sh (book PULL)` : `Kéo ${q} cp (PULL sổ lệnh)`;
     }
   }
   return "—";
+}
+
+/** Apply §A10 UI severity cut-offs onto a row (display only). */
+export function withDisplaySeverity(row: AlertRow): AlertRow {
+  const ex = parseExplanation(row);
+  const z =
+    ex && typeof ex.z_a === "number"
+      ? Number(ex.z_a)
+      : row.value != null
+        ? Number(row.value)
+        : null;
+  const thr =
+    ex && typeof ex.h === "number"
+      ? Number(ex.h)
+      : row.threshold != null
+        ? Number(row.threshold)
+        : 4;
+  if (z == null || !Number.isFinite(z) || !(thr > 0)) return row;
+  return { ...row, severity: severityFromMultiple(Math.abs(z) / thr) };
 }
 
 type RankRow = {
@@ -99,20 +159,22 @@ export function buildOverviewAlerts(
   const rows: AlertRow[] = [];
   for (const r of rankingFromForeignData(foreignData)) {
     for (const a of r.open_alerts || []) {
-      rows.push({
-        ...a,
-        symbol: r.symbol,
-        class: a.alert_type || a.class || r.class,
-        module: "A",
-        severity: a.severity || "INFO",
-      });
+      rows.push(
+        withDisplaySeverity({
+          ...a,
+          symbol: r.symbol,
+          class: a.alert_type || a.class || r.class,
+          module: "A",
+          severity: a.severity || "INFO",
+        }),
+      );
     }
   }
   if (bookData?.alerts?.length) {
     for (const a of bookData.alerts) {
       const typ = String(a.alert_type || a.class || a.kind || "").toUpperCase();
       if (B_KEEP.has(typ)) {
-        rows.push({ ...a, module: "B", class: typ, alert_type: typ });
+        rows.push(withDisplaySeverity({ ...a, module: "B", class: typ, alert_type: typ }));
       }
     }
   }
@@ -120,13 +182,15 @@ export function buildOverviewAlerts(
     for (const r of bookData.ranking) {
       const typ = String(r.alert_type || r.class || r.kind || "").toUpperCase();
       if (B_KEEP.has(typ)) {
-        rows.push({
-          ...r,
-          module: "B",
-          class: typ,
-          alert_type: typ,
-          severity: r.severity || "WARN",
-        });
+        rows.push(
+          withDisplaySeverity({
+            ...r,
+            module: "B",
+            class: typ,
+            alert_type: typ,
+            severity: r.severity || "WARN",
+          }),
+        );
       }
     }
   }
@@ -205,7 +269,7 @@ export function AlertsFeed({
       {
         colId: "explain",
         headerName: t(lang, "col.explain"),
-        minWidth: 160,
+        minWidth: 280,
         flex: 1,
         valueGetter: (p) => (p.data ? alertExplainLine(lang, p.data) : "—"),
         tooltipValueGetter: (p) => String(p.value ?? ""),
@@ -236,24 +300,7 @@ export function AlertsFeed({
           });
         },
       },
-      {
-        field: "threshold",
-        headerName: t(lang, "col.threshold"),
-        width: 88,
-        minWidth: 72,
-        flex: 0,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        headerClass: "ag-right-aligned-header",
-        valueFormatter: (p) => {
-          if (p.value == null || p.value === "") return "—";
-          const n = Number(p.value);
-          if (!Number.isFinite(n)) return String(p.value);
-          return n.toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
-            maximumFractionDigits: 2,
-          });
-        },
-      },
+      // Ngưỡng removed — embedded in Diễn giải sentence (FORMULAS §A10 UI cut-offs).
     ],
     [lang],
   );
@@ -299,10 +346,7 @@ export function AlertsFeed({
             suppressHorizontalScroll={false}
             onFirstDataRendered={(e) => {
               // Size to header text (not cell "OK") so Loại / severity stay readable
-              e.api.autoSizeColumns(
-                ["class", "severity", "module", "symbol", "value", "threshold"],
-                false,
-              );
+              e.api.autoSizeColumns(["class", "severity", "module", "symbol", "value", "explain"], false);
             }}
           />
         </div>

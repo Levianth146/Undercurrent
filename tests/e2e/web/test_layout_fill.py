@@ -67,7 +67,8 @@ def _assert_panels_filled(page, *, max_unused_frac: float = 0.25) -> None:
             '[data-testid="blotter-summary"]',
             '[data-testid="blotter-is-chart"]',
             '[data-testid="pretrade-form"]',
-            '[data-testid="pretrade-idle"]',
+            '[data-testid="pretrade-result-layout"]',
+            '[data-testid="pretrade-context-strip"]',
             '[data-testid="pretrade-results"]',
             '[data-testid="order-detail"]',
             '[data-testid="panel-title"]',
@@ -315,8 +316,8 @@ def _prepare_module(page, mid: str) -> None:
         page.wait_for_selector("[data-testid='dq-panel']", timeout=15_000)
         page.wait_for_timeout(900)
     elif mid == "pretrade":
-        page.wait_for_selector("[data-testid='pretrade-idle']", timeout=15_000)
-        page.wait_for_timeout(800)
+        page.wait_for_selector("[data-testid='pretrade-result-layout']", timeout=20_000)
+        page.wait_for_timeout(1200)
     elif mid == "blotter":
         page.wait_for_selector("[data-testid='blotter-panel']", timeout=15_000)
         page.wait_for_selector("[data-testid='order-detail']", timeout=15_000)

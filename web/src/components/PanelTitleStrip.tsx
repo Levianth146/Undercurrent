@@ -66,7 +66,7 @@ export function PanelTitleStrip({
             {dateSlot}
           </span>
         ) : null}
-        <QualityTag quality={quality} stageHint={stageHint} dqFlags={dqFlags} />
+        <QualityTag quality={quality} stageHint={stageHint} dqFlags={dqFlags} lang={lang} />
         <MetricTip lang={lang} tipKey="tip.quality" />
         <span
           title={runId || undefined}

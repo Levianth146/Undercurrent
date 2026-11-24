@@ -205,7 +205,7 @@
   "tip.sPos": "Positive CUSUM S+; thresholds from configs/analytics.yaml; NEO source.",
   "tip.sNeg": "Negative CUSUM S−; thresholds from configs/analytics.yaml; NEO source.",
   "tip.absZ": "|zA| foreign-flow z-score; prior-session baselines.",
-  "tip.quality": "OK / DEGRADED / STALE / NO_DATA from API envelope.",
+  "tip.quality": "OK / DEGRADED / PENDING_RERUN (needs re-run) / STALE / NO_DATA from API envelope.",
   "tip.impact": "Impact band bps [low, high] per FORMULAS §C.",
   "tip.dqLatency": "EXCHANGE→recv latency percentiles (ms) for the session.",
   "class.STEALTH_ACCUMULATION": "Stealth accumulation",

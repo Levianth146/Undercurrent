@@ -223,6 +223,9 @@ export function monoTooltip(
   return {
     trigger: "axis" as const,
     axisPointer: { type: "cross" as const },
+    // Keep tooltips inside the chart / viewport (heatmap top-edge clip).
+    confine: true,
+    appendToBody: true,
     backgroundColor: "var(--panel)",
     borderColor: colors.grid,
     textStyle: {
@@ -256,23 +259,31 @@ function zoomToken(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
+/** Default grid L/R — must match timeDataZoom left/right (containLabel still on). */
+export const CHART_GRID_LEFT = 48;
+export const CHART_GRID_RIGHT = 48;
+
 /** Slider dataZoom — fill/border/handle from CSS tokens; labels fully visible HH:mm GMT+7. */
-export function timeDataZoom() {
+export function timeDataZoom(opts?: { left?: number; right?: number; xAxisIndex?: number | number[] }) {
   const border = zoomToken("--zoom-border", "#5d6670");
   const fill = zoomToken("--zoom-fill", "rgba(31,95,153,0.28)");
   const handle = zoomToken("--zoom-handle", "#1f5f99");
   const text = zoomToken("--zoom-text", "#5d6670");
   const labelFormatter = (v: unknown) => formatGmt7Hm(v);
+  const left = opts?.left ?? CHART_GRID_LEFT;
+  const right = opts?.right ?? CHART_GRID_RIGHT;
+  const xAxisIndex = opts?.xAxisIndex ?? 0;
   return [
-    { type: "inside" as const, xAxisIndex: 0, filterMode: "none" as const },
+    { type: "inside" as const, xAxisIndex, filterMode: "none" as const },
     {
       type: "slider" as const,
-      xAxisIndex: 0,
+      xAxisIndex,
       height: DATA_ZOOM_SLIDER_H,
       // Sit above the HH:mm labels so they are not clipped / overlapping the next panel.
       bottom: DATA_ZOOM_PAD + DATA_ZOOM_LABEL_H,
-      left: 16,
-      right: 16,
+      // Align with chartGrid left/right so the slider matches the plot width.
+      left,
+      right,
       showDetail: true,
       borderColor: border,
       fillerColor: fill,
@@ -299,13 +310,14 @@ export function chartGrid(opts?: {
   right?: number;
   top?: number;
   bottom?: number;
+  containLabel?: boolean;
 }) {
   return {
-    left: opts?.left ?? 12,
-    right: opts?.right ?? 12,
+    left: opts?.left ?? CHART_GRID_LEFT,
+    right: opts?.right ?? CHART_GRID_RIGHT,
     top: opts?.top ?? 36,
     bottom: opts?.bottom ?? dataZoomReserveBottom() + 8,
-    containLabel: true,
+    containLabel: opts?.containLabel ?? true,
   };
 }
 

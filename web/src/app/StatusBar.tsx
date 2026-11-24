@@ -8,7 +8,11 @@ import { isLiveStale } from "../format/stale";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 
-type DqData = { quality?: string };
+type DqData = {
+  quality?: string;
+  coverage?: { frames_seen?: number; frames?: number };
+  frames?: number;
+};
 
 /** Primary chip: never truncates (flex-shrink: 0). */
 function Chip({
@@ -72,13 +76,21 @@ export function StatusBar({
   const hash8 = (data?.engine_config_hash || body?.engine_config_hash || "").slice(0, 8) || "—";
   const neo = data?.neo;
   const ssi = data?.ssi;
+  const dqBody = dq.data?.body;
+  const dqData = dqBody?.data;
   const sessionDq =
-    dq.data?.body.quality || dq.data?.body.data?.quality || data?.dq_status || "—";
+    dqBody?.quality || dqData?.quality || data?.dq_status || "—";
+  // Selected session frames (not latest-complete / last ingested day).
+  const sessionFrames =
+    dqData?.coverage?.frames_seen ??
+    dqData?.coverage?.frames ??
+    dqData?.frames ??
+    null;
   const dataTime = body?.data_as_of || neo?.last_frame_ts || null;
   // Compact primary values — never ellipsis these
   const neoVal =
-    neo?.frames_today != null
-      ? String(neo.frames_today)
+    sessionFrames != null
+      ? Number(sessionFrames).toLocaleString(lang === "en" ? "en-US" : "vi-VN")
       : neo?.last_frame_ts
         ? formatClock(neo.last_frame_ts)
         : "—";
@@ -95,11 +107,14 @@ export function StatusBar({
   const refreshed = q.dataUpdatedAt
     ? formatClock(new Date(q.dataUpdatedAt).toISOString())
     : "—";
-  const neoTitle = neo?.last_frame_ts
-    ? `${t(lang, "status.neo")}: ${formatMarketTs(neo.last_frame_ts)}${
-        neo.frames_today != null ? ` · ${neo.frames_today}` : ""
-      }`
-    : t(lang, "status.neo");
+  const neoTitle =
+    sessionFrames != null
+      ? `${t(lang, "status.neo")}: ${date} · ${Number(sessionFrames).toLocaleString(
+          lang === "en" ? "en-US" : "vi-VN",
+        )} frames`
+      : neo?.last_frame_ts
+        ? `${t(lang, "status.neo")}: ${formatMarketTs(neo.last_frame_ts)}`
+        : t(lang, "status.neo");
   const ssiTitle = ssi?.last_daily_bar_date
     ? `${t(lang, "status.ssi")}: ${ssi.last_daily_bar_date}${
         ssi.missing_vs_calendar != null ? ` · missing ${ssi.missing_vs_calendar}` : ""

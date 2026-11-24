@@ -101,7 +101,16 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - Classification alerts are edge-triggered on entering a §A6 class; cooldown 10 min per symbol & type on event time; re-entry within cooldown reopens the same alert. `ended_at` = first bar where the class no longer holds.
   - Escalation (same direction STEALTH → AGGRESSIVE, or severity increase) bypasses cooldown and links `parent_alert_id`.
   - `FLOW_SPIKE` is a point alert (`ended_at = started_at`), suppressed while the symbol has an active classification alert; stores direction and ΔNFV.
-  - Severity: INFO (spike, or any alert during warm-up), WARN (classification), HIGH (classification AND `|zA_day| ≥ 2` in the same direction).
+  - Severity (engine): INFO (spike, or any alert during warm-up), WARN (classification), HIGH (classification AND `|zA_day| ≥ 2` in the same direction).
+  - **UI display severity by multiple of threshold** (Overview “Diễn giải”; does not change stored
+    engine severity): let `m = |signal| / threshold` with `threshold = h` (CUSUM, §A4) when the
+    alert is a classification, else the alert’s configured threshold (default 4 for `|zA|`
+    displays). Cut-offs (inclusive):
+    - `m ≥ 1` → **INFO**
+    - `m ≥ 3` → **WARN**
+    - `m ≥ 10` → **ALERT**
+    Plain-language line uses §A6 class labels + `m` (e.g. STEALTH_DISTRIBUTION →
+    “Khối ngoại bán ròng đều đặn · zA … ≈ m× ngưỡng · giá chưa phản ứng”).
 - §A11 Ranking (per minute, as-of): tier 1 active STEALTH_*, tier 2 active AGGRESSIVE_*, tier 3 others; within tier `max(S⁺, S⁻)` desc, then `|zA_b|` desc, then symbol asc; warm-up/degraded symbols after valid ones of the same tier.
 
 Rationale to cite: foreign investor flows carry information/price pressure in emerging markets (Froot, O'Connell & Seasholes 2001; Richards 2005); CUSUM (Page 1954); robust CUSUM winsorization (Hawkins & Olwell 1998); robust z (Iglewicz & Hoaglin 1993).

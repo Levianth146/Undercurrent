@@ -9,7 +9,6 @@ import { formatPct } from "../../format/pct";
 import { canSimSubmit } from "./submitGate";
 import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
-import { PretradeIdleContext } from "./PretradeIdleContext";
 import { PretradeCostCurve } from "./PretradeCostCurve";
 import { PretradeCostSurface } from "./PretradeCostSurface";
 
@@ -17,8 +16,8 @@ function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
 }
 
-export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; slot: string }) {
-  const [ticket, setTicket] = useState<PretradeTicket>(() => ({
+function defaultTicket(date: string, slot: string): PretradeTicket {
+  return {
     symbol: "VIC",
     side: "BUY",
     notional: "10000000000",
@@ -28,7 +27,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     rho: "0.10",
     portfolio: "sim_default",
     asOf: defaultAsOf(date, slot),
-  }));
+  };
+}
+
+export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; slot: string }) {
+  const [ticket, setTicket] = useState<PretradeTicket>(() => defaultTicket(date, slot));
   const [result, setResult] = useState<(PretradeOut & { quick_read?: { vi?: string; en?: string } }) | null>(
     null,
   );
@@ -36,6 +39,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   const [busy, setBusy] = useState(false);
   const [env, setEnv] = useState<{ quality?: string; run_id?: string; hash?: string }>({});
   const defaultAsOfRef = useRef(defaultAsOf(date, slot));
+  const autoKey = useRef<string>("");
 
   useEffect(() => {
     const nextDefault = defaultAsOf(date, slot);
@@ -44,20 +48,20 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     defaultAsOfRef.current = nextDefault;
   }, [date, slot]);
 
-  async function runPretrade() {
+  async function runPretrade(tkt: PretradeTicket = ticket) {
     setErr(null);
     setBusy(true);
     try {
       const body: Record<string, unknown> = {
-        symbol: ticket.symbol,
-        side: ticket.side,
-        as_of: ticket.asOf,
-        portfolio: ticket.portfolio,
-        rho: Number(ticket.rho),
+        symbol: tkt.symbol,
+        side: tkt.side,
+        as_of: tkt.asOf,
+        portfolio: tkt.portfolio,
+        rho: Number(tkt.rho),
       };
-      if (ticket.useQty) body.quantity = Number(ticket.qty);
-      else body.notional = ticket.notional;
-      if (ticket.limit) body.limit = ticket.limit;
+      if (tkt.useQty) body.quantity = Number(tkt.qty);
+      else body.notional = tkt.notional;
+      if (tkt.limit) body.limit = tkt.limit;
       const { body: envBody } = await apiPost<
         PretradeOut & { quick_read?: { vi?: string; en?: string } }
       >("/pretrade", body);
@@ -79,6 +83,17 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       setBusy(false);
     }
   }
+
+  // Never idle-empty: auto-run defaults (VIC / Mua / 10 tỷ / ρ 0.10 / as_of = slot).
+  useEffect(() => {
+    const key = `${date}|${slot}`;
+    if (autoKey.current === key) return;
+    autoKey.current = key;
+    const tkt = defaultTicket(date, slot);
+    setTicket(tkt);
+    void runPretrade(tkt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional on date/slot only
+  }, [date, slot]);
 
   async function submitSim() {
     if (!result || !canSimSubmit(result.overall)) return;
@@ -146,6 +161,15 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         ]
       : undefined;
 
+  const forecastBand =
+    result?.impact_bps != null
+      ? `${formatBps(result.impact_bps[0])}–${formatBps(result.impact_bps[1])}`
+      : "—";
+  const isTxt =
+    result && "is_bps" in result && result.is_bps != null
+      ? formatBps(Number((result as { is_bps?: number }).is_bps))
+      : result?.overall || "—";
+
   return (
     <div className="uc-panel-stack" data-testid="pretrade-panel">
       <PanelTitleStrip
@@ -158,32 +182,61 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         configHash={env.hash}
       />
       <QuickRead lang={lang} payload={result?.quick_read} stats={qrStats} />
-      {!result ? (
-        <PretradeIdleContext
-          lang={lang}
-          symbol={ticket.symbol}
-          asOf={ticket.asOf}
-          portfolio={ticket.portfolio}
-        />
-      ) : null}
       {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
-      {result ? (
+
+      {/* context strip + row: form (~380) | forecast + curve | surface; charts ≥300 */}
+      <div
+        className="uc-panel-grow"
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          flex: "1 1 auto",
+          minHeight: 320,
+          gap: 0,
+        }}
+        data-testid="pretrade-result-layout"
+      >
         <div
-          className="uc-panel-grow"
+          style={{
+            flex: "0 0 auto",
+            padding: "6px 8px",
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            borderBottom: "1px solid var(--grid)",
+            display: "flex",
+            gap: 16,
+            flexWrap: "wrap",
+          }}
+          data-testid="pretrade-context-strip"
+        >
+          <span>
+            {ticket.symbol} ·{" "}
+            {ticket.side === "BUY" ? t(lang, "pretrade.side.buy") : t(lang, "pretrade.side.sell")} ·{" "}
+            {ticket.useQty ? ticket.qty : "10 tỷ"} · ρ {ticket.rho}
+          </span>
+          <span>
+            {t(lang, "blotter.forecast")}: {forecastBand}
+          </span>
+          <span>IS: {isTxt}</span>
+          <span>
+            {t(lang, "pretrade.minutes")}: {result?.minutes != null ? String(result.minutes) : "—"}
+          </span>
+        </div>
+        <div
           style={{
             display: "flex",
             flexDirection: "row",
             flex: "1 1 auto",
-            minHeight: 0,
-            gap: 12,
+            minHeight: 300,
+            gap: 8,
+            alignItems: "stretch",
           }}
-          data-testid="pretrade-result-layout"
         >
           <div
             style={{
-              flex: "1 1 42%",
-              minWidth: 280,
-              minHeight: 0,
+              flex: "0 0 380px",
+              minWidth: 320,
+              maxWidth: 420,
               overflow: "auto",
               borderRight: "1px solid var(--grid)",
               display: "flex",
@@ -197,99 +250,36 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
               onRun={() => void runPretrade()}
               busy={busy}
             />
-            <PretradeResults
-              lang={lang}
-              result={result}
-              onSubmit={() => void submitSim()}
-              section="left"
-            />
+            {result ? (
+              <PretradeResults
+                lang={lang}
+                result={result}
+                onSubmit={() => void submitSim()}
+                section="left"
+              />
+            ) : null}
+          </div>
+          <div
+            className="uc-chart-host"
+            style={{ flex: "1 1 40%", minWidth: 0, minHeight: 300 }}
+            data-testid="pretrade-cost-curve-host"
+          >
+            {curve}
           </div>
           <div
             style={{
-              flex: "1 1 58%",
+              flex: "1 1 40%",
               minWidth: 0,
-              minHeight: 0,
+              minHeight: 300,
               display: "flex",
               flexDirection: "column",
-              gap: 8,
-              overflow: "auto",
             }}
+            data-testid="pretrade-cost-surface-host"
           >
-            <div className="uc-chart-host" style={{ flex: "1 1 260px", minHeight: 260 }}>
-              {curve}
-            </div>
-            <PretradeResults
-              lang={lang}
-              result={result}
-              onSubmit={() => void submitSim()}
-              section="right"
-            />
             {surface}
           </div>
         </div>
-      ) : (
-        <div
-          className="uc-panel-grow"
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            flex: "1 1 auto",
-            minHeight: 0,
-            gap: 12,
-            alignItems: "stretch",
-          }}
-        >
-          <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto", flex: "0 0 380px" }}>
-            <PretradeForm
-              lang={lang}
-              ticket={ticket}
-              onChange={setTicket}
-              onRun={() => void runPretrade()}
-              busy={busy}
-            />
-          </div>
-          <div
-            style={{
-              flex: 1,
-              minWidth: 0,
-              minHeight: 260,
-              display: "flex",
-              flexDirection: "column",
-              gap: 0,
-            }}
-            data-testid="pretrade-idle-right"
-          >
-            <div
-              style={{
-                flex: "0 0 auto",
-                padding: "6px 8px",
-                fontFamily: "var(--font-mono)",
-                fontSize: 12,
-                borderBottom: "1px solid var(--grid)",
-                display: "flex",
-                gap: 16,
-                flexWrap: "wrap",
-              }}
-              data-testid="pretrade-idle-forecast"
-            >
-              <span>{t(lang, "blotter.forecast")}: —</span>
-              <span>IS: —</span>
-              <span>{t(lang, "pretrade.minutes")}: —</span>
-            </div>
-            <div
-              className="uc-chart-row"
-              style={{ flex: "1 1 auto", minHeight: 260, gap: 8 }}
-            >
-              <div className="uc-chart-host" style={{ flex: "1 1 50%", minHeight: 260 }}>
-                {curve}
-              </div>
-              <div style={{ flex: "1 1 50%", minHeight: 260, display: "flex", flexDirection: "column" }}>
-                {surface}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

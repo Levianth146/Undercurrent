@@ -205,7 +205,7 @@
   "tip.sPos": "CUSUM dương S+; ngưỡng từ configs/analytics.yaml; nguồn NEO.",
   "tip.sNeg": "CUSUM âm S−; ngưỡng từ configs/analytics.yaml; nguồn NEO.",
   "tip.absZ": "|zA| z-score bất thường dòng ngoại; baseline phiên trước.",
-  "tip.quality": "OK / DEGRADED / STALE / NO_DATA từ envelope API.",
+  "tip.quality": "OK / DEGRADED / PENDING_RERUN (cần chạy lại) / STALE / NO_DATA từ envelope API.",
   "tip.impact": "Dải impact bps [thấp, cao] theo FORMULAS §C.",
   "tip.dqLatency": "Percentile độ trễ EXCHANGE→recv (ms) trong phiên.",
   "class.STEALTH_ACCUMULATION": "Tích lũy âm thầm",

@@ -7,7 +7,8 @@
 }
 
 .method-toc {
-  flex: 0 0 200px;
+  flex: 0 0 220px;
+  width: 220px;
   padding: 10px 8px 12px 12px;
   border-right: 1px solid var(--grid);
   background: var(--panel);
@@ -54,14 +55,66 @@
 }
 
 .method-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 80ch;
+  max-width: 1100px;
   padding: 12px 16px 24px;
   overflow: auto;
   font-family: var(--font-ui);
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* Sticky right rail — only mounted at ≥1600px viewport */
+.method-rail {
+  flex: 0 0 260px;
+  width: 260px;
+  padding: 10px 12px 16px;
+  border-left: 1px solid var(--grid);
+  background: var(--panel);
+  overflow: auto;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  max-height: 100%;
+}
+
+.method-rail-label {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.method-rail-title {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.method-rail ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.method-rail li {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text);
+  border-left: 2px solid var(--accent);
+  padding-left: 8px;
+}
+
+@media (max-width: 1599px) {
+  .method-rail {
+    display: none;
+  }
 }
 
 .method-body h2 {

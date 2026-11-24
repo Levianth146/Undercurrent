@@ -12,6 +12,7 @@ import type { Lang } from "../../state/prefs";
 import { fillThresholds } from "../../content/thresholds";
 import viMd from "../../../content/method.vi.md?raw";
 import enMd from "../../../content/method.en.md?raw";
+import { highlightForSection } from "./methodHighlights";
 import "./MethodPanel.css";
 
 const DETAILS_RE =
@@ -73,6 +74,9 @@ function MethodMarkdown({ text }: { text: string }) {
 export function MethodPanel({ lang }: { lang: Lang }) {
   const articleRef = useRef<HTMLElement>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [wide, setWide] = useState(
+    () => (typeof window !== "undefined" ? window.innerWidth >= 1600 : false),
+  );
 
   const filled = useMemo(() => {
     const raw = lang === "en" ? enMd : viMd;
@@ -81,6 +85,13 @@ export function MethodPanel({ lang }: { lang: Lang }) {
 
   const segments = useMemo(() => splitDetailsSegments(filled), [filled]);
   const toc = useMemo(() => extractH2(filled), [filled]);
+
+  useEffect(() => {
+    const onResize = () => setWide(window.innerWidth >= 1600);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     const root = articleRef.current;
@@ -113,6 +124,9 @@ export function MethodPanel({ lang }: { lang: Lang }) {
 
     return () => observer.disconnect();
   }, [filled, segments]);
+
+  const activeTitle = toc.find((x) => x.id === activeId)?.title || activeId;
+  const highlight = highlightForSection(activeTitle || activeId);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }} data-testid="method-panel">
@@ -150,6 +164,17 @@ export function MethodPanel({ lang }: { lang: Lang }) {
             ),
           )}
         </article>
+        {wide ? (
+          <aside className="method-rail" data-testid="method-highlight-rail" aria-label={highlight.title[lang]}>
+            <p className="method-rail-label">{lang === "en" ? "Highlights" : "Điểm nhấn"}</p>
+            <strong className="method-rail-title">{highlight.title[lang]}</strong>
+            <ul>
+              {highlight.bullets.map((b, i) => (
+                <li key={i}>{b[lang]}</li>
+              ))}
+            </ul>
+          </aside>
+        ) : null}
       </div>
     </div>
   );

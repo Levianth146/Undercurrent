@@ -144,6 +144,8 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
     },
     tooltip: {
       position: "top",
+      confine: true,
+      appendToBody: true,
       backgroundColor: colors.panel,
       borderColor: colors.grid,
       textStyle: {
@@ -234,6 +236,8 @@ export function buildSurface3DOption(opts: Surface3DOpts): object {
     backgroundColor: "transparent",
     animation: false,
     tooltip: {
+      confine: true,
+      appendToBody: true,
       backgroundColor: colors.panel,
       borderColor: colors.grid,
       textStyle: {

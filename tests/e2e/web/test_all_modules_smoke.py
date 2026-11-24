@@ -134,7 +134,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
                 page.wait_for_selector("[data-testid='dq-panel']", timeout=15_000)
                 page.wait_for_timeout(800)
             elif mid == "pretrade":
-                page.wait_for_selector("[data-testid='pretrade-idle']", timeout=15_000)
+                page.wait_for_selector("[data-testid='pretrade-result-layout']", timeout=20_000)
                 page.wait_for_timeout(600)
             else:
                 page.wait_for_timeout(600)
