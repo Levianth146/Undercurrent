@@ -9,6 +9,6 @@ DECODER_SCHEMA_VERSION = "neo-decode-v1"
 MODULE_LOGIC_VERSION = {
     "bars": "bars-v1",
     "A": "foreign-flow-v1",
-    "B": "book-integrity-v5",
+    "B": "book-integrity-v6",
     "sim": "sim-execution-v1",
 }

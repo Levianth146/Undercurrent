@@ -1,4 +1,4 @@
-"""FORMULAS §B8.4 — FPT BID level-shift @09:17:22 must not emit MULTI_LEVEL_PULL."""
+"""FORMULAS §B8.4 — FPT BID seq 122433..122885 must not emit MULTI_LEVEL_PULL."""
 
 from __future__ import annotations
 
@@ -71,13 +71,8 @@ def test_fpt_level_shift_no_multi_pull() -> None:
         )
     mod.flush_lookahead()
 
-    # The locked false positive was exactly 09:17:22.470 (seq 122715).
-    spurious = [
-        e
-        for e in mod.events
-        if e["kind"] == "MULTI_LEVEL_PULL"
-        and e["ts"].hour == 2
-        and e["ts"].minute == 17
-        and e["ts"].second == 22
-    ]
-    assert spurious == [], f"spurious MULTI at 09:17:22: {spurious}"
+    # v5 false positive: MULTI @09:17:23.075 (42k = mid-shift 45050 + 45100).
+    # Level-shift @22.470 + short-lived 45050 qty must not count; single-level
+    # 21k at 45100 is not MULTI (≥2 levels).
+    multis = [e for e in mod.events if e["kind"] == "MULTI_LEVEL_PULL"]
+    assert multis == [], f"spurious MULTI_LEVEL_PULL: {multis}"
