@@ -23,6 +23,7 @@ import {
   chartGrid,
   chartLegend,
   cssChartColors,
+  formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
   valueAxis,
@@ -101,7 +102,15 @@ export function ForeignPanel({
       backgroundColor: "transparent",
       animation: false,
       grid: chartGrid({ bottom: 56, right: 48 }),
-      tooltip: { ...monoTooltip(colors), confine: true },
+      tooltip: {
+        ...monoTooltip(colors, lang, {
+          net: "vnd",
+          "S+": "ratio",
+          "S−": "ratio",
+          alert: "count",
+        }),
+        confine: true,
+      },
       axisPointer: { link: [{ xAxisIndex: "all" as const }] },
       dataZoom: zoom,
       legend: chartLegend(colors, ["net", "S+", "S−", "alert"]),
@@ -109,7 +118,10 @@ export function ForeignPanel({
         type: "time" as const,
         min: xMin,
         max: xMax,
-        axisLabel: categoryAxisLabel(colors),
+        axisLabel: {
+          ...categoryAxisLabel(colors),
+          formatter: (v: number) => formatGmt7Hm(v),
+        },
       },
       yAxis: [
         valueAxis(colors, lang, "vnd", {
@@ -241,7 +253,7 @@ export function ForeignPanel({
         <div
           className="uc-chart-row"
           data-uc-section="foreign-detail"
-          style={{ flex: "1 1 260px", minHeight: 220, width: "100%" }}
+          style={{ flex: "1 1 260px", minHeight: 260, width: "100%" }}
         >
           <div
             className="uc-chart-host"

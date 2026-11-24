@@ -446,7 +446,7 @@ export function DqPanel({
       <div
         className="uc-chart-row"
         data-uc-section="dq-hist-fpm"
-        style={{ flex: "1 0 220px", minHeight: 220 }}
+        style={{ flex: "1 0 260px", minHeight: 260 }}
       >
         <div className="uc-chart-host">
           <ChartFrame
@@ -471,7 +471,7 @@ export function DqPanel({
         className="uc-chart-host"
         data-uc-section="dq-trend"
         data-testid="dq-trend"
-        style={{ flex: "1 0 220px", minHeight: 220 }}
+        style={{ flex: "1 0 260px", minHeight: 260 }}
       >
         <ChartFrame
           lang={lang}

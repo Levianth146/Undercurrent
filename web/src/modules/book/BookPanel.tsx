@@ -22,10 +22,12 @@ import { BookTerrain } from "./BookTerrain";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import {
+  bareSeriesName,
   categoryAxisLabel,
   chartGrid,
   chartLegend,
   cssChartColors,
+  formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
   valueAxis,
@@ -302,16 +304,22 @@ export function BookPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: chartGrid({ bottom: 48 }),
-      tooltip: monoTooltip(colors),
+      grid: chartGrid(),
+      tooltip: monoTooltip(colors, lang, {
+        [bareSeriesName(t(lang, "col.price"))]: "price",
+        [t(lang, "book.stalePerMin")]: "count",
+      }),
       dataZoom: timeDataZoom(),
       legend: chartLegend(colors, [
-        `${t(lang, "col.price")} (VND)`,
+        bareSeriesName(t(lang, "col.price")),
         t(lang, "book.stalePerMin"),
       ]),
       xAxis: {
         type: "time" as const,
-        axisLabel: categoryAxisLabel(colors),
+        axisLabel: {
+          ...categoryAxisLabel(colors),
+          formatter: (v: number) => formatGmt7Hm(v),
+        },
       },
       yAxis: [
         valueAxis(colors, lang, "price", {
@@ -324,7 +332,7 @@ export function BookPanel({
       ],
       series: [
         {
-          name: `${t(lang, "col.price")} (VND)`,
+          name: bareSeriesName(t(lang, "col.price")),
           type: "line" as const,
           showSymbol: false,
           yAxisIndex: 0,

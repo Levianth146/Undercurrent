@@ -253,7 +253,7 @@ export function OverviewPanel({
       <div
         className="uc-chart-host"
         data-uc-section="overview-vn30-chart"
-        style={{ width: "100%", minHeight: 260, flex: "0 0 auto" }}
+        style={{ width: "100%", height: 300, minHeight: 300, maxHeight: 300, flex: "0 0 auto" }}
       >
         <OverviewIntradayChart lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       </div>

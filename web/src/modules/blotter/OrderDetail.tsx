@@ -9,10 +9,12 @@ import { formatPrice } from "../../format/price";
 import { QuickRead } from "../../components/QuickRead";
 import { ChartFrame } from "../../components/ChartFrame";
 import {
+  bareSeriesName,
   categoryAxisLabel,
   chartGrid,
   chartLegend,
   cssChartColors,
+  formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
   valueAxis,
@@ -46,9 +48,8 @@ export function OrderDetail({
   const forecast = model.forecast_bps;
   const legendFill = t(lang, "blotter.fills");
   const legendCum = t(lang, "blotter.cumQty");
-  const legendPx = t(lang, "blotter.fillsPx");
-  const legendPxLegend = `${legendPx} (VND)`;
-  const legendArrival = t(lang, "blotter.arrivalPx");
+  const legendPx = bareSeriesName(t(lang, "blotter.fillsPx"));
+  const legendArrival = bareSeriesName(t(lang, "blotter.arrivalPx"));
   const legendArrivalFull =
     model.arrival_px != null
       ? `${legendArrival} ${formatPrice(model.arrival_px, lang)}`
@@ -67,15 +68,19 @@ export function OrderDetail({
       backgroundColor: "transparent",
       animation: false,
       color: [colorFill, colorCum, colorPx],
-      grid: chartGrid({ right: 120, bottom: 48 }),
-      tooltip: monoTooltip(colors),
+      grid: chartGrid({ right: 120 }),
+      tooltip: monoTooltip(colors, lang, {
+        [legendFill]: "volume",
+        [legendCum]: "volume",
+        [legendPx]: "price",
+      }),
       dataZoom: timeDataZoom(),
       legend: {
         ...chartLegend(colors),
         data: [
           { name: legendFill, itemStyle: { color: colorFill } },
           { name: legendCum, itemStyle: { color: colorCum } },
-          { name: legendPxLegend, itemStyle: { color: colorPx } },
+          { name: legendPx, itemStyle: { color: colorPx } },
           ...(model.arrival_px != null
             ? [{ name: legendArrivalFull, itemStyle: { color: colors.warn } }]
             : []),
@@ -88,16 +93,7 @@ export function OrderDetail({
         max: "dataMax",
         axisLabel: {
           ...categoryAxisLabel(colors),
-          formatter: (v: number) => {
-            const parts = new Intl.DateTimeFormat("en-GB", {
-              timeZone: "Asia/Ho_Chi_Minh",
-              hour: "2-digit",
-              minute: "2-digit",
-              hour12: false,
-            }).formatToParts(new Date(v));
-            const g = (ty: string) => parts.find((p) => p.type === ty)?.value ?? "";
-            return `${g("hour")}:${g("minute")}`;
-          },
+          formatter: (v: number) => formatGmt7Hm(v),
         },
       },
       yAxis: [
@@ -134,7 +130,7 @@ export function OrderDetail({
           sampling: null,
         },
         {
-          name: legendPxLegend,
+          name: legendPx,
           type: "line",
           yAxisIndex: 1,
           showSymbol: false,
@@ -178,7 +174,7 @@ export function OrderDetail({
       model,
       legendFill,
       legendCum,
-      legendPxLegend,
+      legendPx,
       legendArrivalFull,
       colors,
       colorFill,
@@ -195,7 +191,6 @@ export function OrderDetail({
         display: "flex",
         flexDirection: "column",
         gap: 8,
-        height: "100%",
         minHeight: 0,
         boxSizing: "border-box",
       }}
@@ -204,7 +199,7 @@ export function OrderDetail({
       data-cum-last={lastCumQty}
       data-cum-ts={lastCumTs ?? ""}
     >
-      <div style={{ flex: "0 0 auto", overflow: "hidden" }}>
+      <div style={{ flex: "0 0 auto" }}>
         {/* Prefer API quick_read (localized open-loop caveat); fall back to bias.note */}
         {quickRead ? (
           <QuickRead lang={lang} payload={quickRead} />
@@ -259,7 +254,8 @@ export function OrderDetail({
       </div>
       <div
         className="uc-chart-host"
-        style={{ flex: "1 1 300px", minHeight: 300, overflow: "hidden" }}
+        data-testid="blotter-fills-chart"
+        style={{ flex: "0 0 auto", height: 300, minHeight: 300, maxHeight: 300 }}
       >
         <ChartFrame
           key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}

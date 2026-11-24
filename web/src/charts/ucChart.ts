@@ -15,8 +15,42 @@ export type CompactLang = "vi" | "en";
 
 export type AxisNumberKind = "price" | "index" | "vnd" | "volume" | "count" | "bps" | "pct" | "ratio";
 
+/** Vertical space reserved under the plot for the time dataZoom slider + HH:mm labels. */
+export const DATA_ZOOM_SLIDER_H = 28;
+export const DATA_ZOOM_LABEL_H = 16;
+export const DATA_ZOOM_PAD = 6;
+
+export function dataZoomReserveBottom(): number {
+  return DATA_ZOOM_SLIDER_H + DATA_ZOOM_LABEL_H + DATA_ZOOM_PAD;
+}
+
 function axisLocale(lang: CompactLang): string {
   return lang === "en" ? "en-US" : "vi-VN";
+}
+
+/** Unit string for a series (appended once by tooltip/legend formatters — never baked into series.name). */
+export function axisUnit(kind: AxisNumberKind, lang: CompactLang = "vi"): string {
+  switch (kind) {
+    case "price":
+    case "vnd":
+      return "VND";
+    case "volume":
+      return lang === "en" ? "sh" : "CP";
+    case "bps":
+      return "bps";
+    case "pct":
+      return "%";
+    case "index":
+    case "count":
+    case "ratio":
+    default:
+      return "";
+  }
+}
+
+/** Strip a trailing parenthetical unit from an i18n label (e.g. "Giá (VND)" → "Giá"). */
+export function bareSeriesName(label: string): string {
+  return label.replace(/\s*\([^)]*\)\s*$/u, "").trim();
 }
 
 /** Axis tick formatter by semantic kind — no misleading compaction on prices/indices. */
@@ -28,7 +62,15 @@ export function formatAxisNumber(
   if (!Number.isFinite(v)) return "";
   const loc = axisLocale(lang);
 
-  if (kind === "price" || kind === "index") {
+  if (kind === "price") {
+    // VN equity prices are integer VND; round so crosshair matches tick precision.
+    return new Intl.NumberFormat(loc, {
+      maximumFractionDigits: 0,
+      minimumFractionDigits: 0,
+    }).format(Math.round(v));
+  }
+
+  if (kind === "index") {
     const frac = Number.isInteger(v) ? 0 : 2;
     return new Intl.NumberFormat(loc, {
       maximumFractionDigits: frac,
@@ -64,7 +106,7 @@ export function formatAxisNumber(
       return new Intl.NumberFormat(loc, {
         maximumFractionDigits: 0,
         minimumFractionDigits: 0,
-      }).format(v);
+      }).format(Math.round(v));
     }
     return new Intl.NumberFormat(loc, {
       maximumFractionDigits: 1,
@@ -97,16 +139,50 @@ export function compactAxisNumber(v: number, lang: CompactLang = "vi"): string {
   return formatAxisNumber(v, "vnd", lang);
 }
 
+function pointerLabelBase(colors: ChartColors) {
+  return {
+    backgroundColor: colors.grid,
+    color: colors.text,
+    fontFamily: "IBM Plex Mono, monospace",
+    fontSize: 11,
+  };
+}
+
+/** HH:mm in Asia/Ho_Chi_Minh for time-axis / dataZoom labels. */
+export function formatGmt7Hm(value: unknown): string {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return "";
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${g("hour")}:${g("minute")}`;
+}
+
+/** @deprecated Use formatGmt7Hm — kept for callers/tests. */
+export function formatDataZoomTimeLabel(value: number): string {
+  return formatGmt7Hm(value);
+}
+
 export function timeAxisExtras(colors: ChartColors) {
   return {
     axisPointer: {
       type: "cross" as const,
       link: [{ xAxisIndex: "all" as const }],
       label: {
-        backgroundColor: colors.grid,
-        color: colors.text,
-        fontFamily: "IBM Plex Mono, monospace",
-        fontSize: 11,
+        ...pointerLabelBase(colors),
+        formatter: (p: { value?: unknown } | unknown) => {
+          const raw =
+            p != null && typeof p === "object" && "value" in (p as object)
+              ? (p as { value?: unknown }).value
+              : p;
+          return formatGmt7Hm(raw);
+        },
       },
       lineStyle: { color: colors.muted, width: 1 },
       crossStyle: { color: colors.muted, width: 1 },
@@ -114,7 +190,36 @@ export function timeAxisExtras(colors: ChartColors) {
   };
 }
 
-export function monoTooltip(colors: ChartColors) {
+type TooltipParam = {
+  seriesName?: string;
+  value?: unknown;
+  data?: unknown;
+  marker?: string;
+  axisValue?: unknown;
+  axisValueLabel?: string;
+};
+
+function tooltipDatumValue(p: TooltipParam): number | null {
+  const v = p.value ?? p.data;
+  if (typeof v === "number") return v;
+  if (Array.isArray(v) && v.length >= 2 && typeof v[1] === "number") return v[1];
+  if (v != null && typeof v === "object" && "value" in v) {
+    const inner = (v as { value: unknown }).value;
+    if (typeof inner === "number") return inner;
+    if (Array.isArray(inner) && typeof inner[1] === "number") return inner[1];
+  }
+  return null;
+}
+
+/**
+ * Axis tooltip: series names stay bare; unit is appended once here.
+ * `seriesKind` maps seriesName → AxisNumberKind for value + unit formatting.
+ */
+export function monoTooltip(
+  colors: ChartColors,
+  lang: CompactLang = "vi",
+  seriesKind?: Record<string, AxisNumberKind>,
+) {
   return {
     trigger: "axis" as const,
     axisPointer: { type: "cross" as const },
@@ -125,6 +230,24 @@ export function monoTooltip(colors: ChartColors) {
       fontFamily: "IBM Plex Mono, ui-monospace, monospace",
       fontSize: 11,
     },
+    formatter: (params: TooltipParam | TooltipParam[]) => {
+      const rows = Array.isArray(params) ? params : [params];
+      if (!rows.length) return "";
+      const head = formatGmt7Hm(rows[0]?.axisValue ?? rows[0]?.axisValueLabel);
+      const lines = head ? [head] : [];
+      for (const p of rows) {
+        const name = bareSeriesName(String(p.seriesName || ""));
+        if (!name || name === "markers") continue;
+        const kind = seriesKind?.[p.seriesName || ""] ?? seriesKind?.[name] ?? "count";
+        const num = tooltipDatumValue(p);
+        if (num == null) continue;
+        const formatted = formatAxisNumber(num, kind, lang);
+        const unit = axisUnit(kind, lang);
+        const suffix = unit ? ` ${unit}` : "";
+        lines.push(`${p.marker || ""}${name}: ${formatted}${suffix}`);
+      }
+      return lines.join("<br/>");
+    },
   };
 }
 
@@ -133,43 +256,21 @@ function zoomToken(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-/** Short GMT+7 label for dataZoom slider ends — avoids clipped HH:MM:SS. */
-export function formatDataZoomTimeLabel(value: number): string {
-  if (!Number.isFinite(value)) return "";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(d);
-  const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  const hm = `${g("hour")}:${g("minute")}`;
-  const h = Number(g("hour"));
-  const mi = Number(g("minute"));
-  if (h === 0 && mi === 0) return `${g("day")}/${g("month")}`;
-  if (h >= 9 && h < 15) return hm;
-  return `${g("day")}/${g("month")} ${hm}`;
-}
-
-/** Slider dataZoom — fill/border/handle from CSS tokens (visible in classic + desk). */
+/** Slider dataZoom — fill/border/handle from CSS tokens; labels fully visible HH:mm GMT+7. */
 export function timeDataZoom() {
   const border = zoomToken("--zoom-border", "#5d6670");
   const fill = zoomToken("--zoom-fill", "rgba(31,95,153,0.28)");
   const handle = zoomToken("--zoom-handle", "#1f5f99");
   const text = zoomToken("--zoom-text", "#5d6670");
-  const labelFormatter = (v: number) => formatDataZoomTimeLabel(v);
+  const labelFormatter = (v: unknown) => formatGmt7Hm(v);
   return [
     { type: "inside" as const, xAxisIndex: 0, filterMode: "none" as const },
     {
       type: "slider" as const,
       xAxisIndex: 0,
-      height: 22,
-      bottom: 6,
+      height: DATA_ZOOM_SLIDER_H,
+      // Sit above the HH:mm labels so they are not clipped / overlapping the next panel.
+      bottom: DATA_ZOOM_PAD + DATA_ZOOM_LABEL_H,
       left: 16,
       right: 16,
       showDetail: true,
@@ -186,13 +287,13 @@ export function timeDataZoom() {
         lineStyle: { color: handle, width: 1 },
         areaStyle: { color: fill },
       },
-      textStyle: { color: text, fontSize: 10 },
+      textStyle: { color: text, fontSize: 10, fontFamily: "IBM Plex Mono, monospace" },
       labelFormatter,
     },
   ];
 }
 
-/** Standard plot grid — containLabel keeps axes inside; top room for legend. */
+/** Standard plot grid — containLabel keeps axes inside; bottom reserves dataZoom + labels. */
 export function chartGrid(opts?: {
   left?: number;
   right?: number;
@@ -203,7 +304,7 @@ export function chartGrid(opts?: {
     left: opts?.left ?? 12,
     right: opts?.right ?? 12,
     top: opts?.top ?? 36,
-    bottom: opts?.bottom ?? 52,
+    bottom: opts?.bottom ?? dataZoomReserveBottom() + 8,
     containLabel: true,
   };
 }
@@ -256,6 +357,19 @@ export function valueAxis(
     type: "value" as const,
     splitNumber: 5,
     axisLabel: valueAxisLabel(colors, lang, kind),
+    axisPointer: {
+      label: {
+        ...pointerLabelBase(colors),
+        formatter: (p: { value?: unknown } | unknown) => {
+          const raw =
+            p != null && typeof p === "object" && "value" in (p as object)
+              ? (p as { value?: unknown }).value
+              : p;
+          const n = typeof raw === "number" ? raw : Number(raw);
+          return formatAxisNumber(n, kind, lang);
+        },
+      },
+    },
     ...(minInterval != null ? { minInterval } : {}),
     ...extra,
   };

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  axisUnit,
+  bareSeriesName,
   compactAxisNumber,
   formatAxisNumber,
+  formatGmt7Hm,
   valueAxisMinInterval,
   type AxisNumberKind,
   type CompactLang,
@@ -87,5 +90,27 @@ describe("formatAxisNumber", () => {
       expect(l).not.toMatch(/nghìn|tr|tỷ/);
     }
     assertAdjacentUnique(labels);
+  });
+
+  it("rounds fractional price for axisPointer (no en-US 21,738.35)", () => {
+    expect(formatAxisNumber(21738.35, "price", "vi")).toBe("21.738");
+    expect(formatAxisNumber(38728.32, "volume", "vi")).toBe("38.728");
+  });
+});
+
+describe("bareSeriesName + axisUnit", () => {
+  it("strips parenthetical unit so tooltip appends once", () => {
+    expect(bareSeriesName("Giá (VND)")).toBe("Giá");
+    expect(bareSeriesName("Price (VND)")).toBe("Price");
+    expect(bareSeriesName("Giá khớp")).toBe("Giá khớp");
+    expect(axisUnit("price", "vi")).toBe("VND");
+  });
+});
+
+describe("formatGmt7Hm", () => {
+  it("formats epoch ms as HH:mm Asia/Ho_Chi_Minh", () => {
+    // 2026-11-20 07:30:00 UTC = 14:30 GMT+7
+    const ms = Date.UTC(2026, 10, 20, 7, 30, 0);
+    expect(formatGmt7Hm(ms)).toBe("14:30");
   });
 });

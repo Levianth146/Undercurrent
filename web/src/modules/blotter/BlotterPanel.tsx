@@ -235,7 +235,10 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       animation: false,
       grid: chartGrid(),
       tooltip: {
-        ...monoTooltip(colors),
+        ...monoTooltip(colors, lang, {
+          [isName]: "bps",
+          [bandName]: "bps",
+        }),
         trigger: "axis" as const,
         axisPointer: { type: "shadow" as const },
       },
@@ -436,12 +439,12 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {id && !fillsQ.isLoading ? (
         <div
-          className="uc-panel-grow"
           data-uc-section="blotter-order-detail"
+          data-testid="blotter-order-detail"
           style={{
-            flex: "1 0 300px",
-            minHeight: 300,
-            overflow: "hidden",
+            flex: "0 0 auto",
+            minHeight: 320,
+            overflow: "visible",
             display: "flex",
             flexDirection: "column",
           }}

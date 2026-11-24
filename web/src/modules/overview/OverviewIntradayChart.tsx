@@ -9,6 +9,7 @@ import {
   chartGrid,
   chartLegend,
   cssChartColors,
+  formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
   valueAxis,
@@ -53,13 +54,19 @@ export function OverviewIntradayChart({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: chartGrid({ bottom: 48 }),
-      tooltip: monoTooltip(colors),
+      grid: chartGrid(),
+      tooltip: monoTooltip(colors, lang, {
+        [t(lang, "overview.vn30")]: "index",
+        [t(lang, "overview.foreignNet")]: "vnd",
+      }),
       dataZoom: timeDataZoom(),
       legend: chartLegend(colors, [t(lang, "overview.vn30"), t(lang, "overview.foreignNet")]),
       xAxis: {
         type: "time" as const,
-        axisLabel: categoryAxisLabel(colors),
+        axisLabel: {
+          ...categoryAxisLabel(colors),
+          formatter: (v: number) => formatGmt7Hm(v),
+        },
       },
       yAxis: [
         valueAxis(colors, lang, "index", {

@@ -1,4 +1,4 @@
-"""F009 round 18 — scroll each module; last section above status; no overlap at 3 positions."""
+"""F009 round 19 — scroll content container; last panel above status; chart ≥220px."""
 
 from __future__ import annotations
 
@@ -15,50 +15,55 @@ from tests.e2e.web.test_layout_fill import (
     _prepare_module,
 )
 
+# Owner laptop + common desktop sizes (Part A A3).
 SCROLL_VPS = [
     {"width": 1430, "height": 650, "tag": "1430"},
     {"width": 1366, "height": 768, "tag": "1366"},
+    {"width": 1920, "height": 1080, "tag": "1920"},
 ]
 
 
-def _scroll_host(page):
-    return page.evaluate(
+def _scroll_content_to_end(page) -> None:
+    """Scroll the single content scroller (.uc-dock-panel), not a nested stack."""
+    page.evaluate(
         """() => {
-          const stack = document.querySelector('.uc-dock-panel > .uc-panel-stack')
-            || document.querySelector('.uc-panel-stack');
-          return stack || null;
+          const host = document.querySelector('.uc-dock-panel')
+            || document.querySelector('[data-testid^="dock-panel-"]');
+          if (!host) return;
+          host.scrollTop = host.scrollHeight;
         }"""
     )
+    page.wait_for_timeout(250)
 
 
-def _set_scroll(page, *, frac: float) -> None:
+def _set_scroll_frac(page, *, frac: float) -> None:
     page.evaluate(
         """(frac) => {
-          const stack = document.querySelector('.uc-dock-panel > .uc-panel-stack')
-            || document.querySelector('.uc-panel-stack');
-          if (!stack) return;
-          const max = Math.max(0, stack.scrollHeight - stack.clientHeight);
-          stack.scrollTop = Math.round(max * frac);
+          const host = document.querySelector('.uc-dock-panel')
+            || document.querySelector('[data-testid^="dock-panel-"]');
+          if (!host) return;
+          const max = Math.max(0, host.scrollHeight - host.clientHeight);
+          host.scrollTop = Math.round(max * frac);
         }""",
         frac,
     )
     page.wait_for_timeout(200)
 
 
-def _assert_last_section_above_status(page, *, mid: str, pos: str) -> None:
+def _assert_last_panel_and_chart(page, *, mid: str, pos: str) -> None:
+    """After scroll-end: last panel bottom ≤ status.top; last chart canvas ≥ 220px."""
     bad = page.evaluate(
         """() => {
-          const status = document.querySelector('[data-testid="status-bar"]');
+          const status = document.querySelector('[data-testid="status-bar"]')
+            || document.querySelector('.uc-status-bar');
           const statusTop = status
             ? status.getBoundingClientRect().top
             : window.innerHeight;
-          const panel = document.querySelector('[data-testid$="-panel"]')
-            || document.querySelector('[data-testid="overview-panel"]');
-          if (!panel) return { reason: 'no_panel' };
-          const stack = panel.classList.contains('uc-panel-stack')
-            ? panel
-            : panel.querySelector('.uc-panel-stack') || panel;
-          // Last *stack child* with real height (not nested data-uc-section only)
+          const host = document.querySelector('.uc-dock-panel')
+            || document.querySelector('[data-testid^="dock-panel-"]');
+          if (!host) return { reason: 'no_scroll_host' };
+
+          const stack = host.querySelector('.uc-panel-stack') || host;
           const children = [...stack.children].filter((el) => {
             const r = el.getBoundingClientRect();
             return r.height >= 8 && r.width >= 8;
@@ -70,30 +75,40 @@ def _assert_last_section_above_status(page, *, mid: str, pos: str) -> None:
             || last.getAttribute('data-testid')
             || last.className?.toString?.().slice(0, 40)
             || last.tagName;
-          // Bottom of content must not sit under the status bar
+
           if (r.bottom > statusTop + 2) {
             return {
               reason: 'under_status',
               name,
               bottom: Math.round(r.bottom),
               statusTop: Math.round(statusTop),
+              hostScrollTop: host.scrollTop,
+              hostScrollHeight: host.scrollHeight,
+              hostClientHeight: host.clientHeight,
             };
           }
-          // At scroll-bottom the last child should intersect the viewport above status
-          const intersects = r.bottom > 48 && r.top < statusTop - 4;
-          if (!intersects) {
-            return {
-              reason: 'not_visible',
-              name,
-              top: Math.round(r.top),
-              bottom: Math.round(r.bottom),
-              statusTop: Math.round(statusTop),
-            };
+
+          // Last chart canvas in the module (layout height, not visibility).
+          const canvases = [...host.querySelectorAll(
+            '[data-testid="chart-frame"] canvas, .uc-chart-body canvas, canvas'
+          )];
+          if (canvases.length) {
+            const c = canvases[canvases.length - 1];
+            const ch = c.getBoundingClientRect().height || c.clientHeight || 0;
+            if (ch < 220) {
+              return {
+                reason: 'canvas_too_short',
+                name,
+                canvasH: Math.round(ch),
+                statusTop: Math.round(statusTop),
+              };
+            }
           }
+
           return null;
         }"""
     )
-    assert not bad, f"last section vs status [{mid}/{pos}]: {bad}"
+    assert not bad, f"last panel / chart [{mid}/{pos}]: {bad}"
 
 
 @pytest.mark.e2e_web
@@ -121,11 +136,14 @@ def test_scroll_positions_no_overlap(web_base_url: str, screenshot_dir: Path) ->
                 if mid == "book":
                     page.wait_for_timeout(800)
                 for pos, frac in (("top", 0.0), ("middle", 0.5), ("bottom", 1.0)):
-                    _set_scroll(page, frac=frac)
+                    if pos == "bottom":
+                        _scroll_content_to_end(page)
+                    else:
+                        _set_scroll_frac(page, frac=frac)
                     if mid in FILL_MODULES:
                         _assert_no_section_overlap(page, mid=f"{mid}:{pos}")
-                    if pos == "bottom" and mid in FILL_MODULES:
-                        _assert_last_section_above_status(page, mid=mid, pos=pos)
+                    if pos == "bottom":
+                        _assert_last_panel_and_chart(page, mid=mid, pos=pos)
                     path = out / f"scroll-{vp['tag']}-{mid}-{pos}.png"
                     page.screenshot(path=str(path), full_page=False)
                     paths.append(str(path))

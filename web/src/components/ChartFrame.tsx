@@ -54,7 +54,8 @@ export function ChartFrame({
       ref={rootRef}
       className={fill ? "uc-panel-section uc-chart-fill" : "uc-panel-section"}
       data-testid="chart-frame"
-      style={fill ? { flex: "1 0 220px", minHeight: 220, height: "100%" } : undefined}
+      /* fill: frame ≥ 260 so canvas body (frame − toolbar) stays ≥ 220 */
+      style={fill ? { flex: "1 0 260px", minHeight: 260, height: "100%" } : undefined}
     >
       <div className="uc-chart-toolbar">
         <span>{title}</span>
@@ -69,7 +70,7 @@ export function ChartFrame({
       <div
         ref={wrapRef}
         className={fill ? "uc-chart-body" : undefined}
-        style={fill ? { flex: 1, minHeight: 0, width: "100%" } : { height }}
+        style={fill ? { flex: 1, minHeight: 220, width: "100%" } : { height }}
       >
         <ReactECharts
           style={{ height: fill ? "100%" : height, width: "100%" }}

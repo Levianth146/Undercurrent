@@ -26,27 +26,29 @@ def _open_module(page, testid: str) -> None:
 
 
 def _assert_scroll_and_no_overlap(page, *, tag: str, mid: str) -> None:
-    """Panel body scrolls; visible sections do not intersect; stack stays above status."""
+    """Dock panel scrolls; visible sections (clipped to host) do not intersect status."""
     info = page.evaluate(
         """() => {
           const status = document.querySelector('.uc-status-bar');
-          const stack = document.querySelector('.uc-panel-stack')
+          const host = document.querySelector('.uc-dock-panel')
+            || document.querySelector('[data-testid^="dock-panel-"]');
+          const stack = (host && host.querySelector('.uc-panel-stack'))
+            || document.querySelector('.uc-panel-stack')
             || document.querySelector('[data-testid$="-panel"]');
-          if (!stack) return { ok: false, reason: 'no panel stack' };
+          if (!host || !stack) return { ok: false, reason: 'no panel stack' };
           const statusTop = status ? status.getBoundingClientRect().top : window.innerHeight;
-          const stackRect = stack.getBoundingClientRect();
-          // Stack itself must sit above the status bar (chrome fixed model).
-          const stackPastStatus = stackRect.bottom > statusTop + 8;
+          const hostRect = host.getBoundingClientRect();
+          // Clip viewport = dock panel ∩ above status (stack may be taller — that is OK).
+          const clipTop = hostRect.top;
+          const clipBottom = Math.min(hostRect.bottom, statusTop);
           const sections = Array.from(stack.children).filter((el) => {
             const r = el.getBoundingClientRect();
             return r.height > 8 && r.width > 8;
           });
-          // Clip each section to the visible stack viewport before overlap tests
-          // (scrolled-out content must not be treated as intersecting the status bar).
           const boxes = sections.map((el) => {
             const r = el.getBoundingClientRect();
-            const top = Math.max(r.top, stackRect.top);
-            const bottom = Math.min(r.bottom, stackRect.bottom);
+            const top = Math.max(r.top, clipTop);
+            const bottom = Math.min(r.bottom, clipBottom);
             return {
               top, bottom, left: r.left, right: r.right,
               visible: bottom > top + 2,
@@ -66,16 +68,17 @@ def _assert_scroll_and_no_overlap(page, *, tag: str, mid: str) -> None:
               }
             }
           }
-          if (stackPastStatus) {
-            overlaps.push(['stack-status', Math.round(stackRect.bottom - statusTop)]);
+          // Host (not stack) must end at/above status.
+          if (hostRect.bottom > statusTop + 8) {
+            overlaps.push(['host-status', Math.round(hostRect.bottom - statusTop)]);
           }
           return {
             ok: overlaps.length === 0,
             overlaps,
-            scrollHeight: stack.scrollHeight,
-            clientHeight: stack.clientHeight,
+            scrollHeight: host.scrollHeight,
+            clientHeight: host.clientHeight,
             statusTop,
-            stackBottom: stackRect.bottom,
+            hostBottom: hostRect.bottom,
           };
         }"""
     )

@@ -78,7 +78,7 @@ export function DockHost({
               flex: 1,
               minWidth: 0,
               minHeight: 0,
-              overflow: "hidden",
+              /* overflow set by .uc-dock-panel — only scroll container */
               display: "flex",
               flexDirection: "column",
               borderLeft: i > 0 ? "1px solid var(--grid)" : undefined,
