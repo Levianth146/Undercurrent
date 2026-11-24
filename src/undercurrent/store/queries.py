@@ -62,29 +62,47 @@ def list_session_summaries(
     out: list[dict[str, Any]] = []
     for d in dates:
         statuses: dict[str, str] = {}
+        stage_rows: dict[str, dict[str, Any] | None] = {}
         for stage in ("ssi", "ingest", "engine"):
             row = get_stage_run(conn, session_date=d, stage=stage)
+            stage_rows[stage] = row
             statuses[stage] = str(row["status"]) if row else "missing"
         complete = all(statuses[s] == "ok" for s in ("ssi", "ingest", "engine"))
         dq = _dq_rollup(conn, d)
-        # Session quality for UI: complete sessions with only INFO issues → OK
+        # Session quality: never map a recorded engine failure to NO_DATA.
+        quality_reason: str | None = None
         if complete:
             quality = "OK"
+        elif statuses.get("engine") == "error":
+            quality = "FAILED"
+            oh = stage_rows["engine"].get("output_hashes") if stage_rows["engine"] else None
+            if isinstance(oh, dict) and oh.get("error"):
+                quality_reason = str(oh["error"])
+            else:
+                quality_reason = "engine stage_run status=error"
+        elif statuses.get("engine") in ("running", "skipped") or any(
+            statuses[s] not in ("ok", "missing") for s in ("ssi", "ingest", "engine")
+        ):
+            quality = "DEGRADED"
+            bad = [f"{s}={statuses[s]}" for s in ("ssi", "ingest", "engine") if statuses[s] != "ok"]
+            quality_reason = "; ".join(bad) if bad else "stage not ok"
         elif statuses.get("engine") == "ok":
             quality = "DEGRADED"
+            quality_reason = "upstream stage incomplete"
         else:
             quality = "NO_DATA"
-        out.append(
-            {
-                "session_date": d.isoformat(),
-                "ssi": statuses["ssi"],
-                "ingest": statuses["ingest"],
-                "engine": statuses["engine"],
-                "complete": complete,
-                "quality": quality,
-                "dq": dq,
-            }
-        )
+        item: dict[str, Any] = {
+            "session_date": d.isoformat(),
+            "ssi": statuses["ssi"],
+            "ingest": statuses["ingest"],
+            "engine": statuses["engine"],
+            "complete": complete,
+            "quality": quality,
+            "dq": dq,
+        }
+        if quality_reason:
+            item["quality_reason"] = quality_reason
+        out.append(item)
     return out, next_c
 
 

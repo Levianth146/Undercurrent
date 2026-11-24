@@ -21,5 +21,15 @@ async def test_sessions_shape(api_client) -> None:
     r = await api_client.get("/v1/sessions")
     assert r.status_code == 200
     body = r.json()
-    assert body["quality"] in {"OK", "NO_DATA", "DEGRADED"}
+    assert body["quality"] in {"OK", "NO_DATA", "DEGRADED", "FAILED", "STALE"}
     assert isinstance(body["data"], list)
+    for row in body["data"]:
+        assert row.get("quality") in {
+            "OK",
+            "NO_DATA",
+            "DEGRADED",
+            "FAILED",
+            "STALE",
+        }
+        if row.get("quality") == "FAILED":
+            assert row.get("quality_reason")

@@ -18,7 +18,7 @@ from undercurrent.ops.stage_run import get_stage_run, upsert_stage_run
 from undercurrent.store.db import make_engine
 
 Stage = Literal["ssi", "ingest", "engine"]
-Decision = Literal["NEW", "FINGERPRINT_CHANGED", "CLEAN"]
+Decision = Literal["NEW", "FINGERPRINT_CHANGED", "CLEAN", "FAILED"]
 _STAGES: tuple[Stage, ...] = ("ssi", "ingest", "engine")
 
 
@@ -52,11 +52,20 @@ def _trading_dates(
     return trading, skipped
 
 
-def _decide(stored_fp: str | None, current_fp: str, *, force: bool) -> Decision:
+def _decide(
+    stored_fp: str | None,
+    current_fp: str,
+    *,
+    force: bool,
+    status: str | None = None,
+) -> Decision:
+    """Fingerprint gate. Non-ok ``status`` is never CLEAN (crash / dirty / skip)."""
     if force:
         return "FINGERPRINT_CHANGED" if stored_fp else "NEW"
     if stored_fp is None:
         return "NEW"
+    if status is not None and status != "ok":
+        return "FAILED"
     if stored_fp.startswith("DIRTY:") or stored_fp != current_fp:
         return "FINGERPRINT_CHANGED"
     return "CLEAN"
@@ -147,7 +156,10 @@ def plan_cycle(
                         d,
                         stage,
                         _decide(
-                            row["input_fingerprint"] if row else None, fp, force=force
+                            row["input_fingerprint"] if row else None,
+                            fp,
+                            force=force,
+                            status=str(row["status"]) if row and row.get("status") else None,
                         ),
                         fp,
                     )
@@ -278,12 +290,16 @@ def run_cycle(
                 fp = _fingerprint_for(conn, d=d, stage=stage, bronze_root=bronze_root)
                 row = get_stage_run(conn, session_date=d, stage=stage)
                 decision = _decide(
-                    row["input_fingerprint"] if row else None, fp, force=force
+                    row["input_fingerprint"] if row else None,
+                    fp,
+                    force=force,
+                    status=str(row["status"]) if row and row.get("status") else None,
                 )
             results.append((d, stage, decision))
             print(f"{d.isoformat()} | {stage} | {decision}")
             if dry_run or decision == "CLEAN":
                 continue
+            # FAILED / NEW / FINGERPRINT_CHANGED all re-execute.
             started = datetime.now(UTC)
             with eng.begin() as conn:
                 upsert_stage_run(
@@ -394,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.bronze_root) if args.bronze_root else Path(settings.bronze_dir)
     through = date.fromisoformat(args.through)
     from_d = date.fromisoformat(args.from_date) if args.from_date else None
-    run_cycle(
+    results = run_cycle(
         through=through,
         from_date=from_d,
         bronze_root=root,
@@ -402,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=bool(args.dry_run),
         profile=bool(args.profile),
     )
+    if args.dry_run and any(dec == "FAILED" for _d, _s, dec in results):
+        return 1
     return 0
 
 
