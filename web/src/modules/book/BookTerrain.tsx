@@ -157,7 +157,8 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
     <div
       className="uc-chart-host uc-panel-section"
       data-testid="book-terrain"
-      style={{ minHeight: 260, flex: "0 0 auto" }}
+      data-uc-section="book-terrain"
+      style={{ flex: "1 0 260px", minHeight: 260 }}
     >
       <div className="uc-chart-toolbar">
         <span>{title}</span>
@@ -177,15 +178,16 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
           </button>
         </span>
       </div>
-      <div style={{ height: 260, width: "100%" }}>
+      <div className="uc-chart-body" style={{ flex: "1 1 auto", minHeight: 220, width: "100%" }}>
         {showChart ? (
           <ReactECharts
             key={view}
-            style={{ height: 260, width: "100%" }}
+            style={{ height: "100%", width: "100%" }}
             notMerge
             option={option}
             onChartReady={(c: EChartsType) => {
               chartRef.current = c;
+              c.resize();
             }}
           />
         ) : (

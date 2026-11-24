@@ -170,7 +170,13 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       {result ? (
         <div
           className="uc-panel-grow"
-          style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+          style={{
+            display: "flex",
+            flexDirection: "row",
+            flex: "1 1 auto",
+            minHeight: 0,
+            gap: 12,
+          }}
           data-testid="pretrade-result-layout"
         >
           <div
@@ -224,9 +230,16 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       ) : (
         <div
           className="uc-panel-grow"
-          style={{ display: "flex", flex: "1 1 auto", minHeight: 0, gap: 12 }}
+          style={{
+            display: "flex",
+            flexDirection: "row",
+            flex: "1 1 auto",
+            minHeight: 0,
+            gap: 12,
+            alignItems: "stretch",
+          }}
         >
-          <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto", flex: "0 0 280px" }}>
+          <div style={{ borderRight: "1px solid var(--grid)", overflow: "auto", flex: "0 0 380px" }}>
             <PretradeForm
               lang={lang}
               ticket={ticket}
@@ -242,13 +255,38 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
               minHeight: 260,
               display: "flex",
               flexDirection: "column",
-              gap: 8,
+              gap: 0,
             }}
+            data-testid="pretrade-idle-right"
           >
-            <div className="uc-chart-host" style={{ flex: "1 1 260px", minHeight: 260 }}>
-              {curve}
+            <div
+              style={{
+                flex: "0 0 auto",
+                padding: "6px 8px",
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+                borderBottom: "1px solid var(--grid)",
+                display: "flex",
+                gap: 16,
+                flexWrap: "wrap",
+              }}
+              data-testid="pretrade-idle-forecast"
+            >
+              <span>{t(lang, "blotter.forecast")}: —</span>
+              <span>IS: —</span>
+              <span>{t(lang, "pretrade.minutes")}: —</span>
             </div>
-            {surface}
+            <div
+              className="uc-chart-row"
+              style={{ flex: "1 1 auto", minHeight: 260, gap: 8 }}
+            >
+              <div className="uc-chart-host" style={{ flex: "1 1 50%", minHeight: 260 }}>
+                {curve}
+              </div>
+              <div style={{ flex: "1 1 50%", minHeight: 260, display: "flex", flexDirection: "column" }}>
+                {surface}
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -113,9 +113,9 @@ export function PretradeCostSurface({
 
   return (
     <div
-      className="uc-panel-section"
+      className="uc-chart-host uc-panel-section"
       data-testid="pretrade-cost-surface"
-      style={{ minHeight: 260 }}
+      style={{ flex: "1 0 220px", minHeight: 220 }}
     >
       <div className="uc-chart-toolbar">
         <span>{title}</span>
@@ -143,15 +143,16 @@ export function PretradeCostSurface({
           </button>
         </span>
       </div>
-      <div style={{ height: 260, width: "100%" }}>
+      <div className="uc-chart-body" style={{ flex: "1 1 auto", minHeight: 180, width: "100%" }}>
         {showChart ? (
           <ReactECharts
             key={view}
-            style={{ height: 260, width: "100%" }}
+            style={{ height: "100%", width: "100%" }}
             notMerge
             option={option}
             onChartReady={(c: EChartsType) => {
               chartRef.current = c;
+              c.resize();
             }}
           />
         ) : (

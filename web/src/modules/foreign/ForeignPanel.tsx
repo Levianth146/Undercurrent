@@ -281,6 +281,7 @@ export function ForeignPanel({
               overflow: "auto",
               minHeight: 0,
             }}
+            data-testid="foreign-alerts"
           >
             <strong>{t(lang, "foreign.alerts")}</strong>
             {alerts.length === 0 ? (

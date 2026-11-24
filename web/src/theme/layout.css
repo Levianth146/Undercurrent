@@ -509,15 +509,43 @@ body,
   margin-bottom: 6px;
 }
 
-.uc-dq-issues ul {
+.uc-dq-issues-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.uc-dq-issues-body > ul {
+  flex: 1 1 55%;
   margin: 0;
   padding-left: 18px;
   font-family: var(--font-ui);
   font-size: 12px;
+  min-width: 0;
 }
 
 .uc-dq-issues li {
   margin-bottom: 4px;
+}
+
+.uc-dq-by-type {
+  flex: 1 1 40%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-width: 120px;
+}
+
+.uc-dq-by-type th,
+.uc-dq-by-type td {
+  text-align: left;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--grid);
+}
+
+.uc-dq-by-type th.uc-num,
+.uc-dq-by-type td.uc-num {
+  text-align: right;
 }
 
 .uc-dq-tech-btn {

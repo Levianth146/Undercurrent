@@ -37,58 +37,36 @@ export function PretradeIdleContext({
   const asks = d?.book?.ask || [];
   const pos = d?.position;
 
+  const b1 = bids[0];
+  const a1 = asks[0];
   return (
     <div
       data-testid="pretrade-idle"
-      style={{ padding: 8, borderBottom: "1px solid var(--grid)", fontFamily: "var(--font-ui)" }}
+      className="uc-pretrade-idle-strip"
+      style={{
+        padding: "4px 8px",
+        borderBottom: "1px solid var(--grid)",
+        fontFamily: "var(--font-ui)",
+        fontSize: 12,
+        display: "flex",
+        gap: 14,
+        alignItems: "center",
+        flexWrap: "wrap",
+        flex: "0 0 auto",
+      }}
     >
-      <strong>{t(lang, "pretrade.idleTitle")}</strong>
-      <div style={{ display: "flex", gap: 16, marginTop: 6, flexWrap: "wrap" }}>
-        <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
-          <thead>
-            <tr>
-              <th style={{ textAlign: "left", paddingRight: 8 }}>{t(lang, "col.level")}</th>
-              <th style={{ textAlign: "right", paddingRight: 8 }}>Bid</th>
-              <th style={{ textAlign: "right", paddingRight: 8 }}>{t(lang, "col.qty")}</th>
-              <th style={{ textAlign: "right", paddingRight: 8 }}>Ask</th>
-              <th style={{ textAlign: "right" }}>{t(lang, "col.qty")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[0, 1, 2].map((i) => (
-              <tr key={i}>
-                <td style={{ fontFamily: "var(--font-mono)" }}>{i + 1}</td>
-                <td style={{ fontFamily: "var(--font-mono)", textAlign: "right", paddingRight: 8 }}>
-                  {formatPrice(bids[i]?.px, lang)}
-                </td>
-                <td style={{ fontFamily: "var(--font-mono)", textAlign: "right", paddingRight: 8 }}>
-                  {formatQty(bids[i]?.qty, lang)}
-                </td>
-                <td style={{ fontFamily: "var(--font-mono)", textAlign: "right", paddingRight: 8 }}>
-                  {formatPrice(asks[i]?.px, lang)}
-                </td>
-                <td style={{ fontFamily: "var(--font-mono)", textAlign: "right" }}>
-                  {formatQty(asks[i]?.qty, lang)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, lineHeight: 1.5 }}>
-          <div>
-            ADV20: {formatVnd(d?.adv20_vnd, lang)}
-          </div>
-          <div>
-            σ_d:{" "}
-            {d?.sigma_d != null ? Number(d.sigma_d).toFixed(4) : "—"}
-          </div>
-          <div>
-            {t(lang, "pretrade.position")}: {formatQty(pos?.qty, lang)} (
-            {t(lang, "portfolio.settled")} {formatQty(pos?.qty_settled, lang)} ·{" "}
-            {t(lang, "portfolio.unsettled")} {formatQty(pos?.unsettled_qty, lang)})
-          </div>
-        </div>
-      </div>
+      <strong style={{ fontSize: 12 }}>{t(lang, "pretrade.idleTitle")}</strong>
+      <span style={{ fontFamily: "var(--font-mono)" }}>
+        L1 {formatPrice(b1?.px, lang)}×{formatQty(b1?.qty, lang)} /{" "}
+        {formatPrice(a1?.px, lang)}×{formatQty(a1?.qty, lang)}
+      </span>
+      <span style={{ fontFamily: "var(--font-mono)" }}>ADV20 {formatVnd(d?.adv20_vnd, lang)}</span>
+      <span style={{ fontFamily: "var(--font-mono)" }}>
+        σ_d {d?.sigma_d != null ? Number(d.sigma_d).toFixed(4) : "—"}
+      </span>
+      <span style={{ fontFamily: "var(--font-mono)" }}>
+        {t(lang, "pretrade.position")} {formatQty(pos?.qty, lang)}
+      </span>
     </div>
   );
 }

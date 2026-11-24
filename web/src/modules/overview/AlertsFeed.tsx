@@ -19,7 +19,59 @@ export type AlertRow = {
   value?: number | string | null;
   threshold?: number | string | null;
   kind?: string;
+  explanation?: Record<string, unknown> | string | null;
 };
+
+/** One-line alert explain for Overview grid (e.g. "zA 37,02 > 4 · 4 bar liên tiếp"). */
+export function alertExplainLine(lang: Lang, row: AlertRow): string {
+  const raw = row.explanation;
+  const ex =
+    typeof raw === "string"
+      ? (() => {
+          try {
+            return JSON.parse(raw) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })()
+      : raw && typeof raw === "object"
+        ? raw
+        : null;
+  if (ex && typeof ex.z_a === "number") {
+    const z = Number(ex.z_a);
+    const h = typeof ex.h === "number" ? Number(ex.h) : null;
+    const thr = 4;
+    const zStr = Math.abs(z).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+      maximumFractionDigits: 2,
+    });
+    const cmp = z >= thr ? ">" : z <= -thr ? "<" : "·";
+    const bars =
+      h != null
+        ? lang === "en"
+          ? `${h} bars`
+          : `${h} bar liên tiếp`
+        : "";
+    const sign = z < 0 ? "−" : "";
+    return bars
+      ? `zA ${sign}${zStr} ${cmp} ${thr} · ${bars}`
+      : `zA ${sign}${zStr} ${cmp} ${thr}`;
+  }
+  if (ex && (ex.net_cancel != null || ex.qty != null)) {
+    const qty = Number(ex.net_cancel ?? ex.qty);
+    if (Number.isFinite(qty)) {
+      const q = qty.toLocaleString(lang === "en" ? "en-US" : "vi-VN");
+      return lang === "en" ? `pulled ${q} sh` : `kéo ${q} cp`;
+    }
+  }
+  if (row.value != null && row.threshold != null) {
+    const v = Number(row.value);
+    const th = Number(row.threshold);
+    if (Number.isFinite(v) && Number.isFinite(th)) {
+      return `${v.toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 })} > ${th}`;
+    }
+  }
+  return "—";
+}
 
 type RankRow = {
   symbol?: string;
@@ -146,9 +198,17 @@ export function AlertsFeed({
         headerName: t(lang, "col.type"),
         minWidth: 110,
         width: 130,
-        flex: 1,
+        flex: 0,
         valueGetter: (p) => p.data?.class || p.data?.alert_type || p.data?.kind,
         valueFormatter: (p) => alertTypeLabel(lang, p.value as string),
+      },
+      {
+        colId: "explain",
+        headerName: t(lang, "col.explain"),
+        minWidth: 160,
+        flex: 1,
+        valueGetter: (p) => (p.data ? alertExplainLine(lang, p.data) : "—"),
+        tooltipValueGetter: (p) => String(p.value ?? ""),
       },
       {
         field: "severity",

@@ -235,7 +235,7 @@ export function DqPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: chartGrid({ right: 16 }),
+      grid: chartGrid({ right: 16, bottom: 36 }),
       tooltip: monoTooltip(colors),
       legend: chartLegend(colors, [
         "p50",
@@ -291,7 +291,7 @@ export function DqPanel({
     return {
       backgroundColor: "transparent",
       animation: false,
-      grid: chartGrid(),
+      grid: chartGrid({ bottom: 28 }),
       tooltip: monoTooltip(colors),
       xAxis: {
         type: "category" as const,
@@ -391,20 +391,42 @@ export function DqPanel({
       <div className="uc-dq-top-row" data-uc-section="dq-issues-kpi">
         <div className="uc-dq-issues" data-testid="dq-issues">
           <strong className="uc-dq-block-title">{t(lang, "dq.issues")}</strong>
-          <ul>
-            {main.map((i) => {
-              const n = i.count ?? i.n ?? 0;
-              const code = i.issue_type || "—";
-              return (
-                <li key={code} title={code}>
-                  {dqIssueSentence(lang, code, n)}
-                </li>
-              );
-            })}
-            {main.length === 0 ? (
-              <li style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</li>
-            ) : null}
-          </ul>
+          <div className="uc-dq-issues-body">
+            <ul>
+              {main.map((i) => {
+                const n = i.count ?? i.n ?? 0;
+                const code = i.issue_type || "—";
+                return (
+                  <li key={code} title={code}>
+                    {dqIssueSentence(lang, code, n)}
+                  </li>
+                );
+              })}
+              {main.length === 0 ? (
+                <li style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</li>
+              ) : null}
+            </ul>
+            <table className="uc-dq-by-type" data-testid="dq-by-type">
+              <thead>
+                <tr>
+                  <th>{t(lang, "dq.byType")}</th>
+                  <th className="uc-num">{t(lang, "col.count")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...main, ...tech].map((i) => {
+                  const n = i.count ?? i.n ?? 0;
+                  const code = i.issue_type || "—";
+                  return (
+                    <tr key={`t-${code}`}>
+                      <td title={code}>{code}</td>
+                      <td className="uc-num">{n}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
           {tech.length ? (
             <div>
               <button

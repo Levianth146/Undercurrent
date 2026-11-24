@@ -58,6 +58,10 @@ export function OrderDetail({
   const lastCum = model.cum_qty_series[model.cum_qty_series.length - 1];
   const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
   const lastCumTs = lastCum?.[0] ?? null;
+  const fillsTitle = t(lang, "blotter.fillsTitle")
+    .replace("{title}", legendFill)
+    .replace("{n}", String(fills.length))
+    .replace("{qty}", formatQty(lastCumQty, lang));
 
   const colorFill = colors.accent;
   const colorCum = colors.up;
@@ -260,18 +264,12 @@ export function OrderDetail({
         <ChartFrame
           key={`fills-${model.cum_qty_series.length}-${lastCumQty}`}
           lang={lang}
-          title={legendFill}
+          title={fillsTitle}
           option={option}
           fill
           group="blotter-module"
           exportName="order-fills"
         />
-      </div>
-      <div
-        style={{ fontFamily: "var(--font-mono)", fontSize: 11, flex: "0 0 auto" }}
-        data-testid="order-cum-qty"
-      >
-        Σ qty {formatQty(lastCumQty, lang)}
       </div>
     </div>
   );
