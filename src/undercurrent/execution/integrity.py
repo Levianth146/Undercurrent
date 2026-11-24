@@ -15,7 +15,7 @@ from undercurrent.store import repositories as repos
 
 
 def active_engine_config_hash(*, repo_root: str | None = None) -> str:
-    """Same config_hash the engine uses (analytics.yaml + market_rules.yaml)."""
+    """Same config_hash the engine uses (analytics + market_rules without holidays)."""
     from pathlib import Path
 
     from undercurrent.engine.run_id import config_hash

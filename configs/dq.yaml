@@ -1,4 +1,5 @@
-# DQ thresholds — NOT part of engine config_hash (analytics.yaml + market_rules.yaml).
+# DQ / collector thresholds — NOT part of engine config_hash
+# (analytics.yaml + market_rules.yaml without holidays).
 # Changing these must not invalidate A/B/bars content hashes.
 #
 # STALE_REGRESS is a handled NEO quirk (~40–49k frames/day). INFO by default;
@@ -7,3 +8,6 @@
 stale_regress_warn_share: 0.10
 # MALFORMED frame count at/above this → DEGRADED flag (issue severity stays ERROR).
 malformed_warn_count: 1
+# Stale-stream watchdog (collector + health_cli). Silent on holidays / weekends / BREAK.
+# Reconnect after 2 × stream_stale_sec with no recv during ATO/CONT/ATC on a trading day.
+stream_stale_sec: 30

@@ -100,10 +100,12 @@ class BookParams:
     reprice_moved_frac: float = 0.50
     reprice_look_max_sec: float = 1.0
     reprice_max_ticks: int = 3
+    multi_pull_enabled: bool = False
     multi_pull_min_levels: int = 2
     multi_pull_max_sec: float = 1.0
     multi_pull_level_frac: float = 0.50
     multi_level_shift_frac: float = 0.10
+    qty_max_lookback_frames: int = 32
 
 
 def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
@@ -131,10 +133,12 @@ def book_params_from_cfg(book: dict[str, Any]) -> BookParams:
         reprice_moved_frac=float(book.get("reprice_moved_frac", 0.50)),
         reprice_look_max_sec=float(book.get("reprice_look_max_sec", 1.0)),
         reprice_max_ticks=int(book.get("reprice_max_ticks", 3)),
+        multi_pull_enabled=bool(book.get("multi_pull_enabled", False)),
         multi_pull_min_levels=int(book.get("multi_pull_min_levels", 2)),
         multi_pull_max_sec=float(book.get("multi_pull_max_sec", 1.0)),
         multi_pull_level_frac=float(book.get("multi_pull_level_frac", 0.50)),
         multi_level_shift_frac=float(book.get("multi_level_shift_frac", 0.10)),
+        qty_max_lookback_frames=int(book.get("qty_max_lookback_frames", 32)),
     )
 
 

@@ -39,12 +39,15 @@ book:                    # FORMULAS §B
   reprice_moved_frac: 0.50
   reprice_look_max_sec: 1.0
   reprice_max_ticks: 3
-  # FORMULAS §B8.4 MULTI_LEVEL_PULL — multi-level cancel cluster
+  # FORMULAS §B8.4 MULTI_LEVEL_PULL — experimental; off by default (NEO interleaved books)
+  multi_pull_enabled: false
   multi_pull_min_levels: 2
   multi_pull_max_sec: 1.0
   multi_pull_level_frac: 0.50
   # Suppress when Σ qty across counted levels changes by < frac (level-shift)
   multi_level_shift_frac: 0.10
+  # Cap wall/MULTI qty vs max displayed over this many accepted top-3 frames
+  qty_max_lookback_frames: 32
   trap_window_min: 5
   trap_min_pulls: 2
   trap_cancel_z: 3.0

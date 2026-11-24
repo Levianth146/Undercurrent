@@ -13,6 +13,7 @@ DqCode = Literal[
     "SUB_MISSING",
     "FUT_STREAM_MISSING",
     "GAP",
+    "STREAM_STALE",
     "RATE_LIMITED",
     "PEEK_FAIL",
     "AUTH_FAILED",

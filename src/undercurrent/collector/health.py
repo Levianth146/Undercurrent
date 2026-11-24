@@ -93,8 +93,15 @@ def evaluate_exit_code(
     cont: bool,
     stall_threshold_sec: int = 60,
     now: datetime | None = None,
+    phase: str | None = None,
+    stream_stale_sec: float | None = None,
 ) -> int:
-    """Return 0 healthy, 1 unhealthy per contracts/health.md."""
+    """Return 0 healthy, 1 unhealthy per contracts/health.md.
+
+    During ATO/CONT/ATC on a trading day, silence > ``stream_stale_sec`` is
+    STREAM_STALE (WARN): treat as unhealthy and report ``streaming=false``
+    semantics. Silent on BREAK / holiday / weekend.
+    """
     if snap is None:
         return 1
     if not snap.get("auth_ok"):
@@ -113,4 +120,63 @@ def evaluate_exit_code(
             return 1
         if not snap.get("streaming"):
             return 1
+        # stream_stale_sec watchdog (dq.yaml — not engine config_hash)
+        from undercurrent.collector.stream_stale import (
+            load_stream_stale_sec,
+            stream_stale,
+        )
+
+        stale_sec = (
+            float(stream_stale_sec)
+            if stream_stale_sec is not None
+            else load_stream_stale_sec()
+        )
+        ph = phase or snap.get("phase")
+        if stream_stale(
+            now=ref,
+            last_recv_ts=last_ts,
+            phase=str(ph) if ph else "CONT_AM",
+            stream_stale_sec=stale_sec,
+        ):
+            return 1
     return 0
+
+
+def annotate_stream_stale(
+    snap: dict[str, Any],
+    *,
+    now: datetime,
+    phase: str | None = None,
+    stream_stale_sec: float | None = None,
+) -> dict[str, Any]:
+    """Copy snap; if STREAM_STALE, force streaming=false and append code."""
+    from undercurrent.collector.stream_stale import (
+        load_stream_stale_sec,
+        stream_stale,
+    )
+
+    out = dict(snap)
+    last = out.get("last_recv_ts")
+    last_ts = None
+    if isinstance(last, str) and last:
+        last_ts = datetime.fromisoformat(last)
+    elif isinstance(last, datetime):
+        last_ts = last
+    stale_sec = (
+        float(stream_stale_sec)
+        if stream_stale_sec is not None
+        else load_stream_stale_sec()
+    )
+    ph = phase or out.get("phase")
+    if stream_stale(
+        now=now,
+        last_recv_ts=last_ts,
+        phase=str(ph) if ph else None,
+        stream_stale_sec=stale_sec,
+    ):
+        out["streaming"] = False
+        codes = list(out.get("last_dq_codes") or [])
+        if "STREAM_STALE" not in codes:
+            codes.append("STREAM_STALE")
+        out["last_dq_codes"] = codes
+    return out

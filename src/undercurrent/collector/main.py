@@ -541,9 +541,46 @@ class CollectorApp:
             await asyncio.sleep(self._token_watch_poll_sec)
 
     async def _health_ticker(self) -> None:
-        """Publish health every 1s so stall detection works when the stream is silent."""
+        """Publish health every 1s so stall detection works when the stream is silent.
+
+        Force reconnect after 2 × stream_stale_sec with no recv during ATO/CONT/ATC
+        on a trading day (configs/dq.yaml; silent on BREAK/holiday).
+        """
+        from undercurrent.collector.stream_stale import (
+            load_stream_stale_sec,
+            stream_stale,
+        )
+        from undercurrent.market_rules.rules import session_phase_at
+
+        stale_sec = load_stream_stale_sec()
         while self.streaming and not self._stop:
             self._publish_health()
+            now = now_hcm()
+            try:
+                phase = session_phase_at("HOSE", now)
+            except Exception:  # noqa: BLE001
+                phase = None
+            if stream_stale(
+                now=now,
+                last_recv_ts=self.last_recv,
+                phase=phase,
+                stream_stale_sec=2.0 * stale_sec,
+            ):
+                self.dq.emit(
+                    DqIssue(
+                        code="STREAM_STALE",
+                        ts=now,
+                        session_date=session_date_of(now),
+                        severity="warn",
+                        detail={
+                            "stream_stale_sec": stale_sec,
+                            "force_reconnect_after_sec": 2.0 * stale_sec,
+                            "phase": phase,
+                        },
+                    )
+                )
+                self.streaming = False
+                return
             await asyncio.sleep(1.0)
 
     async def _deadline_watch(

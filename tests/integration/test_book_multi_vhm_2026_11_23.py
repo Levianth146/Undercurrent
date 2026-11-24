@@ -35,6 +35,7 @@ def test_vhm_multi_level_pull_and_l1_no_pull() -> None:
     assert FIXTURE.is_file()
     rows = json.loads(FIXTURE.read_text(encoding="utf-8"))
     analytics = _load_analytics()
+    analytics.setdefault("book", {})["multi_pull_enabled"] = True
     level_bl = [5_000.0] * 270 + [80_000.0] * 30
     mod = BookIntegrityModule(
         session_date=date(2026, 11, 23),

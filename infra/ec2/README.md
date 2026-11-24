@@ -8,3 +8,16 @@
 - `make health` / `make health -- --cont` during CONT.
 - Bronze under `BRONZE_DIR`; sync off-box nightly (rsync/S3) — packaging only.
 - SSI history is **not** F001 (`013-ssi-history-backfill`).
+
+## Deploy with next F001 (market_rules + stream_stale)
+
+Ship together on the next collector deploy:
+
+1. `configs/market_rules.yaml` — includes `2026-11-24` (Ngày Văn hóa Việt Nam).
+   Engine `config_hash` **omits** the holidays list; adding a holiday does not
+   invalidate past sessions. Cycle prints `SKIPPED_NON_TRADING` for holidays;
+   health must not report GAP/STREAM_STALE on holidays/BREAK.
+2. `configs/dq.yaml` — `stream_stale_sec` (default 30). Not part of the engine
+   config hash. `health_cli` reports `streaming=false` + `STREAM_STALE` when
+   phase ∈ {ATO, CONT, ATC} on a trading day and `now − last_recv_ts > stream_stale_sec`.
+   Collector forces reconnect after `2 × stream_stale_sec`.

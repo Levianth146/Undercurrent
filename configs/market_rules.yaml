@@ -31,6 +31,8 @@ holidays:
   - "2026-08-31"
   - "2026-09-01"
   - "2026-09-02"
+  # Ngày Văn hóa Việt Nam — NQ 28/2026/QH16; single day, no swap
+  - "2026-11-24"
 # Historical listing board when securities-info is current-only (until inclusive)
 exchange_history:
   MCH:

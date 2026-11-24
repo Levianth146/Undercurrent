@@ -243,6 +243,9 @@ def engine_fingerprint(
     portfolio_id: int | None = None,
     equity_symbols: list[str] | None = None,
 ) -> str:
+    from undercurrent.engine.run_id import phase_tables_hash_bytes
+    from undercurrent.market_rules import is_trading_day
+
     chash = config_hash(analytics_path, market_rules_path)
     silver_fp = silver_fingerprint(conn, session_date)
     ledger_fp = ledger_state_hash(conn, session_date=session_date, portfolio_id=portfolio_id)
@@ -251,6 +254,9 @@ def engine_fingerprint(
     adv_fp = adv_sigma_window_hash(conn, session_date=session_date, symbols=syms)
     # bronze hash still matters for accepted-cache key / silver rebuild path
     bronze = bronze_file_hashes(bronze_root, session_date.isoformat(), provider="NEO")
+    # Holidays are excluded from config_hash; pin the calendar bit + phase tables
+    # for this session_date so adding an unrelated future holiday does not dirty D.
+    phase_fp = "sha256:" + _sha256_hex(phase_tables_hash_bytes(market_rules_path))
     payload: dict[str, Any] = {
         "silver": silver_fp,
         "config_hash": chash,
@@ -259,6 +265,8 @@ def engine_fingerprint(
         "adv_sigma_window_hash": adv_fp,
         "bronze_neo": bronze,
         "decoder_schema_version": DECODER_SCHEMA_VERSION,
+        "is_trading_day": bool(is_trading_day(session_date)),
+        "phase_tables_hash": phase_fp,
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return "sha256:" + _sha256_hex(raw)

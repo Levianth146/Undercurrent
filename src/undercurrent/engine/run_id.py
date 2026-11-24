@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 from pathlib import Path
+from typing import Any
 
 
 def git_sha(*, repo_root: Path | None = None) -> str:
@@ -22,11 +23,52 @@ def git_sha(*, repo_root: Path | None = None) -> str:
         return "UNKNOWN"
 
 
+def _is_market_rules_path(path: Path) -> bool:
+    name = path.name.lower()
+    return name == "market_rules.yaml" or name.endswith("_market_rules.yaml")
+
+
+def market_rules_hash_bytes(path: Path) -> bytes:
+    """Canonical market_rules bytes for engine config_hash — holidays omitted.
+
+    Holidays change yearly and must not invalidate historical session hashes.
+    Per-day fingerprints carry ``is_trading_day(D)`` instead (FORMULAS LIMITATIONS).
+    """
+    import yaml
+
+    data: Any = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if isinstance(data, dict):
+        data = {k: v for k, v in data.items() if k != "holidays"}
+    return yaml.dump(data, sort_keys=True, default_flow_style=False).encode("utf-8")
+
+
+def phase_tables_hash_bytes(path: Path) -> bytes:
+    """Hash of session phase tables used for a day (excludes holidays)."""
+    import yaml
+
+    data: Any = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        return b""
+    subset = {
+        k: data[k]
+        for k in ("sessions", "continuous_phases", "timezone")
+        if k in data
+    }
+    return yaml.dump(subset, sort_keys=True, default_flow_style=False).encode("utf-8")
+
+
 def config_hash(*paths: Path) -> str:
-    """sha256 of concatenated config file bytes (analytics + market_rules)."""
+    """sha256 of analytics + market_rules WITHOUT the holidays list.
+
+    See ``market_rules_hash_bytes`` / FORMULAS LIMITATIONS — holidays belong in
+    the per-day fingerprint via ``is_trading_day(D)``, not the engine config id.
+    """
     h = hashlib.sha256()
     for p in paths:
-        h.update(p.read_bytes())
+        if _is_market_rules_path(p):
+            h.update(market_rules_hash_bytes(p))
+        else:
+            h.update(p.read_bytes())
     return h.hexdigest()
 
 

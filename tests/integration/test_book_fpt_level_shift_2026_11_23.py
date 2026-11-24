@@ -35,6 +35,7 @@ def test_fpt_level_shift_no_multi_pull() -> None:
     assert FIXTURE.is_file()
     rows = json.loads(FIXTURE.read_text(encoding="utf-8"))
     analytics = _load_analytics()
+    analytics.setdefault("book", {})["multi_pull_enabled"] = True
     # Cold-start wall threshold low enough that Σ GrossDrop would otherwise fire
     level_bl = [1_000.0] * 270 + [20_000.0] * 30
     mod = BookIntegrityModule(

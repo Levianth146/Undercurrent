@@ -42,10 +42,12 @@ def _params(**over: object) -> BookParams:
         reprice_moved_frac=0.50,
         reprice_look_max_sec=1.0,
         reprice_max_ticks=3,
+        multi_pull_enabled=True,
         multi_pull_min_levels=2,
         multi_pull_max_sec=1.0,
         multi_pull_level_frac=0.50,
         multi_level_shift_frac=0.10,
+        qty_max_lookback_frames=32,
     )
     base.update(over)
     return BookParams(**base)  # type: ignore[arg-type]

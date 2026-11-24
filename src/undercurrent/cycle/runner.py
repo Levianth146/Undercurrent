@@ -34,21 +34,20 @@ def _daterange(start: date, end: date) -> list[date]:
 def _trading_dates(
     start: date, end: date, *, bronze_root: Path
 ) -> tuple[list[date], list[date]]:
-    """Split [start, end] into trading days vs non-trading with bronze present.
+    """Split [start, end] into trading days vs non-trading dates in range.
 
-    Non-trading dates (weekends/holidays) are never staged; bronze-only noise
-    (e.g. collector test drop on Saturday) is reported once as SKIPPED_NON_TRADING.
+    Non-trading dates (weekends/holidays) are never staged. Always listed as
+    SKIPPED_NON_TRADING (including holidays with no bronze — e.g. 2026-11-24).
     """
     from undercurrent.market_rules import is_trading_day
 
+    del bronze_root  # reserved for callers; skip list is calendar-based
     trading: list[date] = []
     skipped: list[date] = []
     for d in _daterange(start, end):
         if is_trading_day(d):
             trading.append(d)
-            continue
-        bronze_day = bronze_root / d.isoformat()
-        if bronze_day.is_dir():
+        else:
             skipped.append(d)
     return trading, skipped
 
