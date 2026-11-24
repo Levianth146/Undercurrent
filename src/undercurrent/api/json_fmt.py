@@ -71,6 +71,11 @@ _TS_KEYS = frozenset(
         "data_ts",
     }
 )
+# NEO KRX futures codes → display labels (PLAN / NEO_FIELDS)
+_FUTURES_DISPLAY = {
+    "41I1GB000": "VN30F1M",
+    "41I1GC000": "VN30F2M",
+}
 
 
 def as_hcm_iso(ts: datetime | str | None) -> str | None:
@@ -128,6 +133,8 @@ def normalize_tree(obj: Any, *, key: str | None = None) -> Any:
         return fmt_pct(float(obj))
     if key in _BPS_KEYS or key.endswith("_bps"):
         return fmt_bps(float(obj))
+    if key == "symbol" and isinstance(obj, str):
+        return _FUTURES_DISPLAY.get(obj.upper(), obj)
     if isinstance(obj, datetime):
         return as_hcm_iso(obj)
     if isinstance(obj, date) and not isinstance(obj, datetime):

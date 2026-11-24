@@ -61,8 +61,49 @@ function fmtPricePct(rRun: number, lang: Lang): string {
   return pct > 0 ? `+${s}%` : `−${s}%`;
 }
 
+/** Classification alert types (CUSUM S± vs h). */
+function isClassificationAlert(cls: string): boolean {
+  const u = cls.toUpperCase();
+  return (
+    u.includes("ACCUMULATION") ||
+    u.includes("DISTRIBUTION") ||
+    u.includes("STEALTH") ||
+    u.includes("AGGRESSIVE")
+  );
+}
+
+/**
+ * FORMULAS §A10 UI — signal / threshold multiple for display severity.
+ * Classification: max(S⁺, S⁻) / h; spike / other: |zA| / threshold (default 4).
+ */
+export function displayMultiple(row: AlertRow): number | null {
+  const ex = parseExplanation(row);
+  const cls = String(row.class || row.alert_type || row.kind || "");
+  const h =
+    ex && typeof ex.h === "number" && ex.h > 0
+      ? Number(ex.h)
+      : row.threshold != null && Number(row.threshold) > 0
+        ? Number(row.threshold)
+        : 4;
+  if (isClassificationAlert(cls) && ex) {
+    const sp = typeof ex.s_pos === "number" ? Number(ex.s_pos) : 0;
+    const sn = typeof ex.s_neg === "number" ? Number(ex.s_neg) : 0;
+    const s = Math.max(Math.abs(sp), Math.abs(sn));
+    if (s > 0 && h > 0) return s / h;
+  }
+  const z =
+    ex && typeof ex.z_a === "number"
+      ? Number(ex.z_a)
+      : row.value != null
+        ? Number(row.value)
+        : null;
+  if (z == null || !Number.isFinite(z) || !(h > 0)) return null;
+  return Math.abs(z) / h;
+}
+
 /**
  * Natural sentence — money/price, not bare z.
+ * Amount = ΣΔNFV over alert window; multiple = |zA| vs robust baseline scale (§A3).
  * "<Mã>: khối ngoại <mua/bán> ròng <X tỷ> trong <N phút>, gấp ~<k> lần bình thường; giá <…>"
  */
 export function alertExplainLine(lang: Lang, row: AlertRow): string {
@@ -71,25 +112,19 @@ export function alertExplainLine(lang: Lang, row: AlertRow): string {
   const ex = parseExplanation(row);
   const sym = row.symbol || "?";
 
-  const z =
+  const zA =
     ex && typeof ex.z_a === "number"
       ? Number(ex.z_a)
-      : row.value != null && Number.isFinite(Number(row.value))
-        ? Number(row.value)
-        : null;
-  const thrRaw =
-    ex && typeof ex.h === "number"
-      ? Number(ex.h)
-      : row.threshold != null && Number.isFinite(Number(row.threshold))
-        ? Number(row.threshold)
-        : 4;
-  const thr = thrRaw > 0 ? thrRaw : 4;
+      : null;
+  // Amount: window ΣΔNFV (preferred) else last-bar ΔNFV
   const dnfv =
-    ex && typeof ex.dnfv_vnd === "number"
-      ? Number(ex.dnfv_vnd)
-      : ex && typeof ex.delta_nfv === "number"
-        ? Number(ex.delta_nfv)
-        : null;
+    ex && typeof ex.window_dnfv_vnd === "number"
+      ? Number(ex.window_dnfv_vnd)
+      : ex && typeof ex.dnfv_vnd === "number"
+        ? Number(ex.dnfv_vnd)
+        : ex && typeof ex.delta_nfv === "number"
+          ? Number(ex.delta_nfv)
+          : null;
   const rRun = ex && typeof ex.r_run === "number" ? Number(ex.r_run) : 0;
   const direction = String(ex?.direction || "").toUpperCase();
   const nMin =
@@ -99,13 +134,14 @@ export function alertExplainLine(lang: Lang, row: AlertRow): string {
         ? Number(ex.n_bars)
         : null;
 
-  if (z != null && Number.isFinite(z)) {
+  // Multiple vs robust baseline scale used by zA (§A3): |zA| itself
+  if (zA != null && Number.isFinite(zA)) {
     const sell =
       direction === "SELL" ||
       cls.includes("DISTRIBUTION") ||
       (dnfv != null && dnfv < 0) ||
-      z < 0;
-    const k = thr > 0 ? Math.abs(z) / thr : Math.abs(z);
+      zA < 0;
+    const k = Math.abs(zA);
     const kStr = k.toLocaleString(loc, { maximumFractionDigits: 1 });
     const money = dnfv != null ? fmtTy(Math.abs(dnfv), lang) : null;
     const price = fmtPricePct(rRun, lang);
@@ -142,21 +178,9 @@ export function alertExplainLine(lang: Lang, row: AlertRow): string {
 
 /** Apply §A10 UI severity cut-offs onto a row (display only). */
 export function withDisplaySeverity(row: AlertRow): AlertRow {
-  const ex = parseExplanation(row);
-  const z =
-    ex && typeof ex.z_a === "number"
-      ? Number(ex.z_a)
-      : row.value != null
-        ? Number(row.value)
-        : null;
-  const thr =
-    ex && typeof ex.h === "number"
-      ? Number(ex.h)
-      : row.threshold != null
-        ? Number(row.threshold)
-        : 4;
-  if (z == null || !Number.isFinite(z) || !(thr > 0)) return row;
-  return { ...row, severity: severityFromMultiple(Math.abs(z) / thr) };
+  const m = displayMultiple(row);
+  if (m == null || !Number.isFinite(m)) return row;
+  return { ...row, severity: severityFromMultiple(m) };
 }
 
 type RankRow = {

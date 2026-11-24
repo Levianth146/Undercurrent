@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   alertExplainLine,
   buildOverviewAlerts,
+  displayMultiple,
   rankingFromForeignData,
   severityFromMultiple,
+  withDisplaySeverity,
 } from "./AlertsFeed";
 
 /** Fixture shaped like GET /v1/foreign/{date}?at= — data is a ranking list. */
@@ -74,6 +76,7 @@ describe("alertExplainLine + severityFromMultiple (FORMULAS §A10 UI)", () => {
         z_a: -30.71,
         h: 4,
         dnfv_vnd: -2.4e9,
+        window_dnfv_vnd: -2.4e9,
         r_run: 0,
         window_min: 12,
         direction: "SELL",
@@ -87,6 +90,35 @@ describe("alertExplainLine + severityFromMultiple (FORMULAS §A10 UI)", () => {
     expect(line).toMatch(/đứng yên/);
     expect(line).not.toMatch(/zA/);
     expect(line).not.toMatch(/30[,.]71\s*>\s*4/);
+  });
+
+  it("amount = window ΔNFV; multiple = |zA| vs baseline scale; severity = S/h", () => {
+    const row = {
+      symbol: "MSN",
+      class: "STEALTH_ACCUMULATION",
+      value: 0.4, // dominant S (must NOT drive the sentence multiple)
+      threshold: 4,
+      severity: "INFO",
+      explanation: {
+        z_a: 29.6,
+        h: 4,
+        s_pos: 12.5,
+        s_neg: 0,
+        dnfv_vnd: 3e7, // last bar
+        window_dnfv_vnd: 1.85e9, // Σ over window
+        window_min: 8,
+        direction: "BUY",
+        r_run: 0,
+      },
+    };
+    const line = alertExplainLine("vi", row);
+    expect(line).toMatch(/1[,.]85\s*tỷ/);
+    expect(line).toMatch(/gấp ~29[,.]6/);
+    expect(line).not.toMatch(/0[,.]03\s*tỷ/);
+    expect(line).not.toMatch(/gấp ~0[,.]1/);
+    // Classification severity from max(S+,S−)/h = 12.5/4 = 3.125 → WARN
+    expect(displayMultiple(row)).toBeCloseTo(12.5 / 4, 5);
+    expect(withDisplaySeverity(row).severity).toBe("WARN");
   });
 
   it("english Diễn giải mirrors money/price form", () => {

@@ -4,13 +4,10 @@ import type { ColDef } from "ag-grid-community";
 import { t } from "../../i18n";
 import { gridLocaleText, reasonLabel, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
-import { formatBps } from "../../format/bps";
 import { formatMeasured, formatThreshold } from "../../format/checkValue";
 import { formatPct } from "../../format/pct";
 import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
-import { formatVnd } from "../../format/vnd";
-import { MetricTip } from "../../components/MetricTip";
 import { canSimSubmit } from "./submitGate";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
@@ -55,13 +52,6 @@ export function PretradeResults({
   section?: "all" | "left" | "right";
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
-  // API pct_vis is a fraction (0–1); display ×100
-  const qVisPct =
-    result.pct_vis != null
-      ? Number(result.pct_vis) * (Math.abs(Number(result.pct_vis)) <= 1.5 ? 100 : 1)
-      : result.Q && result.Q > 0 && result.Q_vis != null
-        ? (100 * result.Q_vis) / result.Q
-        : null;
 
   let cum = 0;
   const walkRows = (result.walk_levels || []).map((lv) => {
@@ -175,22 +165,6 @@ export function PretradeResults({
     <div style={{ padding: 8, flex: 1, overflow: "auto" }} data-testid={testId}>
       {showLeft ? (
         <>
-          <div style={{ marginBottom: 8 }}>
-            <strong>{t(lang, "pretrade.summary")}</strong>
-            <MetricTip lang={lang} tipKey="tip.impact" />
-            <div style={{ fontFamily: "var(--font-mono)", marginTop: 4 }}>
-              {severityLabel(lang, result.overall)} · Q {formatQty(result.Q, lang)} · Q_vis{" "}
-              {formatQty(result.Q_vis, lang)}
-              {qVisPct != null
-                ? ` ${formatPct(qVisPct, lang, { asFraction: false, digits: 2 })}`
-                : ""}{" "}
-              · {t(lang, "pretrade.impact")} [{formatBps(result.impact_bps?.[0])},{" "}
-              {formatBps(result.impact_bps?.[1])}] · {t(lang, "pretrade.cost")}{" "}
-              {formatVnd(result.cost_vnd?.[0], lang)}–{formatVnd(result.cost_vnd?.[1], lang)} ·{" "}
-              {t(lang, "pretrade.minutes")} {result.minutes ?? "—"} · {t(lang, "pretrade.days")}{" "}
-              {result.days != null ? Number(result.days).toFixed(2) : "—"}
-            </div>
-          </div>
           <strong>{t(lang, "pretrade.walk")}</strong>
           <div
             className="ag-theme-uc"

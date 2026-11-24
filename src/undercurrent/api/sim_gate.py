@@ -144,8 +144,12 @@ def apply_live_portfolio_gate(
     )
     kept = [c for c in result.checks if c.name not in _PORTFOLIO_NAMES]
     merged = live + kept
-    # Preserve relative order: portfolio first (as F006), then impact/other
+    # Portfolio first (as F006), then impact/other. Never demote pretrade overall
+    # when live portfolio checks are cleaner than the impact/liquidity gate.
     overall = cast(Severity, _worst(merged))
+    orig = str(result.overall or "PASS")
+    if _SEV_RANK.get(orig, 0) > _SEV_RANK.get(overall, 0):
+        overall = cast(Severity, orig)
     if any(c.severity == "REJECT" and c.name in _PORTFOLIO_NAMES for c in live):
         if _SEV_RANK[overall] < _SEV_RANK["REJECT"]:
             overall = "REJECT"

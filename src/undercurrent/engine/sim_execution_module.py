@@ -210,7 +210,11 @@ class SimExecutionModule:
             self._sync_new_fills(o)
 
     def _forecast_from_order(self, order: SimOrderState) -> tuple[float, float]:
-        return (0.0, 0.0)
+        """FORMULAS §S3 — TCA forecast band = pretrade impact_bps [κ=0.5, κ=1.0]."""
+        band = order.forecast_impact_bps
+        if band is None:
+            return (0.0, 0.0)
+        return (float(band[0]), float(band[1]))
 
     def _write_tca(
         self, order: SimOrderState, *, status: Literal["FILLED", "PARTIAL_EOD"]

@@ -557,10 +557,10 @@ def pretrade_quick_read(result: Mapping[str, Any]) -> dict[str, str]:
     ]
 
     conclusion_vi = (
-        f"**Lệnh chiếm {_mono(pct_disp)}% sổ hiển thị; cổng tổng thể {_mono(overall)}.**"
+        f"**Lệnh chiếm {pct_disp}% sổ hiển thị; cổng tổng thể {overall}.**"
     )
     conclusion_en = (
-        f"**Order is {_mono(pct_disp_en)}% of visible book; overall gate {_mono(overall)}.**"
+        f"**Order is {pct_disp_en}% of visible book; overall gate {overall}.**"
     )
 
     time_vi = (

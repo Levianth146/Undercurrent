@@ -103,16 +103,76 @@ def get_batch_eval(run_id: str) -> dict[str, Any]:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to read batch-eval artifact",
         ) from exc
+    raw_buckets = (
+        payload.get("buckets")
+        or payload.get("tables")
+        or payload.get("primary")
+        or []
+    )
+    if not isinstance(raw_buckets, list):
+        raw_buckets = []
+    # Primary table repeats each ADV bucket × gate_overall (ALL/PASS/WARN/REJECT).
+    # Surface the ALL slice only — one row per bucket.
+    buckets = [
+        b
+        for b in raw_buckets
+        if isinstance(b, dict)
+        and str(b.get("gate_overall") or "ALL").upper() == "ALL"
+    ]
+    if not buckets:
+        buckets = [b for b in raw_buckets if isinstance(b, dict)]
+
+    def _wavg(key: str) -> float | None:
+        num = 0.0
+        den = 0.0
+        for b in buckets:
+            n = b.get("n")
+            v = b.get(key)
+            if n is None or v is None:
+                continue
+            try:
+                nn = float(n)
+                vv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if nn <= 0:
+                continue
+            num += vv * nn
+            den += nn
+        return (num / den) if den > 0 else None
+
+    bias = payload.get("bias") or payload.get("open_loop_bias")
+    if bias is None:
+        bias = _wavg("bias")
+    coverage = payload.get("coverage")
+    if coverage is None:
+        coverage = _wavg("coverage")
+    refused = payload.get("refused_share") or payload.get("refused_share_pct")
+    if refused is None:
+        # Artifact stores percent 0–100; UI shows fraction-friendly 2 dp.
+        r_pct = _wavg("mean_refused_cancel_share_pct")
+        refused = (r_pct / 100.0) if r_pct is not None else None
+
     data = {
-        "buckets": (
-            payload.get("buckets")
-            or payload.get("tables")
-            or payload.get("primary")
-            or payload
-        ),
-        "bias": payload.get("bias") or payload.get("open_loop_bias"),
-        "coverage": payload.get("coverage"),
-        "refused_share": payload.get("refused_share") or payload.get("refused_share_pct"),
+        "buckets": [
+            {
+                "name": b.get("bucket") or b.get("name"),
+                "bucket": b.get("bucket") or b.get("name"),
+                "n": b.get("n"),
+                "bias_bps": b.get("bias"),
+                "bias": b.get("bias"),
+                "coverage": b.get("coverage"),
+                "refused_share": (
+                    (float(b["mean_refused_cancel_share_pct"]) / 100.0)
+                    if b.get("mean_refused_cancel_share_pct") is not None
+                    else None
+                ),
+            }
+            for b in buckets
+        ],
+        "bias": bias,
+        "coverage": coverage,
+        "refused_share": refused,
         "dates": payload.get("dates"),
         "seed": payload.get("seed"),
         "n": payload.get("n"),

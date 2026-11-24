@@ -44,6 +44,10 @@ def book_day(
     at: Annotated[str, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")],
     config_hash: str | None = None,
     whole_day: Annotated[bool, Query()] = False,
+    kinds: Annotated[
+        str | None,
+        Query(description="Comma-separated event kinds, e.g. PULL,REPRICE"),
+    ] = None,
 ) -> dict[str, Any]:
     if not _AT_RE.match(at):
         raise HTTPException(status_code=422, detail="at must be HH:MM")
@@ -52,10 +56,22 @@ def book_day(
     except DuplicateRunsError as exc:
         raise_duplicate_http(exc)
         raise
+    kind_set = {
+        k.strip().upper()
+        for k in (kinds or "PULL,REPRICE").split(",")
+        if k.strip()
+    }
     if resolved.quality == "NO_DATA":
         from undercurrent.api.quick_read import book_quick_read
 
-        empty = {"at": at, "ranking": [], "events": [], "STALE_BOOK_totals": 0}
+        empty = {
+            "at": at,
+            "ranking": [],
+            "events": [],
+            "day_pulls": [],
+            "events_from": "slot",
+            "STALE_BOOK_totals": 0,
+        }
         empty["quick_read"] = book_quick_read(empty, quality="NO_DATA")
         return wrap(
             empty,
@@ -73,6 +89,7 @@ def book_day(
         run_id=resolved.run_id,
         at=at,
         whole_day=whole_day,
+        kinds=kind_set or None,
     )
     from undercurrent.api.quick_read import book_quick_read
 

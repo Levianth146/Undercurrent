@@ -28,6 +28,24 @@ ACADEMIC_DISCLAIMER_VI = "Công cụ phân tích học thuật, không phải kh
 _SEV_RANK = {"INFO": 0, "WARN": 1, "HIGH": 2}
 
 
+def _start_window(explanation: AlertExplanation) -> AlertExplanation:
+    """Seed window ΣΔNFV / minutes on alert insert/reopen."""
+    bar = float(explanation.dnfv_vnd or 0.0)
+    return explanation.model_copy(update={"window_dnfv_vnd": bar, "window_min": 1})
+
+
+def _accumulate_window(
+    prev: AlertExplanation | TrapExplanation, explanation: AlertExplanation
+) -> AlertExplanation:
+    """Add this bar's ΔNFV into the open alert window totals."""
+    if not isinstance(prev, AlertExplanation):
+        return _start_window(explanation)
+    bar = float(explanation.dnfv_vnd or 0.0)
+    w = float(prev.window_dnfv_vnd if prev.window_dnfv_vnd is not None else 0.0) + bar
+    n = int(prev.window_min or 0) + 1
+    return explanation.model_copy(update={"window_dnfv_vnd": w, "window_min": n})
+
+
 class FuturesContext(BaseModel):
     symbol: str | None = None
     net_contracts: float | None = None
@@ -58,6 +76,9 @@ class AlertExplanation(BaseModel):
     warmup: list[str] = Field(default_factory=list)
     suppress_reason: str | None = None
     direction: Direction | None = None
+    # Σ ΔNFV over the open alert window (FORMULAS §A10 UI amount)
+    window_dnfv_vnd: float | None = None
+    window_min: int | None = None
 
 
 class TrapExplanation(BaseModel):
@@ -253,7 +274,7 @@ class AlertLifecycle:
                 alert_type=class_cls,
                 ts=ts,
                 severity=severity,
-                explanation=explanation,
+                explanation=_start_window(explanation),
                 parent_alert_id=active.alert_id,
                 direction=direction,
             )
@@ -263,8 +284,8 @@ class AlertLifecycle:
             return events
 
         if active is not None and class_cls == active.alert_type:
-            # refresh explanation on the open object (same row)
-            active.explanation = explanation
+            # refresh explanation on the open object (same row); accumulate window ΔNFV
+            active.explanation = _accumulate_window(active.explanation, explanation)
             active.severity = severity
             return events
 
@@ -282,7 +303,7 @@ class AlertLifecycle:
             and self._in_cooldown(prev.ts, ts)
         ):
             prev.ended_at = None
-            prev.explanation = explanation
+            prev.explanation = _start_window(explanation)
             prev.severity = severity
             prev.direction = direction
             events.append(AlertEvent("reopen", prev))
@@ -296,7 +317,7 @@ class AlertLifecycle:
             alert_type=class_cls,
             ts=ts,
             severity=severity,
-            explanation=explanation,
+            explanation=_start_window(explanation),
             direction=direction,
         )
         self.by_type[class_cls] = alert

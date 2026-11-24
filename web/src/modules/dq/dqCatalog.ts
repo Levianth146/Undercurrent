@@ -15,6 +15,14 @@ const VI: Record<string, (n: number) => string> = {
   AUCTION_CARRYOVER: (n) => `Carry-over từ phiên đấu giá — ${n}`,
   PIPELINE_STATS: (n) => `Thống kê pipeline — ${n}`,
   UNSUPPORTED_TOPIC: (n) => `Topic không hỗ trợ — ${n}`,
+  STALE_BOOK: (n) => `Sổ lệnh cũ (STALE_BOOK) — ${n}`,
+  NO_TRADE: (n) => `Không có khớp lệnh trong bar — ${n}`,
+  PARTIAL: (n) => `Bar thiếu dữ liệu (PARTIAL) — ${n}`,
+  NO_DATA: (n) => `Thiếu dữ liệu — ${n}`,
+  CLOCK_SKEW: (n) => `Lệch đồng hồ — ${n}`,
+  BAD_TICK: (n) => `Tick giá không hợp lệ — ${n}`,
+  CROSS_BOOK: (n) => `Sổ lệnh chéo giá — ${n}`,
+  SIM_LEDGER: (n) => `Ledger mô phỏng — ${n}`,
 };
 
 const EN: Record<string, (n: number) => string> = {
@@ -29,6 +37,14 @@ const EN: Record<string, (n: number) => string> = {
   AUCTION_CARRYOVER: (n) => `Auction carry-over — ${n}`,
   PIPELINE_STATS: (n) => `Pipeline stats — ${n}`,
   UNSUPPORTED_TOPIC: (n) => `Unsupported topic — ${n}`,
+  STALE_BOOK: (n) => `Stale book — ${n}`,
+  NO_TRADE: (n) => `No-trade bars — ${n}`,
+  PARTIAL: (n) => `Partial bars — ${n}`,
+  NO_DATA: (n) => `Missing data — ${n}`,
+  CLOCK_SKEW: (n) => `Clock skew — ${n}`,
+  BAD_TICK: (n) => `Bad ticks — ${n}`,
+  CROSS_BOOK: (n) => `Crossed book — ${n}`,
+  SIM_LEDGER: (n) => `Sim ledger — ${n}`,
 };
 
 export function isTechnicalIssue(code: string | null | undefined): boolean {

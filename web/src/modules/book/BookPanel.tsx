@@ -73,17 +73,31 @@ export function BookPanel({
     window.addEventListener("uc:open-book-event", onOpen);
     return () => window.removeEventListener("uc:open-book-event", onOpen);
   }, []);
+  const kindsParam = useMemo(() => {
+    const keep = ["PULL", "REPRICE"];
+    if (showSweep) keep.push("SWEEP");
+    if (showStale) {
+      keep.push("STALE");
+      keep.push("STALE_BOOK");
+    }
+    return keep.join(",");
+  }, [showSweep, showStale]);
+
   const day = useQuery({
-    queryKey: ["book", date, slot, wholeDay, refreshKey],
+    queryKey: ["book", date, slot, wholeDay, kindsParam, refreshKey],
     queryFn: () =>
       apiGet<{
         ranking?: RankRow[];
         events?: Record<string, unknown>[];
+        day_pulls?: Record<string, unknown>[];
+        events_from?: string;
         STALE_BOOK_totals?: number;
         bars?: { ts?: string; vol?: number }[];
         quick_read?: { vi?: string; en?: string };
       }>(
-        `/book/${date}?at=${encodeURIComponent(slot)}${wholeDay ? "&whole_day=true" : ""}`,
+        `/book/${date}?at=${encodeURIComponent(slot)}&kinds=${encodeURIComponent(kindsParam)}${
+          wholeDay ? "&whole_day=true" : ""
+        }`,
       ),
   });
   const timeline = useQuery({
@@ -103,16 +117,8 @@ export function BookPanel({
   });
   const data = day.data?.body.data;
   const ranking = (data?.ranking || []) as RankRow[];
-  const eventsAll = (data?.events || []) as Record<string, unknown>[];
-  const events = useMemo(() => {
-    const keep = new Set(["PULL", "REPRICE"]);
-    if (showSweep) keep.add("SWEEP");
-    if (showStale) {
-      keep.add("STALE");
-      keep.add("STALE_BOOK");
-    }
-    return eventsAll.filter((e) => keep.has(String(e.kind || "").toUpperCase()));
-  }, [eventsAll, showSweep, showStale]);
+  const events = (data?.events || []) as Record<string, unknown>[];
+  const eventsFromDay = data?.events_from === "day";
   const tl = timeline.data?.body.data;
 
   // Prefer ranking symbol; else first event — keeps 1m chart filling remaining height
@@ -126,6 +132,15 @@ export function BookPanel({
     const fromEvt = events[0]?.symbol;
     if (fromEvt) setSymbol(String(fromEvt));
   }, [ranking, events, symbol]);
+
+  // Default selected event = first PULL with a real id (else first); page still renders without one
+  useEffect(() => {
+    if (eventId != null) return;
+    const withId = events.filter((e) => e.event_id != null && Number(e.event_id) > 0);
+    const pull = withId.find((e) => String(e.kind || "").toUpperCase() === "PULL");
+    const first = pull || withId[0];
+    if (first?.event_id != null) setEventId(Number(first.event_id));
+  }, [events, eventId]);
 
   const maxZ = useMemo(() => {
     let m = 1;
@@ -391,6 +406,16 @@ export function BookPanel({
       >
         <strong>{t(lang, "book.events")}</strong>
         <span style={{ color: "var(--muted)" }}>PULL + REPRICE</span>
+        {eventsFromDay ? (
+          <span
+            data-testid="book-day-pulls-note"
+            style={{ color: "var(--warn)", marginLeft: 8 }}
+          >
+            {lang === "en"
+              ? "No events in this slot — showing day’s PULL/REPRICE"
+              : "Không có sự kiện trong slot — hiện PULL/REPRICE cả ngày"}
+          </span>
+        ) : null}
         <label>
           <input
             type="checkbox"

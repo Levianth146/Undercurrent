@@ -23,7 +23,8 @@ export function PretradeForm({
   lang: Lang;
   ticket: PretradeTicket;
   onChange: (next: PretradeTicket) => void;
-  onRun: () => void;
+  /** Optional ticket snapshot — form submit passes DOM values so Playwright fill is honored. */
+  onRun: (ticket?: PretradeTicket) => void;
   busy?: boolean;
 }) {
   const set = <K extends keyof PretradeTicket>(k: K, v: PretradeTicket[K]) =>
@@ -41,7 +42,22 @@ export function PretradeForm({
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        onRun();
+        const form = e.currentTarget;
+        const val = (id: string) =>
+          (form.querySelector(`#${id}`) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "";
+        const next: PretradeTicket = {
+          ...ticket,
+          symbol: val("pt-symbol").toUpperCase() || ticket.symbol,
+          side: (val("pt-side") as "BUY" | "SELL") || ticket.side,
+          notional: val("pt-notional") || ticket.notional,
+          qty: val("pt-qty") || ticket.qty,
+          limit: val("pt-limit"),
+          rho: val("pt-rho") || ticket.rho,
+          portfolio: val("pt-portfolio") || ticket.portfolio,
+          asOf: val("pt-asof") || ticket.asOf,
+        };
+        onChange(next);
+        onRun(next);
       }}
       data-testid="pretrade-form"
     >

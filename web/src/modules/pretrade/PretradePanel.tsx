@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
 import { formatPct } from "../../format/pct";
+import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
 import { canSimSubmit } from "./submitGate";
 import { PretradeForm, type PretradeTicket } from "./PretradeForm";
@@ -198,6 +199,14 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   const qrStats =
     result != null
       ? [
+          {
+            label: "Q",
+            value: result.Q != null ? formatQty(result.Q, lang) : "—",
+          },
+          {
+            label: "Q_vis",
+            value: result.Q_vis != null ? formatQty(result.Q_vis, lang) : "—",
+          },
           {
             label: t(lang, "pretrade.impact"),
             value:
@@ -479,7 +488,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
               lang={lang}
               ticket={ticket}
               onChange={setTicket}
-              onRun={() => void runPretrade()}
+              onRun={(tkt) => void runPretrade(tkt)}
               busy={busy}
             />
             {result ? (

@@ -398,11 +398,15 @@ def book_day(
     run_id: str | None,
     at: str | None = None,
     whole_day: bool = False,
+    kinds: set[str] | frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Book day payload; when ``at`` set, include server ranking for that slot.
 
     Events are filtered to the 5-minute slot window around ``at`` unless
     ``whole_day`` is True (then up to 5000 events for the session).
+    ``kinds`` filters server-side (default PULL+REPRICE at the router).
+    When the slot has none of the requested kinds, ``events`` falls back to
+    the day's PULL/REPRICE list with ``events_from='day'``.
     ``STALE_BOOK_totals`` comes from the published book report when available
     (pull_diagnostics sum), not from analytics.alert.
     """
@@ -415,6 +419,10 @@ def book_day(
     if run_id:
         params["r"] = run_id
         run_filter = "AND run_id = :r"
+    kind_filter = ""
+    if kinds:
+        params["kinds"] = list(kinds)
+        kind_filter = "AND kind = ANY(:kinds)"
 
     kind_rows = conn.execute(
         text(
@@ -433,6 +441,7 @@ def book_day(
             SELECT event_id, ts, symbol, kind, side, price, qty, details
             FROM analytics.book_event
             WHERE session_date = :d AND config_hash = :h {run_filter}
+            {kind_filter}
     """
     if at and not whole_day:
         hh, mm = at.split(":")
@@ -451,6 +460,7 @@ def book_day(
     event_sql += " ORDER BY ts ASC LIMIT 5000"
 
     events = conn.execute(text(event_sql), params).mappings().all()
+    events_from = "slot" if (at and not whole_day) else "day"
 
     stale_report, stale_syms, universe_n, report_pulls, diags_empty = _book_report_stale(
         session_date, config_hash
@@ -513,33 +523,50 @@ def book_day(
                 pass
         return row
 
-    # Day-scope PULLs for quick-read (report first, else DB)
-    day_pulls: list[dict[str, Any]] = [_unwrap_details(p) for p in report_pulls]
-    if not day_pulls:
-        day_rows = conn.execute(
-            text(
-                f"""
-                SELECT event_id, ts, symbol, kind, side, price, qty, details
-                FROM analytics.book_event
-                WHERE session_date = :d AND config_hash = :h {run_filter}
-                  AND kind = 'PULL'
-                ORDER BY ts ASC
-                LIMIT 50
-                """
-            ),
-            params,
-        ).mappings().all()
-        day_pulls = [_unwrap_details(dict(e)) for e in day_rows]
-    day_pull_count = int(kind_counts.get("PULL") or len(day_pulls) or 0)
+    # Day-scope PULL/REPRICE from DB (report pulls may carry stale event_ids).
+    day_kinds = kinds or {"PULL", "REPRICE"}
+    day_params = {**params, "day_kinds": list(day_kinds)}
+    day_rows = conn.execute(
+        text(
+            f"""
+            SELECT event_id, ts, symbol, kind, side, price, qty, details
+            FROM analytics.book_event
+            WHERE session_date = :d AND config_hash = :h {run_filter}
+              AND kind = ANY(:day_kinds)
+            ORDER BY ts ASC
+            LIMIT 200
+            """
+        ),
+        day_params,
+    ).mappings().all()
+    day_pulls: list[dict[str, Any]] = [_unwrap_details(dict(e)) for e in day_rows]
+    if not day_pulls and report_pulls:
+        # Last resort for quick-read counts only — strip event_id so UI won't 404.
+        day_pulls = [
+            {**_unwrap_details(p), "event_id": None}
+            for p in report_pulls
+            if str(p.get("kind") or "PULL").upper() in day_kinds
+        ]
+    day_pull_count = int(kind_counts.get("PULL") or 0) + int(
+        kind_counts.get("REPRICE") or 0
+    )
+    if not day_pull_count:
+        day_pull_count = len(day_pulls)
+
+    slot_events = [_unwrap_details(dict(e)) for e in events]
+    if (at and not whole_day) and not slot_events and day_pulls:
+        slot_events = day_pulls
+        events_from = "day"
 
     out: dict[str, Any] = {
-        "events": [_unwrap_details(dict(e)) for e in events],
+        "events": slot_events,
         "kind_counts": kind_counts,
         "STALE_BOOK_totals": stale_total,
         "STALE_BOOK_symbols": stale_syms,
         "universe_n": universe_n or 30,
         "day_pulls": day_pulls,
         "day_pull_count": day_pull_count,
+        "events_from": events_from,
         "at": at,
         "whole_day": whole_day,
         "ranking": [],
@@ -961,11 +988,13 @@ def list_sim_fills(
 def portfolio_snapshot(
     conn: Connection, *, code: str, on_date: date
 ) -> dict[str, Any] | None:
-    """Opening ledger for ``on_date`` = YAML seed + prior fills + T+2 settle.
+    """End-of-session ledger for ``on_date`` = YAML seed + fills ≤ EOD + T+2.
 
-    Matches F007 ``rebuild_opening`` — not the static risk.portfolio row.
+    Includes ``on_date``'s fills (cash after trades, unsettled T+2). Not the
+    static risk.portfolio row.
     """
     from decimal import Decimal
+    from zoneinfo import ZoneInfo
 
     from undercurrent.execution.integrity import active_engine_config_hash
     from undercurrent.execution.pretrade import default_paths
@@ -980,12 +1009,17 @@ def portfolio_snapshot(
     pid = int(port["portfolio_id"])
     _, _, init_path = default_paths()
     eng_hash = active_engine_config_hash()
+    # End of CONT session (HCM) so D's fills are included.
+    eod = datetime(
+        on_date.year, on_date.month, on_date.day, 15, 0, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh")
+    )
     provider = load_provider_for_session(
         conn,
         session_date=on_date,
         config_hash=eng_hash,
         init_path=init_path,
         portfolio_id=pid,
+        as_of=eod,
     )
     view = provider.get()
     assert view is not None
@@ -1060,25 +1094,47 @@ def portfolio_snapshot(
         "buy_cash_vnd": str(buy_total),
         "sell_qty": {str(k): int(v) for k, v in sell_res.items()} if sell_res else {},
     }
-    # T+2 settlement calendar from pending lots
+    # T+2 settlement calendar from fills still unsettled as of EOD (view round-trip
+    # drops _pending lots; rebuild from ledger fills).
+    from undercurrent.market_rules.rules import settle_date as _settle_date
+
     settlement_calendar: list[dict[str, Any]] = []
-    pending = getattr(provider, "_pending", None)
-    if pending is None and hasattr(provider, "provider"):
-        pending = getattr(getattr(provider, "provider", None), "_pending", [])
-    for lot in pending or []:
-        try:
-            settlement_calendar.append(
-                {
-                    "symbol": lot.symbol,
-                    "side": lot.side,
-                    "qty": int(lot.qty),
-                    "cash_proceeds": str(lot.cash_proceeds),
-                    "trade_date": lot.trade_date.isoformat(),
-                    "settle_on": lot.settle_on.isoformat(),
-                }
-            )
-        except AttributeError:
+    fill_cal = conn.execute(
+        text(
+            """
+            SELECT o.symbol, o.side,
+                   (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS trade_date,
+                   sum(f.qty)::bigint AS qty,
+                   sum(f.px * f.qty)::numeric AS notional
+            FROM exec.sim_fill f
+            JOIN exec.sim_order o ON o.order_id = f.order_id
+            WHERE o.portfolio_id = :p
+              AND o.research_mode = FALSE
+              AND f.config_hash = :h
+              AND (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= :d
+            GROUP BY 1, 2, 3
+            ORDER BY 3, 1
+            """
+        ),
+        {"p": pid, "h": eng_hash, "d": on_date},
+    ).mappings().all()
+    for fr in fill_cal:
+        td = fr["trade_date"]
+        if not hasattr(td, "isoformat"):
             continue
+        settle_on = _settle_date(td)
+        if settle_on <= on_date:
+            continue  # already settled by opening of next sessions / EOD view
+        settlement_calendar.append(
+            {
+                "symbol": fr["symbol"],
+                "side": fr["side"],
+                "qty": int(fr["qty"] or 0),
+                "cash_proceeds": str(fr["notional"] or 0),
+                "trade_date": td.isoformat(),
+                "settle_on": settle_on.isoformat(),
+            }
+        )
     settlement_calendar.sort(key=lambda x: (x["settle_on"], x["symbol"]))
     snap = conn.execute(
         text(

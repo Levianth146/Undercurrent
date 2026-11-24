@@ -21,6 +21,7 @@ import {
 } from "../../charts/ucChart";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
+import { displaySymbol } from "../../format/symbolDisplay";
 import { dqIssueSentence, isTechnicalIssue } from "./dqCatalog";
 
 type Issue = { issue_type?: string; severity?: string; count?: number; n?: number };
@@ -159,7 +160,14 @@ export function DqPanel({
 
   const symCols = useMemo<ColDef<SymRow>[]>(
     () => [
-      { field: "symbol", headerName: t(lang, "col.symbol"), minWidth: 72, flex: 1, pinned: "left" },
+      {
+        field: "symbol",
+        headerName: t(lang, "col.symbol"),
+        minWidth: 72,
+        flex: 1,
+        pinned: "left",
+        valueFormatter: (p) => displaySymbol(p.value as string),
+      },
       {
         field: "frames",
         headerName: t(lang, "dq.frames"),
@@ -324,7 +332,7 @@ export function DqPanel({
       backgroundColor: "transparent",
       animation: false,
       grid: chartGrid({ bottom: 48 }),
-      tooltip: monoTooltip(colors),
+      tooltip: monoTooltip(colors, lang),
       dataZoom: timeDataZoom(),
       xAxis: { type: "time" as const, axisLabel: categoryAxisLabel(colors) },
       yAxis: valueAxis(colors, lang, "count", {
@@ -342,11 +350,12 @@ export function DqPanel({
     };
   }, [d?.frames_per_minute, colors, lang]);
 
-  const kpiItems: { key: string; label: string; value: string }[] = [
+  const kpiItems: { key: string; label: string; value: string; tip?: string }[] = [
     {
       key: "frames",
       label: t(lang, "dq.kpi.frames"),
       value: (kpi.frames ?? 0).toLocaleString(lang === "en" ? "en-US" : "vi-VN"),
+      tip: t(lang, "dq.kpi.frames.tip"),
     },
     { key: "p50", label: t(lang, "dq.kpi.p50"), value: `${fmtMs(kpi.p50_ms, lang)} ms` },
     { key: "p95", label: t(lang, "dq.kpi.p95"), value: `${fmtMs(kpi.p95_ms, lang)} ms` },
@@ -457,7 +466,7 @@ export function DqPanel({
           <strong className="uc-dq-block-title">{t(lang, "dq.kpi.title")}</strong>
           <dl className="uc-dq-kpi-grid">
             {kpiItems.map((it) => (
-              <div key={it.key} className="uc-dq-kpi-item">
+              <div key={it.key} className="uc-dq-kpi-item" title={it.tip || it.label}>
                 <dt>{it.label}</dt>
                 <dd className="uc-num">{it.value}</dd>
               </div>

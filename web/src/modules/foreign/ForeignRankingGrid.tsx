@@ -8,6 +8,7 @@ import { InCellBar } from "../../components/InCellBar";
 import { SeverityTag } from "../../components/SeverityTag";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
+import { displaySymbol } from "../../format/symbolDisplay";
 import { flagLabel } from "./flagLabel";
 
 export type ForeignRankRow = {
@@ -82,6 +83,7 @@ export function ForeignRankingGrid({
           width: 72,
           flex: 0,
           pinned: "left",
+          valueFormatter: (p) => displaySymbol(p.value as string),
         },
         {
           field: "rank",

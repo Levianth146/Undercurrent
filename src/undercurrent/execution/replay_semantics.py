@@ -134,6 +134,14 @@ def reset_order_state_for_replay(
     arrival = row["arrival_ts"] or row["decision_ts"]
     decision = row.get("decision_ts") or arrival
     cash, rqty = initial_reserves_from_row(row, fee_rate=fee_rate)
+    pt = _as_dict(row.get("pretrade"))
+    impact = pt.get("impact_bps") or [0.0, 0.0]
+    try:
+        forecast = (float(impact[0]), float(impact[1]))
+    except (TypeError, ValueError, IndexError):
+        forecast = (0.0, 0.0)
+    # Prefer column gate; fall back to pretrade.overall (CLI/API both persist it).
+    gate = row.get("gate_overall") or pt.get("overall")
     return SimOrderState(
         order_id=int(row["order_id"]),
         symbol=str(row["symbol"]),
@@ -145,7 +153,8 @@ def reset_order_state_for_replay(
         decision_ts=decision,
         status="WORKING",
         research_mode=False,
-        gate_overall=row.get("gate_overall"),
+        gate_overall=str(gate) if gate is not None else None,
+        forecast_impact_bps=forecast,
         reserve_cash_vnd=cash,
         reserve_qty=rqty,
         reserve_initial_cash=cash,

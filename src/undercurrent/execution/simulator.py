@@ -93,6 +93,8 @@ class SimOrderState:
     status: OrderStatus
     research_mode: bool = False
     gate_overall: str | None = None
+    # Pretrade impact band [κ=0.5, κ=1.0] → TCA forecast_impact_bps
+    forecast_impact_bps: tuple[float, float] | None = None
     filled_qty: int = 0
     phantom_refused_qty: int = 0
     phantom_refused_vnd: Decimal = Decimal(0)

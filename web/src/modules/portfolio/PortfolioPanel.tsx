@@ -194,7 +194,12 @@ export function PortfolioPanel({
         valueGetter: (p) => p.data?.cash_vnd ?? p.data?.cash_proceeds,
         valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
       },
-      { field: "settle_on", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
+      {
+        field: "settle_on",
+        headerName: lang === "en" ? "Settles" : "Ngày T+2",
+        width: 110,
+        cellClass: "uc-num",
+      },
     ],
     [lang],
   );

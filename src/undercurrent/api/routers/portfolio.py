@@ -177,10 +177,14 @@ def portfolio_analysis(
                     }
                 )
 
-    def _ledger_key(x: dict[str, Any]) -> tuple[str, str, str]:
+    def _ledger_key(x: dict[str, Any]) -> tuple[str, int, str, str]:
+        # Opening balance first within each session_date; then by kind/symbol.
+        kind = str(x.get("kind") or "")
+        kind_rank = 0 if kind == "opening_cash" else 1
         return (
             str(x.get("session_date") or ""),
-            str(x.get("kind") or ""),
+            kind_rank,
+            kind,
             str(x.get("symbol") or ""),
         )
 

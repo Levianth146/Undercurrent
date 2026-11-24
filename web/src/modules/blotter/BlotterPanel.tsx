@@ -130,7 +130,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       { field: "order_id", headerName: t(lang, "col.orderId"), width: 90, cellClass: "uc-num" },
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
       { field: "side", headerName: t(lang, "col.side"), width: 70 },
-      { field: "status", headerName: t(lang, "col.status"), width: 90 },
+      { field: "status", headerName: t(lang, "col.status"), width: 120, minWidth: 110 },
       {
         field: "gate_overall",
         headerName: t(lang, "col.gate"),
@@ -199,16 +199,18 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
   const quickRead = (d?.quick_read as { vi?: string; en?: string } | undefined) || null;
 
   const summary = useMemo(() => {
-    const n = rows.length;
-    const isVals = rows.map((r) => tcaIsBps(r.tca)).filter((v): v is number => v != null);
-    const avgIs = isVals.length ? isVals.reduce((a, b) => a + b, 0) / isVals.length : null;
+    // Filled-qty-weighted IS over FILLED orders only; n = count of those.
+    let wSum = 0;
+    let wIs = 0;
+    let nFilled = 0;
     let bandLo: number | null = null;
     let bandHi: number | null = null;
     let refusedNum = 0;
     let refusedDen = 0;
     for (const r of rows) {
+      const st = String(r.status || "").toUpperCase();
       const band = resolveForecastBps(r.pretrade || {}, r.tca || {});
-      if (band) {
+      if (band && st !== "CANCELLED") {
         bandLo = bandLo == null ? band[0] : Math.min(bandLo, band[0]);
         bandHi = bandHi == null ? band[1] : Math.max(bandHi, band[1]);
       }
@@ -216,13 +218,23 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       const refused = Number(tcaRefusedQty(r.tca) ?? 0);
       refusedNum += refused;
       refusedDen += filled + refused;
+      if (st !== "FILLED") continue;
+      const isv = tcaIsBps(r.tca);
+      if (isv == null || !(filled > 0)) continue;
+      nFilled += 1;
+      wSum += filled;
+      wIs += isv * filled;
     }
+    const avgIs = wSum > 0 ? wIs / wSum : null;
     const refusedShare = refusedDen > 0 ? refusedNum / refusedDen : null;
-    return { n, avgIs, bandLo, bandHi, refusedShare };
+    return { n: nFilled, avgIs, bandLo, bandHi, refusedShare };
   }, [rows]);
 
   const isChartOpt = useMemo(() => {
-    const sorted = [...rows].sort((a, b) => Number(a.order_id) - Number(b.order_id));
+    // Exclude CANCELLED from the IS chart.
+    const sorted = [...rows]
+      .filter((r) => String(r.status || "").toUpperCase() !== "CANCELLED")
+      .sort((a, b) => Number(a.order_id) - Number(b.order_id));
     const xs = sorted.map((r) => String(r.order_id ?? ""));
     const isPts = sorted.map((r) => tcaIsBps(r.tca));
     const loPts = sorted.map((r) => {
