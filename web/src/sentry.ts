@@ -105,7 +105,10 @@ export function initWebSentry(): void {
     // No Session Replay. If ever enabled: maskAllText / maskAllInputs required.
     integrations: [],
     beforeSend(event) {
-      return scrubEvent(event) as typeof event;
+      const scrubbed = scrubEvent(event) as typeof event;
+      // Do not let Sentry infer geo from client IP.
+      scrubbed.user = { ...(scrubbed.user || {}), ip_address: null };
+      return scrubbed;
     },
     beforeBreadcrumb(crumb) {
       if (crumb.data && typeof crumb.data === "object") {

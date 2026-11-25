@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     sentry_dsn_cycle: str = Field(default="", alias="SENTRY_DSN_CYCLE")
     sentry_dsn_collector: str = Field(default="", alias="SENTRY_DSN_COLLECTOR")
     sentry_environment: str = Field(default="dev", alias="SENTRY_ENVIRONMENT")
+    sentry_release: str = Field(default="", alias="SENTRY_RELEASE")
 
 
 def get_settings() -> Settings:

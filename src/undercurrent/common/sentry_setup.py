@@ -104,12 +104,17 @@ def git_short_sha() -> str:
         return "unknown"
 
 
-def resolve_release() -> str:
-    """Prefer SENTRY_RELEASE (EC2 has no .git); else git short SHA."""
+def resolve_release(settings: Any | None = None) -> str:
+    """Settings.sentry_release → git short SHA → ``unknown`` (EC2 has no .git)."""
+    if settings is not None:
+        from_settings = str(getattr(settings, "sentry_release", "") or "").strip()
+        if from_settings:
+            return from_settings
     env = os.environ.get("SENTRY_RELEASE", "").strip()
     if env:
         return env
-    return git_short_sha()
+    sha = git_short_sha()
+    return sha if sha and sha != "unknown" else "unknown"
 
 
 def sentry_force_disabled() -> bool:
@@ -241,7 +246,10 @@ def before_send(event: Any, hint: dict[str, Any]) -> Any | None:
     if _is_expected_domain_error(hint):
         return None
     if isinstance(event, dict):
-        return scrub_event_dict(event)
+        scrubbed = scrub_event_dict(event)
+        # Do not let Sentry infer geo from client IP.
+        scrubbed["user"] = {"ip_address": None}
+        return scrubbed
     return event
 
 
@@ -312,11 +320,13 @@ def structlog_sentry_processor(
     return event_dict
 
 
-def _common_init_kwargs(*, dsn: str, environment: str, server_name: str) -> dict[str, Any]:
+def _common_init_kwargs(
+    *, dsn: str, environment: str, server_name: str, settings: Any | None = None
+) -> dict[str, Any]:
     return {
         "dsn": dsn,
         "environment": environment,
-        "release": resolve_release(),
+        "release": resolve_release(settings),
         "server_name": server_name,
         "send_default_pii": False,
         "include_local_variables": False,
@@ -351,7 +361,11 @@ def init_sentry(
     _DROP_DOMAIN_ERRORS = False
     if settings is not None:
         register_secrets_from_settings(settings)
-    sentry_sdk.init(**_common_init_kwargs(dsn=dsn, environment=env, server_name=server_name))
+    sentry_sdk.init(
+        **_common_init_kwargs(
+            dsn=dsn, environment=env, server_name=server_name, settings=settings
+        )
+    )
     _SENTRY_ENABLED = True
     return True
 
@@ -374,7 +388,9 @@ def init_api_sentry(
     if settings is not None:
         register_secrets_from_settings(settings)
     failed_5xx = set(range(500, 600))
-    kwargs = _common_init_kwargs(dsn=dsn, environment=env, server_name="api-dev")
+    kwargs = _common_init_kwargs(
+        dsn=dsn, environment=env, server_name="api-dev", settings=settings
+    )
     kwargs["integrations"] = [
         StarletteIntegration(failed_request_status_codes=failed_5xx),
         FastApiIntegration(failed_request_status_codes=failed_5xx),
