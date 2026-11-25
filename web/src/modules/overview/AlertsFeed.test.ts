@@ -57,7 +57,7 @@ describe("AlertsFeed foreign ranking list", () => {
   });
 });
 
-describe("alertExplainLine + severityFromMultiple (FORMULAS §A10 UI)", () => {
+describe("alertExplainLine (r19a9 B/D)", () => {
   it("cuts severity at 1× / 3× / 10× threshold", () => {
     expect(severityFromMultiple(1)).toBe("INFO");
     expect(severityFromMultiple(2.9)).toBe("INFO");
@@ -66,37 +66,66 @@ describe("alertExplainLine + severityFromMultiple (FORMULAS §A10 UI)", () => {
     expect(severityFromMultiple(10)).toBe("ALERT");
   });
 
-  it("writes money/price Diễn giải without bare z", () => {
+  it("VPB row: exact vi (verb from amount; labelled CUSUM)", () => {
     const line = alertExplainLine("vi", {
-      symbol: "SSI",
-      class: "STEALTH_DISTRIBUTION",
-      value: 30.71,
-      threshold: 4,
+      symbol: "VPB",
+      class: "AGGRESSIVE_ACCUMULATION",
       explanation: {
-        z_a: -30.71,
+        z_a: 8.07,
         h: 4,
-        dnfv_vnd: -2.4e9,
-        window_dnfv_vnd: -2.4e9,
-        r_run: 0,
-        window_min: 12,
-        direction: "SELL",
+        s_pos: 8.07,
+        s_neg: 73.54,
+        window_dnfv_vnd: -3.68e9,
+        window_min: 25,
+        r_run: 0.01,
       },
     });
-    expect(line).toMatch(/^SSI:/);
-    expect(line).toMatch(/bán ròng/);
-    expect(line).toMatch(/tỷ/);
-    expect(line).toMatch(/12 phút/);
-    expect(line).toMatch(/gấp ~/);
-    expect(line).toMatch(/đứng yên/);
-    expect(line).not.toMatch(/zA/);
-    expect(line).not.toMatch(/30[,.]71\s*>\s*4/);
+    expect(line).toBe(
+      "VPB: khối ngoại bán ròng 3,68 tỷ trong 25 phút qua; CUSUM 8,1 (ngưỡng 4)",
+    );
   });
 
-  it("amount = window ΔNFV; multiple = |zA| vs baseline scale; severity = S/h", () => {
+  it("BID row: exact vi with opposite session net", () => {
+    const line = alertExplainLine("vi", {
+      symbol: "BID",
+      class: "AGGRESSIVE_ACCUMULATION",
+      session_nfv_vnd: -4.95e9,
+      explanation: {
+        h: 4,
+        s_pos: 46.23,
+        s_neg: 0,
+        window_dnfv_vnd: 1.62e9,
+        window_min: 37,
+      },
+    });
+    expect(line).toBe(
+      "BID: khối ngoại mua ròng 1,62 tỷ trong 37 phút qua; CUSUM 46,2 (ngưỡng 4); " +
+        "cả phiên đến lúc này bán ròng 4,95 tỷ",
+    );
+  });
+
+  it("HDB row: exact vi (amount verb bán despite ACCUMULATION label)", () => {
+    const line = alertExplainLine("vi", {
+      symbol: "HDB",
+      class: "STEALTH_ACCUMULATION",
+      explanation: {
+        h: 4,
+        s_pos: 6,
+        s_neg: 0,
+        window_dnfv_vnd: -1.2e9,
+        window_min: 15,
+      },
+    });
+    expect(line).toBe(
+      "HDB: khối ngoại bán ròng 1,2 tỷ trong 15 phút qua; CUSUM 6 (ngưỡng 4)",
+    );
+  });
+
+  it("classification severity from S/h", () => {
     const row = {
       symbol: "MSN",
       class: "STEALTH_ACCUMULATION",
-      value: 0.4, // dominant S (must NOT drive the sentence multiple)
+      value: 0.4,
       threshold: 4,
       severity: "INFO",
       explanation: {
@@ -104,32 +133,32 @@ describe("alertExplainLine + severityFromMultiple (FORMULAS §A10 UI)", () => {
         h: 4,
         s_pos: 12.5,
         s_neg: 0,
-        dnfv_vnd: 3e7, // last bar
-        window_dnfv_vnd: 1.85e9, // Σ over window
+        window_dnfv_vnd: 1.85e9,
         window_min: 8,
-        direction: "BUY",
-        r_run: 0,
       },
     };
-    const line = alertExplainLine("vi", row);
-    expect(line).toMatch(/1[,.]85\s*tỷ/);
-    expect(line).toMatch(/gấp ~29[,.]6/);
-    expect(line).not.toMatch(/0[,.]03\s*tỷ/);
-    expect(line).not.toMatch(/gấp ~0[,.]1/);
-    // Classification severity from max(S+,S−)/h = 12.5/4 = 3.125 → WARN
     expect(displayMultiple(row)).toBeCloseTo(12.5 / 4, 5);
     expect(withDisplaySeverity(row).severity).toBe("WARN");
   });
 
-  it("english Diễn giải mirrors money/price form", () => {
-    const line = alertExplainLine("en", {
-      symbol: "VIC",
+  it("severity uses labelled-side CUSUM (not max S±)", () => {
+    const vpbLike = {
+      symbol: "VPB",
       class: "AGGRESSIVE_ACCUMULATION",
-      explanation: { z_a: 12, h: 4, dnfv_vnd: 5e9, r_run: 0.01, direction: "BUY" },
-    });
-    expect(line).toMatch(/^VIC:/);
-    expect(line).toMatch(/net bought/);
-    expect(line).toMatch(/bn VND/);
-    expect(line).not.toMatch(/zA/);
+      threshold: 4,
+      explanation: { h: 4, s_pos: 8.07, s_neg: 73.54 },
+    };
+    const fptLike = {
+      symbol: "FPT",
+      class: "STEALTH_ACCUMULATION",
+      threshold: 4,
+      explanation: { h: 4, s_pos: 21.7, s_neg: 0 },
+    };
+    // Labelled S+ 8.07 → m≈2.0 → INFO; must NOT use S− 73 → ALERT
+    expect(displayMultiple(vpbLike)).toBeCloseTo(8.07 / 4, 5);
+    expect(withDisplaySeverity(vpbLike).severity).toBe("INFO");
+    // FPT S+ 21.7 → m≈5.4 → WARN (stronger than VPB labelled side)
+    expect(displayMultiple(fptLike)).toBeCloseTo(21.7 / 4, 5);
+    expect(withDisplaySeverity(fptLike).severity).toBe("WARN");
   });
 });

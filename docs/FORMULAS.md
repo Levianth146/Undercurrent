@@ -82,11 +82,24 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   mid returns. If prior-session returns are insufficient: `σ_1m = σ_d/√225` from
   SSI `ref.daily_bar` adjusted closes (60 sessions), flag `SIGMA_FROM_DAILY`.
   If no daily history → flag `NO_SIGMA`; classification alerts suppressed (never σ=0).
-- §A6 Classification at bar b:
-  - `STEALTH_ACCUMULATION`: `S⁺ > h` AND `|R_run| ≤ c·σ_run` (c = 1.0) AND `pct(FShare_b) ≥ 0.6`.
-  - `AGGRESSIVE_ACCUMULATION`: `S⁺ > h` AND `R_run > c·σ_run`.
-  - `STEALTH_DISTRIBUTION` / `AGGRESSIVE_DISTRIBUTION`: mirrored with `S⁻`, `R_run < 0`.
-  - `FLOW_SPIKE` (info): `|zA_b| ≥ 3.5` without CUSUM run.
+- §A6 Classification at bar b (r19a10 lock — `foreign-flow-v3`):
+  A directional class requires its side to **dominate**:
+  - Dominant side: ACCUM if `S⁺ > h` AND `S⁺ ≥ S⁻`; DIST if `S⁻ > h` AND `S⁻ > S⁺`;
+    else `MIXED` ("tín hiệu hai chiều") — **no directional alert**.
+  - Sub-class of a dominant ACCUM side (`c = 1.0`; DIST mirrored with `S⁻`, `R_run` sign flipped):
+    - `STEALTH_ACCUMULATION` if `|R_run| ≤ c·σ_run` AND `pct(FShare_b) ≥ 0.6`;
+    - `AGGRESSIVE_ACCUMULATION` if `R_run > c·σ_run`;
+    - `ACCUMULATION` (generic) otherwise (e.g. `|R_run| ≤ c·σ_run` with FShare < 0.6).
+    - Flag `ABSORPTION` when `R_run < −c·σ_run` (price moves against the flow) —
+      UI "Tích lũy · giá ngược chiều (hấp thụ)"; DIST mirrored
+      "Phân phối · giá ngược chiều (đỡ giá)".
+  - Every symbol with a dominant side has a class; ranking `class` == open alert class.
+  - `FLOW_SPIKE` (info): `|zA_b| ≥ 3.5` without a dominant-side class.
+  - Alert `value` = CUSUM of the labelled side (`S⁺` for ACCUM, `S⁻` for DIST).
+  - **UI amount verb:** signed ΣΔNFV of the CUSUM run window (run start → alert bar);
+    verb follows that sign, never the class label. Opposite session net stated explicitly.
+  - **UI display severity** uses labelled-side CUSUM / `h` (not `max(S⁺, S⁻)`).
+    Generic `ACCUMULATION`/`DISTRIBUTION` engine severity = INFO; STEALTH/AGGRESSIVE keep §A10.
 - §A7 Room utilization: `RU = 1 − room_remaining / room_total` (None if total ≤ 0). Context flag `ROOM_TIGHT` if `RU ≥ 0.95` (buy-side constrained; accumulation signal less meaningful).
 - §A8 Session-level net foreign value `NFV_d` (VND). NEO value fields are **not** used (they oscillate, NEO_FIELDS §5.11):
   - finished session: `NFV_d = foreign_buy_val_d − foreign_sell_val_d` from SSI `ref.daily_bar`;
@@ -111,7 +124,11 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
     - `m ≥ 10` → **ALERT**
     Plain-language line uses §A6 class labels + `m` (e.g. STEALTH_DISTRIBUTION →
     “Khối ngoại bán ròng đều đặn · zA … ≈ m× ngưỡng · giá chưa phản ứng”).
-- §A11 Ranking (per minute, as-of): tier 1 active STEALTH_*, tier 2 active AGGRESSIVE_*, tier 3 others; within tier `max(S⁺, S⁻)` desc, then `|zA_b|` desc, then symbol asc; warm-up/degraded symbols after valid ones of the same tier.
+- §A11 Ranking (per minute, as-of): tier 1 STEALTH_*, tier 2 AGGRESSIVE_*, tier 3
+  generic ACCUMULATION/DISTRIBUTION, tier 4 MIXED/none; within tier labelled-side
+  CUSUM desc, then `|zA_b|` desc, then symbol asc; warm-up/degraded after peers in
+  the same tier. Side-panel "CUSUM mạnh nhất" and the foreign conclusion name the
+  same top symbols.
 
 Rationale to cite: foreign investor flows carry information/price pressure in emerging markets (Froot, O'Connell & Seasholes 2001; Richards 2005); CUSUM (Page 1954); robust CUSUM winsorization (Hawkins & Olwell 1998); robust z (Iglewicz & Hoaglin 1993).
 
@@ -161,10 +178,17 @@ Reference data: latest **accepted** equity snapshot ≤ `as_of` (F002/F005 path:
 - §C1 Quantity: `Q = floor(N / (P_ref · lot)) · lot`, `lot = 100`, `P_ref = a1` for BUY / `b1` for SELL.
 - §C2 Visible walk (BUY uses asks): fill `x_k = min(Q_rem, qa_k)` at `pa_k` for k = 1..3 (stop at limit price / ceiling). `Q_vis = Σx_k`, `VWAP_vis = Σx_k·pa_k / Q_vis`, `cost_vis_bps = s·(VWAP_vis − mid)/mid·1e4`.
 - §C3 Total impact model (square-root law; Almgren et al. 2005, Tóth et al. 2011): `I_bps(Q; κ) = 0.5·spread_bps + κ · σ_d · √(Q / ADV20) · 1e4`, report κ ∈ {0.5, 1.0} as a range `[I_lo, I_hi]`. Cost VND = `I_bps/1e4 · Q · mid`.
+  Impact `I_bps` is **ρ-independent** (participation enters only the schedule §C5).
+  UI cost surface therefore must **not** plot raw `I_bps(Q, ρ)` (flat in ρ). Instead plot
+  **impact vs notional × time-of-day** (I_bps mid vs N for each CONT slot's EV-scaled
+  ADV proxy), with axes labelled in bps and phút for the companion cost-curve.
+  *(Optional future — pending owner approval: total expected cost =
+  impact + timing risk `σ_d·√(T/session)·k` with `T` from ρ; do not ship without approval.)*
 - §C4 Band feasibility: expected average price `P̂ = mid·(1 + s·I_hi/1e4)`; if BUY and `P̂ > ceil` (SELL and `< floor`) → flag `BAND_BREACH_LIKELY`; the fraction fillable inside band reported.
 - §C5 Schedule: from `as_of` slot s0, cumulative capacity `Cap(m) = Σ_{j=0}^{m−1} ρ·EV(s0+j)`; `minutes = min m: Cap(m) ≥ Q`; if remaining session capacity < Q → `days ≈ Q / (ρ·ADV20)` and flag `MULTI_DAY`.
 - §C6 Limit gate (configs/limits.yaml), each check returns PASS/WARN/REJECT + measured value + threshold:
   `ORDER_NOTIONAL_MAX`, `PARTICIPATION_ADV` (Q·P_ref / ADV20_vnd), `POST_TRADE_WEIGHT` (single name), `POST_TRADE_HHI`, `POST_TRADE_TOP3`, `LIQUIDITY_DAYS` (post-trade position / (ρ·ADV20)), `BAND`, `LOT`, `CASH` (BUY: cash ≥ Q·P̂·(1+fee)), `SELLABLE` (SELL: settled qty — T+2), `RESTRICTED`, **`DATA_QUALITY`**. Overall = worst result.
+  - **`POST_TRADE_WEIGHT` / HHI / Top3**: mark each holding at its own last/mid at `as_of` (never mark other names at the order mid). Post-trade qty for symbol S = `settled + unsettled + working BUY remaining qty(S) + Q` (BUY) or that sum minus `Q` (SELL, floored at 0). `w_S = q_S·P_S / NAV` with `NAV = cash_after + Σ q_i·P_i` (§R). Working BUY reserves of other symbols affect cash only.
   - `DATA_QUALITY`: REJECT if `DATA_MISSING`; WARN if any of `INDICATIVE_ONLY`, `STALE_BOOK_ASOF`, `VISIBLE_DEPTH_UNRELIABLE`; else PASS (measured value = flag list).
   - Portfolio source absent → CASH, SELLABLE, RESTRICTED, POST_TRADE_*, LIQUIDITY_DAYS = REJECT (`PORTFOLIO_MISSING`); impact/schedule still computed. A portfolio file that exists but fails validation is a configuration error (fail fast at load).
 - §C6a Book-integrity context (F005), flags only, no haircuts: if a pull event (§B8) hit the consumed side within the 5 minutes before `as_of` → `VISIBLE_DEPTH_UNRELIABLE` with pulled qty/VND; also report active LIQUIDITY_TRAP, THIN_BOOK and session-median τ_lb for that side.

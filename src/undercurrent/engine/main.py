@@ -1141,17 +1141,22 @@ def run_engine(args: argparse.Namespace) -> int:
 
         def _persist_sim_and_dq(c: Any) -> None:
             persist_sim_results(c, sim_mod, config_hash_s=chash)
-            from undercurrent.dq.checks.sim_ledger import check_sim_ledger_invariants
+            from undercurrent.dq.checks.sim_ledger import (
+                check_holding_weight_breach,
+                check_sim_ledger_invariants,
+            )
 
             inv = check_sim_ledger_invariants(
                 c, session_date=d, portfolio_id=sim_portfolio_id
             )
+            inv.extend(check_holding_weight_breach(c, session_date=d))
             if inv:
                 insert_issues(c, inv, run_id=run_id)
                 for iss in inv:
                     print(
-                        f"dq_sim_ledger ERROR {iss.issue_type} "
-                        f"order_id={iss.details.get('order_id')}",
+                        f"dq_sim_ledger {iss.severity} {iss.issue_type} "
+                        f"order_id={iss.details.get('order_id')} "
+                        f"symbol={iss.symbol}",
                         file=sys.stderr,
                     )
 

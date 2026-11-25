@@ -46,6 +46,8 @@ class PortfolioView:
     open_buy_reserves_vnd: Decimal = Decimal(0)
     open_sell_reserves: dict[str, int] = field(default_factory=dict)
     unsettled_cash_vnd: Decimal = Decimal(0)  # SELL proceeds pending T+2
+    # Remaining qty on WORKING BUY orders by symbol (FORMULAS §C6 weight)
+    open_buy_qty: dict[str, int] = field(default_factory=dict)
 
     @property
     def available_cash(self) -> Decimal:
@@ -63,6 +65,10 @@ class PortfolioView:
             if h.symbol == symbol:
                 return h.settled_qty + h.unsettled_qty
         return 0
+
+    def working_buy_qty(self, symbol: str) -> int:
+        """FORMULAS §C6 — open WORKING BUY remaining shares for symbol."""
+        return int(self.open_buy_qty.get(symbol, 0) or self.open_buy_qty.get(symbol.upper(), 0))
 
     def sellable(self, symbol: str) -> int:
         """FORMULAS §S1b — settled − Σ open SELL reserves."""
@@ -139,6 +145,7 @@ class SimPortfolioProvider:
         self._holdings: dict[str, _MutableHolding] = {}
         self.restricted: frozenset[str] = frozenset()
         self._buy_reserves: dict[int, Decimal] = {}
+        self._buy_qty_reserves: dict[int, tuple[str, int]] = {}
         self._sell_reserves: dict[int, tuple[str, int]] = {}
         self._pending: list[_PendingLot] = []
         self._pending_seq = 0
@@ -162,6 +169,7 @@ class SimPortfolioProvider:
         }
         self.restricted = frozenset(model.restricted)
         self._buy_reserves.clear()
+        self._buy_qty_reserves.clear()
         self._sell_reserves.clear()
         self._pending.clear()
         self._pending_seq = 0
@@ -177,10 +185,14 @@ class SimPortfolioProvider:
         }
         self.restricted = view.restricted
         self._buy_reserves.clear()
+        self._buy_qty_reserves.clear()
         self._sell_reserves.clear()
         # Collapse open reserves into synthetic keys for further sim
         if view.open_buy_reserves_vnd > 0:
             self._buy_reserves[-1] = view.open_buy_reserves_vnd
+        for i, (sym, qty) in enumerate(view.open_buy_qty.items()):
+            if qty > 0:
+                self._buy_qty_reserves[-(i + 1)] = (sym, int(qty))
         for i, (sym, qty) in enumerate(view.open_sell_reserves.items()):
             self._sell_reserves[-(i + 2)] = (sym, qty)
         self._pending.clear()
@@ -195,6 +207,9 @@ class SimPortfolioProvider:
         sell_open: dict[str, int] = {}
         for _oid, (sym, qty) in self._sell_reserves.items():
             sell_open[sym] = sell_open.get(sym, 0) + qty
+        buy_qty: dict[str, int] = {}
+        for _oid, (sym, qty) in self._buy_qty_reserves.items():
+            buy_qty[sym] = buy_qty.get(sym, 0) + int(qty)
         holdings = tuple(
             Holding(h.symbol, h.settled_qty, h.unsettled_qty) for h in self._holdings.values()
         )
@@ -205,10 +220,13 @@ class SimPortfolioProvider:
             open_buy_reserves_vnd=sum(self._buy_reserves.values(), Decimal(0)),
             open_sell_reserves=sell_open,
             unsettled_cash_vnd=self.unsettled_cash_vnd,
+            open_buy_qty=buy_qty,
         )
 
-    def reserve_buy(self, order_id: int, vnd: Decimal) -> None:
+    def reserve_buy(self, order_id: int, vnd: Decimal, *, symbol: str = "", qty: int = 0) -> None:
         self._buy_reserves[order_id] = Decimal(vnd)
+        if symbol and qty > 0:
+            self._buy_qty_reserves[order_id] = (symbol, int(qty))
 
     def reserve_sell(self, order_id: int, symbol: str, qty: int) -> None:
         self._sell_reserves[order_id] = (symbol, int(qty))
@@ -224,6 +242,7 @@ class SimPortfolioProvider:
 
     def release(self, order_id: int) -> None:
         self._buy_reserves.pop(order_id, None)
+        self._buy_qty_reserves.pop(order_id, None)
         self._sell_reserves.pop(order_id, None)
 
     def on_fill_buy(

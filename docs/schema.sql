@@ -218,7 +218,8 @@ CREATE TABLE exec.sim_order (
     research_mode BOOLEAN NOT NULL DEFAULT FALSE,
     gate_overall TEXT NULL,
     reserve_cash_vnd NUMERIC(22,2) NULL,
-    reserve_qty BIGINT NULL
+    reserve_qty BIGINT NULL,
+    notes TEXT NULL
 );
 CREATE TABLE exec.sim_fill (
     fill_id BIGSERIAL PRIMARY KEY, order_id BIGINT NOT NULL REFERENCES exec.sim_order,

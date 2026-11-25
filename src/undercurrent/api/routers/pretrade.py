@@ -27,7 +27,8 @@ from undercurrent.execution.pretrade import (
     pretrade,
     record,
 )
-from undercurrent.risk.portfolio import YamlDemoPortfolioProvider
+from undercurrent.risk.marks import load_holding_marks
+from undercurrent.risk.portfolio_ledger import resolve_portfolio_as_of
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["pretrade"])
@@ -106,13 +107,20 @@ def post_pretrade(
     limits_p, fees_p, port_p = default_paths()
     limits = load_limits(limits_p)
     fees = load_fees(fees_p)
-    port = YamlDemoPortfolioProvider(port_p).get()
     side_u: Literal["BUY", "SELL"] = "BUY" if body.side.upper() == "BUY" else "SELL"
     as_of = _parse_as_of(body.as_of)
     if as_of is None:
         raise HTTPException(status_code=422, detail="as_of required")
     session_d = as_of.astimezone(HCM).date()
     eng_hash = active_engine_config_hash()
+    code = body.portfolio or "sim_default"
+    port, _pid = resolve_portfolio_as_of(
+        conn,
+        portfolio_code=code,
+        as_of=as_of,
+        config_hash=eng_hash,
+        init_path=port_p,
+    )
     notional = Decimal(body.notional) if body.notional else None
     qty = body.qty
     limit_px = Decimal(body.limit) if body.limit else None
@@ -147,6 +155,10 @@ def post_pretrade(
             n_prior_sessions=0,
             adv20_shares=adv_shares,
         )
+        hold_syms = [h.symbol for h in (port.holdings if port else ())]
+        marks = load_holding_marks(
+            conn, symbols=[*hold_syms, sym], as_of=as_of, session_date=session_d
+        )
         result = pretrade(
             symbol=body.symbol,
             side=side_u,
@@ -164,8 +176,9 @@ def post_pretrade(
             portfolio=port,
             limits=limits,
             fees=fees,
-            portfolio_id=body.portfolio or "sim_default",
+            portfolio_id=code,
             universe=[sym],
+            marks=marks,
         )
     except PretradeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -216,8 +229,13 @@ def _log_notionals_vnd(lo_bn: float = 1.0, hi_bn: float = 50.0, n: int = 12) -> 
 
 
 def _rho_participation_grid() -> list[float]:
-    """Participation rate ρ grid for cost surface (FORMULAS §C5 schedule)."""
+    """Participation rate ρ grid (cost-curve schedule only)."""
     return [0.05, 0.10, 0.15, 0.20, 0.25, 0.30]
+
+
+def _tod_slot_labels() -> list[str]:
+    """CONT time-of-day slots for cost surface Y axis (FORMULAS §C3 UI)."""
+    return ["09:15", "10:00", "11:00", "13:00", "14:00", "14:30"]
 
 
 @router.get("/pretrade/cost-curve")
@@ -341,7 +359,11 @@ def pretrade_cost_surface(
     side: Annotated[str, Query()] = "BUY",
     portfolio: Annotated[str, Query()] = "sim_default",
 ) -> dict[str, Any]:
-    """FORMULAS §C3–§C5 — impact band + schedule over notional × participation (ρ) at as_of."""
+    """FORMULAS §C3 UI — impact vs notional × time-of-day (ρ-independent impact).
+
+    Impact I_bps does not depend on ρ; Y axis is CONT clock slots. Cells also
+    carry schedule minutes at ρ=0.10 starting from that slot for tooltips.
+    """
     from undercurrent.execution.impact import lot_round_quantity, schedule, sqrt_impact
 
     as_of_ts = _parse_as_of(as_of)
@@ -356,7 +378,8 @@ def pretrade_cost_surface(
     reject_n = Decimal(str(float(limits.order_notional_max_vnd.reject)))
     kappa = (float(limits.impact_kappa[0]), float(limits.impact_kappa[1]))
     notionals = _log_notionals_vnd()
-    rhos = _rho_participation_grid()
+    tod = _tod_slot_labels()
+    rho_fixed = 0.10
 
     adv_f = adv20_vnd(conn, symbol=sym, asof=session_d)
     sig = sigma_d(conn, symbol=sym, asof=session_d)
@@ -370,11 +393,13 @@ def pretrade_cost_surface(
         "mid": None,
         "axes": {
             "notional_vnd": [str(n) for n in notionals],
-            "rho": rhos,
+            "tod": tod,
+            "rho": [rho_fixed],  # compat: surface no longer varies in ρ
         },
         "cells": [],
         "warn_notional_vnd": str(warn_n),
         "reject_notional_vnd": str(reject_n),
+        "note": "impact_bps is ρ-independent (FORMULAS §C3); Y = time-of-day",
     }
     if book is None or not book.asks or not book.bids:
         return wrap(
@@ -397,9 +422,11 @@ def pretrade_cost_surface(
         n_prior_sessions=0,
         adv20_shares=adv_shares,
     )
-    start_slot = 0
+    # Map ToD labels onto CONT slot indices (~225 one-minute slots).
     cells: list[dict[str, Any]] = []
-    for rho in rhos:
+    n_slots = max(ev.by_slot.keys(), default=224) + 1
+    for yi, label in enumerate(tod):
+        start_slot = min(yi * max(1, n_slots // max(len(tod), 1)), max(0, n_slots - 1))
         for notional in notionals:
             Q = lot_round_quantity(
                 side=side_u,
@@ -420,7 +447,7 @@ def pretrade_cost_surface(
             )
             sched = schedule(
                 Q=Q,
-                rho=rho,
+                rho=rho_fixed,
                 ev=ev,
                 start_slot=start_slot,
                 adv20_shares=adv_shares,
@@ -428,7 +455,8 @@ def pretrade_cost_surface(
             cells.append(
                 {
                     "notional_vnd": str(notional),
-                    "rho": rho,
+                    "tod": label,
+                    "rho": rho_fixed,
                     "Q": Q,
                     "impact_bps_lo": imp.impact_bps[0],
                     "impact_bps_hi": imp.impact_bps[1],

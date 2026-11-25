@@ -100,8 +100,8 @@ def _apply_fills(
 
 def _apply_working_reserves(port: SimPortfolioProvider, reserves: Sequence[WorkingReserve]) -> None:
     for r in reserves:
-        if r.side == "BUY" and r.cash_vnd > 0:
-            port.reserve_buy(r.order_id, r.cash_vnd)
+        if r.side == "BUY" and (r.cash_vnd > 0 or r.qty > 0):
+            port.reserve_buy(r.order_id, r.cash_vnd, symbol=r.symbol, qty=r.qty)
         elif r.side == "SELL" and r.qty > 0:
             port.reserve_sell(r.order_id, r.symbol, r.qty)
 
@@ -271,12 +271,45 @@ def working_reserves_from_db_rows(rows: Sequence[Any]) -> list[WorkingReserve]:
     return out
 
 
+def resolve_portfolio_as_of(
+    conn: Any,
+    *,
+    portfolio_code: str,
+    as_of: datetime,
+    config_hash: str,
+    init_path: Path | str,
+) -> tuple[PortfolioView | None, int | None]:
+    """Ledger portfolio for pretrade/gate: YAML seed + fills ≤ as_of + working reserves."""
+    from sqlalchemy import text
+
+    from undercurrent.risk.portfolio import YamlDemoPortfolioProvider
+
+    row = conn.execute(
+        text("SELECT portfolio_id FROM risk.portfolio WHERE code = :c"),
+        {"c": portfolio_code},
+    ).mappings().first()
+    if row is None:
+        # Fall back to static YAML when DB portfolio row missing (unit/demo)
+        return YamlDemoPortfolioProvider(init_path).get(), None
+    pid = int(row["portfolio_id"])
+    provider = load_provider_for_session(
+        conn,
+        session_date=session_date_of(as_of),
+        config_hash=config_hash,
+        init_path=init_path,
+        portfolio_id=pid,
+        as_of=as_of,
+    )
+    return provider.get(), pid
+
+
 __all__ = [
     "FillEvent",
     "WorkingReserve",
     "fills_from_db_rows",
     "format_stale_replay_warning",
     "load_provider_for_session",
+    "resolve_portfolio_as_of",
     "open_portfolio_as_of",
     "rebuild_opening",
     "session_start",

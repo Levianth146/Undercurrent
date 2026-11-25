@@ -10,8 +10,54 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.common.clock import session_date_of
 from undercurrent.dq.types import Issue
+from undercurrent.execution.pretrade import default_paths, load_limits
 from undercurrent.execution.replay_semantics import order_is_gtc
 from undercurrent.risk.portfolio_ledger import session_start
+
+
+def check_holding_weight_breach(
+    conn: Connection,
+    *,
+    session_date: date,
+    portfolio_code: str = "sim_default",
+) -> list[Issue]:
+    """WARN when any holding weight exceeds post_trade_weight.reject (FORMULAS §C6 / §R)."""
+    from undercurrent.store import queries as q
+
+    limits = load_limits(default_paths()[0])
+    cap = float(limits.post_trade_weight.reject)
+    snap = q.portfolio_snapshot(conn, code=portfolio_code, on_date=session_date)
+    if not snap:
+        return []
+    issues: list[Issue] = []
+    for h in snap.get("holdings") or []:
+        w = h.get("weight")
+        if w is None:
+            continue
+        try:
+            wf = float(w)
+        except (TypeError, ValueError):
+            continue
+        if wf > cap + 1e-12:
+            issues.append(
+                Issue(
+                    issue_type="HOLDING_WEIGHT_BREACH",
+                    severity="WARN",
+                    session_date=session_date,
+                    symbol=str(h.get("symbol") or ""),
+                    details={
+                        "weight": wf,
+                        "reject_cap": cap,
+                        "qty": h.get("qty"),
+                        "mtm_vnd": h.get("mtm_vnd"),
+                        "message": (
+                            f"holding weight {wf:.1%} exceeds reject cap {cap:.0%}"
+                        ),
+                    },
+                    source="risk",
+                )
+            )
+    return issues
 
 
 def check_sim_ledger_invariants(

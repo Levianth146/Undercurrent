@@ -162,7 +162,12 @@ export function App() {
         return <BlotterPanel lang={lang} refreshKey={refreshKey} />;
       case "portfolio":
         return (
-          <PortfolioPanel lang={lang} date={panelCtx.date} refreshKey={refreshKey} />
+          <PortfolioPanel
+            lang={lang}
+            date={panelCtx.date}
+            slot={panelCtx.slot}
+            refreshKey={refreshKey}
+          />
         );
       case "batch":
         return <BatchEvalPanel lang={lang} refreshKey={refreshKey} />;

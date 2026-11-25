@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
 import type { ColDef, ICellRendererParams } from "ag-grid-community";
@@ -15,6 +15,7 @@ import { formatQty } from "../../format/qty";
 import { formatPrice } from "../../format/price";
 import { formatPct } from "../../format/pct";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import {
   categoryAxisLabel,
   chartGrid,
@@ -46,15 +47,25 @@ type SettleLot = {
 export function PortfolioPanel({
   lang,
   date,
+  slot,
   refreshKey,
 }: {
   lang: Lang;
   date: string;
+  slot: string;
   refreshKey: number;
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
+  const [narrow, setNarrow] = useState(
+    () => (typeof window !== "undefined" ? window.innerWidth < 1400 : false),
+  );
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 1400);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const q = useQuery({
-    queryKey: ["portfolio", date, refreshKey],
+    queryKey: ["portfolio", date, slot, refreshKey],
     queryFn: () =>
       apiGet<{
         cash_vnd?: string;
@@ -68,23 +79,30 @@ export function PortfolioPanel({
         settled?: Record<string, number>;
         unsettled?: Record<string, number>;
         settlement_calendar?: SettleLot[];
+        same_day_trades?: Record<string, unknown>[];
+        snapshot_label?: { vi?: string; en?: string };
         reserves?: { buy_cash_vnd?: string; sell_qty?: Record<string, number> };
-      }>(`/portfolio/sim_default?date=${date}`),
+      }>(`/portfolio/sim_default?date=${date}&at=${encodeURIComponent(slot)}`),
   });
   const d = q.data?.body.data;
+  const snapLabel =
+    lang === "en"
+      ? d?.snapshot_label?.en || `At slot ${slot}`
+      : d?.snapshot_label?.vi || `Tại slot ${slot}`;
+  const dayTrades = (d?.same_day_trades || []) as Record<string, unknown>[];
   const holdings = (d?.holdings || d?.positions || []) as Holding[];
   const warn = d?.weight_warn ?? 0.2;
   const reject = d?.weight_reject ?? 0.3;
   const cal = d?.settlement_calendar || [];
   const analysis = useQuery({
-    queryKey: ["portfolio-analysis", date, refreshKey],
+    queryKey: ["portfolio-analysis", date, slot, refreshKey],
     queryFn: () =>
       apiGet<{
         nav_history?: { session_date?: string; nav_vnd?: string; cash_vnd?: string }[];
         weight_history?: Record<string, unknown>[];
         latest_pnl?: { symbol?: string; pnl_vnd?: string; mtm_vnd?: string }[];
         cash_ledger?: Record<string, unknown>[];
-      }>(`/portfolio/sim_default/analysis?date=${date}`),
+      }>(`/portfolio/sim_default/analysis?date=${date}&at=${encodeURIComponent(slot)}`),
   });
   const colors = useMemo(() => cssChartColors(), []);
   const a = analysis.data?.body.data;
@@ -141,7 +159,7 @@ export function PortfolioPanel({
         splitLine: { lineStyle: { color: colors.grid } },
         max: 0.4,
       },
-      series: symList.map((sym) => ({
+      series: symList.map((sym, idx) => ({
         name: sym,
         type: "line" as const,
         showSymbol: false,
@@ -149,9 +167,23 @@ export function PortfolioPanel({
           const v = p[sym];
           return typeof v === "number" ? v : v != null ? Number(v) : null;
         }),
+        ...(idx === 0
+          ? {
+              markLine: {
+                symbol: "none",
+                silent: true,
+                label: { show: false },
+                lineStyle: { type: "dashed" as const, width: 1 },
+                data: [
+                  { yAxis: warn, lineStyle: { color: colors.warn } },
+                  { yAxis: reject, lineStyle: { color: colors.down } },
+                ],
+              },
+            }
+          : {}),
       })),
     };
-  }, [a?.weight_history, colors, lang]);
+  }, [a?.weight_history, colors, lang, warn, reject]);
   const pnlCols = useMemo<ColDef<{ symbol?: string; pnl_vnd?: string; mtm_vnd?: string }>[]>(
     () => [
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
@@ -182,21 +214,26 @@ export function PortfolioPanel({
           return k || "—";
         },
       },
-      { field: "session_date", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
-      { field: "side", headerName: t(lang, "col.side"), width: 70 },
+      { field: "session_date", headerName: t(lang, "col.date"), width: 110, minWidth: 100, cellClass: "uc-num" },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, minWidth: 72 },
+      { field: "side", headerName: t(lang, "col.side"), width: 70, minWidth: 60 },
       {
         field: "cash_vnd",
         headerName: t(lang, "portfolio.cash"),
+        minWidth: 110,
         width: 130,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueGetter: (p) => p.data?.cash_vnd ?? p.data?.cash_proceeds,
+        valueGetter: (p) => {
+          const k = String(p.data?.kind || "");
+          if (k === "T+2_pending") return null;
+          return p.data?.cash_vnd;
+        },
         valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
       },
       {
         field: "settle_on",
-        headerName: lang === "en" ? "Settles" : "Ngày T+2",
+        headerName: t(lang, "portfolio.settleDate"),
         width: 110,
         cellClass: "uc-num",
       },
@@ -205,12 +242,14 @@ export function PortfolioPanel({
   );
 
   const cols = useMemo<ColDef<Holding>[]>(
-    () => [
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 90, minWidth: 80, pinned: "left" },
+    () => {
+      const out: ColDef<Holding>[] = [
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 90, minWidth: 80, pinned: "left", flex: 0 },
       {
         field: "qty",
         headerName: t(lang, "col.qty"),
         width: 100,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
@@ -219,6 +258,7 @@ export function PortfolioPanel({
         field: "last_px",
         headerName: t(lang, "portfolio.lastPx"),
         width: 110,
+        flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatPrice(p.value as string | null | undefined, lang),
@@ -264,13 +304,18 @@ export function PortfolioPanel({
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
-    ],
-    [lang, warn, reject],
+    ];
+      if (narrow) {
+        return out.filter((c) => c.field !== "last_px");
+      }
+      return out;
+    },
+    [lang, warn, reject, narrow],
   );
 
   const calCols = useMemo<ColDef<SettleLot>[]>(
     () => [
-      { field: "settle_on", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
+      { field: "settle_on", headerName: t(lang, "portfolio.settleDate"), width: 110, cellClass: "uc-num" },
       { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
       { field: "side", headerName: t(lang, "col.side"), width: 70 },
       {
@@ -281,7 +326,7 @@ export function PortfolioPanel({
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
-      { field: "trade_date", headerName: t(lang, "col.date"), width: 110, cellClass: "uc-num" },
+      { field: "trade_date", headerName: t(lang, "portfolio.tradeDate"), width: 110, cellClass: "uc-num" },
     ],
     [lang],
   );
@@ -318,6 +363,9 @@ export function PortfolioPanel({
           flexWrap: "wrap",
         }}
       >
+        <span data-testid="portfolio-snapshot-label" style={{ fontFamily: "var(--font-ui)" }}>
+          {snapLabel}
+        </span>
         <span>
           {t(lang, "portfolio.cash")}: {formatVnd(cash, lang)}
         </span>
@@ -327,6 +375,11 @@ export function PortfolioPanel({
         <span style={{ color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
           {t(lang, "portfolio.weightLimits")}
         </span>
+        {dayTrades.length > 0 ? (
+          <span data-testid="portfolio-same-day-trades" title={t(lang, "portfolio.dayTrades.tip")}>
+            {t(lang, "portfolio.dayTrades.label")}: {dayTrades.length}
+          </span>
+        ) : null}
       </div>
       {/* Top: holdings | weight bars with limits */}
       <div
@@ -348,10 +401,9 @@ export function PortfolioPanel({
             localeText={gridLocaleText(lang)}
             headerHeight={24}
             rowHeight={22}
-            suppressHorizontalScroll={false}
-            onFirstDataRendered={(e) => {
-              e.api.autoSizeColumns(["weight", "symbol", "unsettled_qty"], false);
-            }}
+            suppressHorizontalScroll
+            onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
+            onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
           />
         </div>
         <div

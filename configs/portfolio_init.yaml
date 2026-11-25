@@ -8,8 +8,9 @@ holdings:
     settled_qty: 10000
     unsettled_qty: 0
   - symbol: VNM
-    settled_qty: 5000
-    unsettled_qty: 1000
+    # Seed lots are treated as already settled (no orphan T+2 without trade_date).
+    settled_qty: 6000
+    unsettled_qty: 0
   - symbol: HPG
     settled_qty: 20000
     unsettled_qty: 0

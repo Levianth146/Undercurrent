@@ -547,11 +547,15 @@ def book_day(
             for p in report_pulls
             if str(p.get("kind") or "PULL").upper() in day_kinds
         ]
-    day_pull_count = int(kind_counts.get("PULL") or 0) + int(
-        kind_counts.get("REPRICE") or 0
-    )
-    if not day_pull_count:
-        day_pull_count = len(day_pulls)
+    # "rút lệnh" = PULL only; REPRICE counted separately ("dời giá")
+    pulls_only = [
+        e for e in day_pulls if str(e.get("kind") or "").upper() == "PULL"
+    ]
+    reprices_only = [
+        e for e in day_pulls if str(e.get("kind") or "").upper() == "REPRICE"
+    ]
+    day_pull_count = int(kind_counts.get("PULL") or 0) or len(pulls_only)
+    day_reprice_count = int(kind_counts.get("REPRICE") or 0) or len(reprices_only)
 
     slot_events = [_unwrap_details(dict(e)) for e in events]
     if (at and not whole_day) and not slot_events and day_pulls:
@@ -566,6 +570,7 @@ def book_day(
         "universe_n": universe_n or 30,
         "day_pulls": day_pulls,
         "day_pull_count": day_pull_count,
+        "day_reprice_count": day_reprice_count,
         "events_from": events_from,
         "at": at,
         "whole_day": whole_day,
@@ -871,7 +876,7 @@ def list_sim_orders(
             """
             SELECT o.order_id, o.portfolio_id, o.symbol, o.side, o.qty, o.limit_px,
                    o.decision_ts, o.arrival_ts, o.status, o.pretrade, o.tca, o.run_id,
-                   o.research_mode, o.gate_overall, o.is_simulated,
+                   o.research_mode, o.gate_overall, o.is_simulated, o.notes,
                    coalesce(f.filled_qty, 0)::bigint AS filled_qty,
                    f.avg_px
             FROM exec.sim_order o
@@ -986,19 +991,24 @@ def list_sim_fills(
 
 
 def portfolio_snapshot(
-    conn: Connection, *, code: str, on_date: date
+    conn: Connection,
+    *,
+    code: str,
+    on_date: date,
+    at: str | None = None,
 ) -> dict[str, Any] | None:
-    """End-of-session ledger for ``on_date`` = YAML seed + fills ≤ EOD + T+2.
+    """Ledger for ``on_date`` = YAML seed + fills ≤ as_of + T+2.
 
-    Includes ``on_date``'s fills (cash after trades, unsettled T+2). Not the
-    static risk.portfolio row.
+    ``at`` = HH:MM (HCM) → point-in-time slot; omit / 09:00 → opening; else EOD 15:00.
+    Includes same-day trades, cash after trades, unsettled T+2. Not the static
+    risk.portfolio row.
     """
     from decimal import Decimal
     from zoneinfo import ZoneInfo
 
     from undercurrent.execution.integrity import active_engine_config_hash
     from undercurrent.execution.pretrade import default_paths
-    from undercurrent.risk.portfolio_ledger import load_provider_for_session
+    from undercurrent.risk.portfolio_ledger import load_provider_for_session, session_start
 
     port = conn.execute(
         text("SELECT portfolio_id, code, name FROM risk.portfolio WHERE code = :c"),
@@ -1009,17 +1019,36 @@ def portfolio_snapshot(
     pid = int(port["portfolio_id"])
     _, _, init_path = default_paths()
     eng_hash = active_engine_config_hash()
-    # End of CONT session (HCM) so D's fills are included.
-    eod = datetime(
-        on_date.year, on_date.month, on_date.day, 15, 0, 0, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh")
-    )
+    hcm = ZoneInfo("Asia/Ho_Chi_Minh")
+    opening = False
+    if at and len(at) >= 4 and ":" in at:
+        hh, mm = at.split(":")[:2]
+        as_of = datetime(
+            on_date.year, on_date.month, on_date.day, int(hh), int(mm), 0, tzinfo=hcm
+        )
+        opening = int(hh) < 9 or (int(hh) == 9 and int(mm) == 0)
+        snapshot_label_vi = (
+            f"Đầu phiên {on_date.isoformat()}"
+            if opening
+            else f"Tại slot {at}"
+        )
+        snapshot_label_en = (
+            f"Session open {on_date.isoformat()}" if opening else f"At slot {at}"
+        )
+    else:
+        # End of CONT session (HCM) so D's fills are included.
+        as_of = datetime(on_date.year, on_date.month, on_date.day, 15, 0, 0, tzinfo=hcm)
+        snapshot_label_vi = f"Cuối phiên {on_date.isoformat()}"
+        snapshot_label_en = f"Session close {on_date.isoformat()}"
+    if opening:
+        as_of = session_start(on_date)
     provider = load_provider_for_session(
         conn,
         session_date=on_date,
         config_hash=eng_hash,
         init_path=init_path,
         portfolio_id=pid,
-        as_of=eod,
+        as_of=as_of,
     )
     view = provider.get()
     assert view is not None
@@ -1111,12 +1140,13 @@ def portfolio_snapshot(
             WHERE o.portfolio_id = :p
               AND o.research_mode = FALSE
               AND f.config_hash = :h
+              AND f.ts <= :as_of
               AND (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= :d
             GROUP BY 1, 2, 3
             ORDER BY 3, 1
             """
         ),
-        {"p": pid, "h": eng_hash, "d": on_date},
+        {"p": pid, "h": eng_hash, "d": on_date, "as_of": as_of},
     ).mappings().all()
     for fr in fill_cal:
         td = fr["trade_date"]
@@ -1136,6 +1166,36 @@ def portfolio_snapshot(
             }
         )
     settlement_calendar.sort(key=lambda x: (x["settle_on"], x["symbol"]))
+    # Same-day trades (fills) with ts ≤ as_of on on_date
+    same_day = conn.execute(
+        text(
+            """
+            SELECT f.fill_id, f.ts, o.order_id, o.symbol, o.side, f.px, f.qty, f.fee_vnd
+            FROM exec.sim_fill f
+            JOIN exec.sim_order o ON o.order_id = f.order_id
+            WHERE o.portfolio_id = :p
+              AND o.research_mode = FALSE
+              AND f.config_hash = :h
+              AND (f.ts AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = :d
+              AND f.ts <= :as_of
+            ORDER BY f.ts, f.fill_id
+            """
+        ),
+        {"p": pid, "h": eng_hash, "d": on_date, "as_of": as_of},
+    ).mappings().all()
+    same_day_trades = [
+        {
+            "fill_id": int(r["fill_id"]),
+            "ts": r["ts"].isoformat() if hasattr(r["ts"], "isoformat") else str(r["ts"]),
+            "order_id": int(r["order_id"]),
+            "symbol": r["symbol"],
+            "side": r["side"],
+            "px": str(r["px"]),
+            "qty": int(r["qty"]),
+            "fee_vnd": str(r["fee_vnd"]),
+        }
+        for r in same_day
+    ]
     snap = conn.execute(
         text(
             """
@@ -1164,6 +1224,9 @@ def portfolio_snapshot(
         "holdings": holdings,
         "positions": holdings,
         "settlement_calendar": settlement_calendar,
+        "same_day_trades": same_day_trades,
+        "snapshot_label": {"vi": snapshot_label_vi, "en": snapshot_label_en},
+        "as_of": as_of.isoformat(),
         "snapshot": dict(snap) if snap else None,
         "date": on_date.isoformat(),
         "reserves": reserves,

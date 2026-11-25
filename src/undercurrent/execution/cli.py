@@ -169,13 +169,12 @@ def _submit_sim_order(
     reserve_qty = 0
     if status == "WORKING":
         i_hi = float(result.impact_bps[1])
+        reserve_qty = int(result.Q)  # remaining shares (BUY weight + SELL sellable)
         if side == "BUY":
             ph = p_hat_hi(mid_dec=mid, side="BUY", i_hi_bps=i_hi)
             reserve_cash = buy_reserve_vnd(
                 qty=result.Q, p_hat=ph, fee_rate=float(fees.buy_fee_rate)
             )
-        else:
-            reserve_qty = int(result.Q)
 
     # arrival_ts + run_id are NOT NULL in schema — always set
     pretrade_payload = result_to_json(result)
@@ -202,7 +201,7 @@ def _submit_sim_order(
     )
     if status == "WORKING" and sim_port is not None:
         if side == "BUY" and reserve_cash > 0:
-            sim_port.reserve_buy(oid, reserve_cash)
+            sim_port.reserve_buy(oid, reserve_cash, symbol=symbol, qty=int(result.Q))
         elif side == "SELL" and reserve_qty > 0:
             sim_port.reserve_sell(oid, symbol, reserve_qty)
     return oid

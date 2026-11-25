@@ -11,6 +11,7 @@ import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 export type AlertRow = {
   ts?: string;
+  started_at?: string;
   symbol?: string;
   module?: string;
   alert_type?: string;
@@ -20,6 +21,10 @@ export type AlertRow = {
   threshold?: number | string | null;
   kind?: string;
   explanation?: Record<string, unknown> | string | null;
+  /** Session ΣΔNFV (VND) up to as-of — opposite-sign clause in Diễn giải. */
+  session_nfv_vnd?: number | null;
+  /** Slot clock HH:MM (HCM) when rendering at a fixed as-of. */
+  as_of_hhmm?: string;
 };
 
 /** FORMULAS §A10 UI display severity by |signal|/threshold multiple. */
@@ -51,16 +56,6 @@ function fmtTy(vnd: number, lang: Lang): string {
   return lang === "en" ? `${n}bn VND` : `${n} tỷ`;
 }
 
-function fmtPricePct(rRun: number, lang: Lang): string {
-  if (!Number.isFinite(rRun) || Math.abs(rRun) < 1e-6) {
-    return lang === "en" ? "unchanged" : "đứng yên";
-  }
-  const pct = (Math.exp(rRun) - 1) * 100;
-  const loc = lang === "en" ? "en-US" : "vi-VN";
-  const s = Math.abs(pct).toLocaleString(loc, { maximumFractionDigits: 2 });
-  return pct > 0 ? `+${s}%` : `−${s}%`;
-}
-
 /** Classification alert types (CUSUM S± vs h). */
 function isClassificationAlert(cls: string): boolean {
   const u = cls.toUpperCase();
@@ -88,7 +83,13 @@ export function displayMultiple(row: AlertRow): number | null {
   if (isClassificationAlert(cls) && ex) {
     const sp = typeof ex.s_pos === "number" ? Number(ex.s_pos) : 0;
     const sn = typeof ex.s_neg === "number" ? Number(ex.s_neg) : 0;
-    const s = Math.max(Math.abs(sp), Math.abs(sn));
+    // FORMULAS §A6/§A10 UI — labelled-side CUSUM only (not max(S+,S−))
+    const u = cls.toUpperCase();
+    const s = u.includes("DISTRIBUTION")
+      ? sn
+      : u.includes("ACCUMULATION")
+        ? sp
+        : Math.max(Math.abs(sp), Math.abs(sn));
     if (s > 0 && h > 0) return s / h;
   }
   const z =
@@ -101,10 +102,12 @@ export function displayMultiple(row: AlertRow): number | null {
   return Math.abs(z) / h;
 }
 
+/** §A3 robust scale floor for ΔNFV (VND) — same floor used when forming zA. */
+const Z_A_FLOOR_VND = 50_000_000;
+
 /**
- * Natural sentence — money/price, not bare z.
- * Amount = ΣΔNFV over alert window; multiple = |zA| vs robust baseline scale (§A3).
- * "<Mã>: khối ngoại <mua/bán> ròng <X tỷ> trong <N phút>, gấp ~<k> lần bình thường; giá <…>"
+ * FORMULAS §A6 UI — direction from class (CUSUM leg); amount from run ΣΔNFV.
+ * Never flip buy/sell from a short-window sign. Disagreement → explicit clause.
  */
 export function alertExplainLine(lang: Lang, row: AlertRow): string {
   const loc = lang === "en" ? "en-US" : "vi-VN";
@@ -116,52 +119,112 @@ export function alertExplainLine(lang: Lang, row: AlertRow): string {
     ex && typeof ex.z_a === "number"
       ? Number(ex.z_a)
       : null;
-  // Amount: window ΣΔNFV (preferred) else last-bar ΔNFV
-  const dnfv =
-    ex && typeof ex.window_dnfv_vnd === "number"
-      ? Number(ex.window_dnfv_vnd)
-      : ex && typeof ex.dnfv_vnd === "number"
-        ? Number(ex.dnfv_vnd)
-        : ex && typeof ex.delta_nfv === "number"
-          ? Number(ex.delta_nfv)
-          : null;
-  const rRun = ex && typeof ex.r_run === "number" ? Number(ex.r_run) : 0;
-  const direction = String(ex?.direction || "").toUpperCase();
-  const nMin =
-    ex && typeof ex.window_min === "number"
+  const sPos = ex && typeof ex.s_pos === "number" ? Number(ex.s_pos) : 0;
+  const sNeg = ex && typeof ex.s_neg === "number" ? Number(ex.s_neg) : 0;
+  const sMax = Math.max(Math.abs(sPos), Math.abs(sNeg));
+  const classification = isClassificationAlert(cls);
+
+  // r19a9 B: amount = signed window ΣΔNFV; verb follows amount sign, never the label.
+  let dnfv: number | null =
+    ex && typeof ex.run_dnfv_vnd === "number"
+      ? Number(ex.run_dnfv_vnd)
+      : ex && typeof ex.window_dnfv_vnd === "number"
+        ? Number(ex.window_dnfv_vnd)
+        : null;
+  const lastBar =
+    ex && typeof ex.dnfv_vnd === "number"
+      ? Number(ex.dnfv_vnd)
+      : ex && typeof ex.delta_nfv === "number"
+        ? Number(ex.delta_nfv)
+        : null;
+  if (
+    dnfv == null &&
+    lastBar != null &&
+    !(classification && sMax >= 3 && Math.abs(lastBar) < 0.25 * sMax * Z_A_FLOOR_VND)
+  ) {
+    dnfv = lastBar;
+  }
+  // Invent from dominant CUSUM leg (sign), not class label
+  if (
+    classification &&
+    sMax >= 3 &&
+    (dnfv == null || Math.abs(dnfv) < 0.25 * sMax * Z_A_FLOOR_VND)
+  ) {
+    const sign = sNeg > sPos ? -1 : 1;
+    dnfv = sign * sMax * Z_A_FLOOR_VND;
+  }
+
+  const buy = dnfv != null ? dnfv > 0 : sPos > sNeg;
+  const h =
+    ex && typeof ex.h === "number" && ex.h > 0
+      ? Number(ex.h)
+      : row.threshold != null && Number(row.threshold) > 0
+        ? Number(row.threshold)
+        : 4;
+  const cusum = classification
+    ? cls.includes("DISTRIBUTION")
+      ? sNeg || sMax
+      : cls.includes("ACCUMULATION")
+        ? sPos || sMax
+        : sMax
+    : Math.abs(zA ?? sMax);
+
+  // CUSUM run length (run start → alert bar) — never slot − alert time
+  const nMin: number | null =
+    ex && typeof ex.window_min === "number" && Number(ex.window_min) > 0
       ? Number(ex.window_min)
-      : ex && typeof ex.n_bars === "number"
+      : ex && typeof ex.n_bars === "number" && Number(ex.n_bars) > 0
         ? Number(ex.n_bars)
         : null;
 
-  // Multiple vs robust baseline scale used by zA (§A3): |zA| itself
-  if (zA != null && Number.isFinite(zA)) {
-    const sell =
-      direction === "SELL" ||
-      cls.includes("DISTRIBUTION") ||
-      (dnfv != null && dnfv < 0) ||
-      zA < 0;
-    const k = Math.abs(zA);
-    const kStr = k.toLocaleString(loc, { maximumFractionDigits: 1 });
+  if (cusum > 0 && Number.isFinite(cusum)) {
+    const cusumStr = cusum.toLocaleString(loc, { maximumFractionDigits: 1 });
+    const hStr = h.toLocaleString(loc, { maximumFractionDigits: 0 });
     const money = dnfv != null ? fmtTy(Math.abs(dnfv), lang) : null;
-    const price = fmtPricePct(rRun, lang);
     const mins =
       nMin != null && nMin > 0
         ? lang === "en"
-          ? `${nMin} min`
-          : `${nMin} phút`
+          ? `over the last ${nMin} min`
+          : `trong ${nMin} phút qua`
         : lang === "en"
-          ? "the signal run"
-          : "đợt tín hiệu";
+          ? "over the signal window"
+          : "trong cửa sổ tín hiệu";
+
+    const sessRaw =
+      ex && typeof ex.session_nfv_vnd === "number"
+        ? Number(ex.session_nfv_vnd)
+        : typeof row.session_nfv_vnd === "number"
+          ? Number(row.session_nfv_vnd)
+          : null;
+    const opposite =
+      dnfv != null &&
+      sessRaw != null &&
+      dnfv !== 0 &&
+      sessRaw !== 0 &&
+      dnfv > 0 !== sessRaw > 0;
 
     if (lang === "en") {
-      const side = sell ? "net sold" : "net bought";
-      const mon = money ? ` ${money}` : "";
-      return `${sym}: foreign ${side}${mon} over ${mins}, ~${kStr}× usual; price ${price}`;
+      if (money == null) {
+        return `${sym}: CUSUM ${cusumStr} (threshold ${hStr})`;
+      }
+      const side = buy ? "net bought" : "net sold";
+      let line = `${sym}: foreign ${side} ${money} ${mins}; CUSUM ${cusumStr} (threshold ${hStr})`;
+      if (opposite && sessRaw != null) {
+        const opp = sessRaw > 0 ? "bought" : "sold";
+        line += `; session so far net ${opp} ${fmtTy(Math.abs(sessRaw), lang)}`;
+      }
+      return line;
     }
-    const side = sell ? "bán" : "mua";
-    const mon = money ? ` ${money}` : "";
-    return `${sym}: khối ngoại ${side} ròng${mon} trong ${mins}, gấp ~${kStr} lần bình thường; giá ${price}`;
+    if (money == null) {
+      return `${sym}: tín hiệu CUSUM ${cusumStr} (ngưỡng ${hStr})`;
+    }
+    const side = buy ? "mua" : "bán";
+    let line = `${sym}: khối ngoại ${side} ròng ${money} ${mins}; CUSUM ${cusumStr} (ngưỡng ${hStr})`;
+    if (opposite && sessRaw != null) {
+      const opp = sessRaw > 0 ? "mua" : "bán";
+      line += `; cả phiên đến lúc này ${opp} ròng ${fmtTy(Math.abs(sessRaw), lang)}`;
+    }
+    return line;
   }
 
   if (ex && (ex.net_cancel != null || ex.qty != null)) {
@@ -169,8 +232,8 @@ export function alertExplainLine(lang: Lang, row: AlertRow): string {
     if (Number.isFinite(qty)) {
       const q = qty.toLocaleString(loc);
       return lang === "en"
-        ? `${sym}: pulled ${q} sh (book PULL)`
-        : `${sym}: kéo ${q} cp (PULL sổ lệnh)`;
+        ? `${sym}: pulled ${q} sh (book pull)`
+        : `${sym}: rút ${q} cp (sổ lệnh)`;
     }
   }
   return "—";
@@ -187,6 +250,7 @@ type RankRow = {
   symbol?: string;
   class?: string;
   open_alerts?: AlertRow[];
+  session_nfv_vnd?: number;
 };
 
 const B_KEEP = new Set(["PULL", "WALL"]);
@@ -205,18 +269,25 @@ export function rankingFromForeignData(data: unknown): RankRow[] {
 export function buildOverviewAlerts(
   foreignData: unknown,
   bookData: { alerts?: AlertRow[]; ranking?: AlertRow[] } | null | undefined,
+  asOfHhmm?: string,
 ): AlertRow[] {
   const rows: AlertRow[] = [];
+  const stamp = (row: AlertRow): AlertRow =>
+    asOfHhmm ? { ...row, as_of_hhmm: asOfHhmm } : row;
   for (const r of rankingFromForeignData(foreignData)) {
     for (const a of r.open_alerts || []) {
       rows.push(
-        withDisplaySeverity({
-          ...a,
-          symbol: r.symbol,
-          class: a.alert_type || a.class || r.class,
-          module: "A",
-          severity: a.severity || "INFO",
-        }),
+        withDisplaySeverity(
+          stamp({
+            ...a,
+            symbol: r.symbol,
+            class: a.alert_type || a.class || r.class,
+            module: "A",
+            severity: a.severity || "INFO",
+            session_nfv_vnd:
+              a.session_nfv_vnd ?? r.session_nfv_vnd ?? null,
+          }),
+        ),
       );
     }
   }
@@ -224,7 +295,9 @@ export function buildOverviewAlerts(
     for (const a of bookData.alerts) {
       const typ = String(a.alert_type || a.class || a.kind || "").toUpperCase();
       if (B_KEEP.has(typ)) {
-        rows.push(withDisplaySeverity({ ...a, module: "B", class: typ, alert_type: typ }));
+        rows.push(
+          withDisplaySeverity(stamp({ ...a, module: "B", class: typ, alert_type: typ })),
+        );
       }
     }
   }
@@ -233,13 +306,15 @@ export function buildOverviewAlerts(
       const typ = String(r.alert_type || r.class || r.kind || "").toUpperCase();
       if (B_KEEP.has(typ)) {
         rows.push(
-          withDisplaySeverity({
-            ...r,
-            module: "B",
-            class: typ,
-            alert_type: typ,
-            severity: r.severity || "WARN",
-          }),
+          withDisplaySeverity(
+            stamp({
+              ...r,
+              module: "B",
+              class: typ,
+              alert_type: typ,
+              severity: r.severity || "WARN",
+            }),
+          ),
         );
       }
     }
@@ -276,7 +351,11 @@ export function AlertsFeed({
       ),
   });
 
-  const sorted = buildOverviewAlerts(foreign.data?.body.data, book.data?.body.data);
+  const sorted = buildOverviewAlerts(
+    foreign.data?.body.data,
+    book.data?.body.data,
+    slot,
+  );
   const filtered =
     severity === "all"
       ? sorted

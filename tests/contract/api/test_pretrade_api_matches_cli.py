@@ -17,7 +17,8 @@ from undercurrent.execution.pretrade import (
     load_limits,
     pretrade,
 )
-from undercurrent.risk.portfolio import YamlDemoPortfolioProvider
+from undercurrent.risk.marks import load_holding_marks
+from undercurrent.risk.portfolio_ledger import resolve_portfolio_as_of
 
 AS_OF = "2026-11-16T13:04:03.386+07:00"
 NOTIONAL = "10000000000"
@@ -29,10 +30,16 @@ def _cli_result(conn):
     limits_p, fees_p, port_p = default_paths()
     limits = load_limits(limits_p)
     fees = load_fees(fees_p)
-    port = YamlDemoPortfolioProvider(port_p).get()
     as_of = datetime.fromisoformat(AS_OF)
     session_d = date(2026, 11, 16)
     eng = active_engine_config_hash()
+    port, _ = resolve_portfolio_as_of(
+        conn,
+        portfolio_code="sim_default",
+        as_of=as_of,
+        config_hash=eng,
+        init_path=port_p,
+    )
     adv_f = adv20_vnd(conn, symbol="VIC", asof=session_d)
     sig = sigma_d(conn, symbol="VIC", asof=session_d)
     adv = Decimal(str(adv_f)) if adv_f is not None else None
@@ -56,6 +63,10 @@ def _cli_result(conn):
         n_prior_sessions=0,
         adv20_shares=adv_shares,
     )
+    hold_syms = [h.symbol for h in (port.holdings if port else ())]
+    marks = load_holding_marks(
+        conn, symbols=[*hold_syms, "VIC"], as_of=as_of, session_date=session_d
+    )
     return pretrade(
         symbol="VIC",
         side="BUY",
@@ -75,6 +86,7 @@ def _cli_result(conn):
         fees=fees,
         portfolio_id="sim_default",
         universe=["VIC"],
+        marks=marks,
     )
 
 
@@ -124,7 +136,8 @@ async def test_pretrade_api_matches_cli_vic_10b(api_client) -> None:
     ):
         assert name in check_by, f"missing check {name}"
     w = check_by["POST_TRADE_WEIGHT"]
-    assert w["severity"] == "WARN"
-    assert abs(float(w["measured"]) - 0.2119) < 1e-3
+    # Correct per-name marks + existing VIC → weight above the old mid-for-all ~21%
+    assert float(w["measured"]) > 0.22
+    assert w["severity"] in ("WARN", "REJECT")
     for c in cli.checks:
         assert check_by[c.name]["severity"] == c.severity

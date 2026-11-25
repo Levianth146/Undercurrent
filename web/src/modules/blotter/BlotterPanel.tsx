@@ -10,6 +10,7 @@ import { t } from "../../i18n";
 import { gridLocaleText, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
+import { formatPct } from "../../format/pct";
 import { formatPrice } from "../../format/price";
 import { formatQty } from "../../format/qty";
 import { OrderDetail } from "./OrderDetail";
@@ -46,6 +47,7 @@ type OrderRow = {
   side?: string;
   status?: string;
   gate_overall?: string;
+  notes?: string | null;
   qty?: number;
   filled_qty?: number;
   avg_px?: string | number;
@@ -73,6 +75,14 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const [id, setId] = useState<string | null>(null);
   const [autoPicked, setAutoPicked] = useState(false);
+  const [narrow, setNarrow] = useState(
+    () => (typeof window !== "undefined" ? window.innerWidth < 1400 : false),
+  );
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 1400);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const list = useQuery({
     queryKey: ["sim-orders", refreshKey],
     queryFn: () => apiGet<{ items?: OrderRow[] } | OrderRow[]>("/sim/orders"),
@@ -126,16 +136,37 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
   const colors = useMemo(() => cssChartColors(), []);
 
   const cols = useMemo<ColDef<OrderRow>[]>(
-    () => [
-      { field: "order_id", headerName: t(lang, "col.orderId"), width: 90, cellClass: "uc-num" },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
-      { field: "side", headerName: t(lang, "col.side"), width: 70 },
-      { field: "status", headerName: t(lang, "col.status"), width: 120, minWidth: 110 },
+    () => {
+      const out: ColDef<OrderRow>[] = [
+      { field: "order_id", headerName: t(lang, "col.orderId"), width: 90, minWidth: 80, cellClass: "uc-num" },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, minWidth: 72 },
+      { field: "side", headerName: t(lang, "col.side"), width: 70, minWidth: 60 },
+      { field: "status", headerName: t(lang, "col.status"), width: 130, minWidth: 120 },
       {
         field: "gate_overall",
         headerName: t(lang, "col.gate"),
-        width: 80,
+        width: 90,
+        minWidth: 80,
         valueFormatter: (p) => severityLabel(lang, p.value as string),
+      },
+      {
+        field: "notes",
+        headerName: lang === "en" ? "Notes" : "Ghi chú",
+        flex: 1,
+        minWidth: 120,
+        valueGetter: (p) => {
+          const notes = p.data?.notes ? String(p.data.notes) : "";
+          if (!narrow) return notes || "—";
+          const refused = tcaRefusedQty(p.data?.tca);
+          if (refused != null && refused > 0) {
+            const tag =
+              lang === "en"
+                ? `refused ${formatQty(refused, lang)}`
+                : `từ chối ${formatQty(refused, lang)}`;
+            return notes ? `${notes}; ${tag}` : tag;
+          }
+          return notes || "—";
+        },
       },
       {
         field: "qty",
@@ -172,7 +203,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => tcaIsBps(p.data?.tca),
-        valueFormatter: (p) => formatBps(p.value as number | null | undefined),
+        valueFormatter: (p) => formatBps(p.value as number | null | undefined, lang),
       },
       {
         colId: "fee_bps",
@@ -181,7 +212,7 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => tcaFeeBps(p.data?.tca),
-        valueFormatter: (p) => formatBps(p.value as number | null | undefined),
+        valueFormatter: (p) => formatBps(p.value as number | null | undefined, lang),
       },
       {
         colId: "refused_qty",
@@ -192,8 +223,13 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
         valueGetter: (p) => tcaRefusedQty(p.data?.tca),
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
-    ],
-    [lang],
+    ];
+      if (narrow) {
+        return out.filter((c) => c.colId !== "fee_bps" && c.colId !== "refused_qty");
+      }
+      return out;
+    },
+    [lang, narrow],
   );
 
   const quickRead = (d?.quick_read as { vi?: string; en?: string } | undefined) || null;
@@ -203,17 +239,10 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     let wSum = 0;
     let wIs = 0;
     let nFilled = 0;
-    let bandLo: number | null = null;
-    let bandHi: number | null = null;
     let refusedNum = 0;
     let refusedDen = 0;
     for (const r of rows) {
       const st = String(r.status || "").toUpperCase();
-      const band = resolveForecastBps(r.pretrade || {}, r.tca || {});
-      if (band && st !== "CANCELLED") {
-        bandLo = bandLo == null ? band[0] : Math.min(bandLo, band[0]);
-        bandHi = bandHi == null ? band[1] : Math.max(bandHi, band[1]);
-      }
       const filled = Number(r.filled_qty ?? 0);
       const refused = Number(tcaRefusedQty(r.tca) ?? 0);
       refusedNum += refused;
@@ -227,8 +256,18 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
     }
     const avgIs = wSum > 0 ? wIs / wSum : null;
     const refusedShare = refusedDen > 0 ? refusedNum / refusedDen : null;
-    return { n: nFilled, avgIs, bandLo, bandHi, refusedShare };
+    return { n: nFilled, avgIs, refusedShare };
   }, [rows]);
+
+  const orderBand = useMemo(() => {
+    if (!id) return { bandLo: null as number | null, bandHi: null as number | null };
+    const row = rows.find((r) => String(r.order_id) === id);
+    if (!row) return { bandLo: null, bandHi: null };
+    const band = resolveForecastBps(row.pretrade || {}, row.tca || {});
+    return band
+      ? { bandLo: band[0], bandHi: band[1] }
+      : { bandLo: null, bandHi: null };
+  }, [id, rows]);
 
   const isChartOpt = useMemo(() => {
     // Exclude CANCELLED from the IS chart.
@@ -395,6 +434,21 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
             headerHeight={24}
             rowHeight={22}
             domLayout={gridAuto ? "autoHeight" : "normal"}
+            suppressHorizontalScroll
+            onGridSizeChanged={(e) => {
+              try {
+                e.api.sizeColumnsToFit();
+              } catch {
+                /* grid not ready */
+              }
+            }}
+            onFirstDataRendered={(e) => {
+              try {
+                e.api.sizeColumnsToFit();
+              } catch {
+                /* grid not ready */
+              }
+            }}
             onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
           />
         </div>
@@ -419,19 +473,19 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
           </span>
           <span>
             {t(lang, "blotter.avgIs")}:{" "}
-            {summary.avgIs == null ? "—" : formatBps(summary.avgIs)}
+            {summary.avgIs == null ? "—" : formatBps(summary.avgIs, lang)}
           </span>
           <span>
             {t(lang, "blotter.forecastBand")}:{" "}
-            {summary.bandLo == null || summary.bandHi == null
+            {orderBand.bandLo == null || orderBand.bandHi == null
               ? "—"
-              : `${formatBps(summary.bandLo)} … ${formatBps(summary.bandHi)}`}
+              : `${formatBps(orderBand.bandLo, lang)} … ${formatBps(orderBand.bandHi, lang)}`}
           </span>
           <span>
             {t(lang, "blotter.refusedShare")}:{" "}
             {summary.refusedShare == null
               ? "—"
-              : `${(summary.refusedShare * 100).toFixed(1)}%`}
+              : formatPct(summary.refusedShare, lang, { asFraction: true, digits: 1 })}
           </span>
         </div>
       </div>

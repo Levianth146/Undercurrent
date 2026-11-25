@@ -1088,6 +1088,8 @@ def insert_sim_order(conn: Connection, row: dict[str, Any]) -> int:
     if "order_id" in row:
         msg = "insert_sim_order refuses explicit order_id; let the sequence assign"
         raise ValueError(msg)
+    payload = dict(row)
+    payload.setdefault("notes", None)
     ensure_sim_order_seq_at_least_max(conn)
     res = conn.execute(
         text(
@@ -1096,16 +1098,16 @@ def insert_sim_order(conn: Connection, row: dict[str, Any]) -> int:
                 portfolio_id, symbol, side, qty, limit_px, participation,
                 decision_ts, arrival_ts, status, pretrade, tca, run_id,
                 is_simulated, research_mode, gate_overall,
-                reserve_cash_vnd, reserve_qty
+                reserve_cash_vnd, reserve_qty, notes
             ) VALUES (
                 :portfolio_id, :symbol, :side, :qty, :limit_px, :participation,
                 :decision_ts, :arrival_ts, :status, CAST(:pretrade AS jsonb),
                 CAST(:tca AS jsonb), :run_id, TRUE, :research_mode, :gate_overall,
-                :reserve_cash_vnd, :reserve_qty
+                :reserve_cash_vnd, :reserve_qty, :notes
             ) RETURNING order_id
             """
         ),
-        row,
+        payload,
     )
     return int(res.scalar_one())
 

@@ -283,6 +283,76 @@ def _check(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PostTradeWeightInputs:
+    """FORMULAS §C6 — post-trade concentration inputs (weight / HHI / Top3)."""
+
+    post_qty: int
+    weight: float
+    weights_map: dict[str, float]
+    cash_after: Decimal
+    positions_vnd: dict[str, Decimal]
+
+
+def post_trade_weight_inputs(
+    *,
+    portfolio: PortfolioView,
+    symbol: str,
+    side: Literal["BUY", "SELL"],
+    Q: int,
+    mid: Decimal,
+    marks: Mapping[str, Decimal] | None,
+    p_hat: Decimal,
+    fee_rate: Decimal,
+) -> PostTradeWeightInputs:
+    """FORMULAS §C6 — existing settled+unsettled + working BUY qty + new Q; per-name marks."""
+    sym = symbol.upper()
+    working = portfolio.working_buy_qty(sym)
+    base = portfolio.qty(sym) + working
+    post_q = base + Q if side == "BUY" else max(0, base - Q)
+
+    mark_map: dict[str, Decimal] = {}
+    if marks:
+        for mk, mv in marks.items():
+            mark_map[str(mk).upper()] = Decimal(str(mv))
+    mark_map[sym] = mid  # traded name always at order mid
+
+    positions: dict[str, Decimal] = {}
+    seen = False
+    for h in portfolio.holdings:
+        key = h.symbol.upper()
+        q = post_q if key == sym else (h.settled_qty + h.unsettled_qty)
+        px = mid if key == sym else mark_map.get(key)
+        if px is None or q <= 0:
+            continue
+        positions[h.symbol] = Decimal(q) * px
+        if key == sym:
+            seen = True
+    if not seen and post_q > 0:
+        positions[symbol] = Decimal(post_q) * mid
+
+    if side == "BUY":
+        cash_after = portfolio.cash_vnd - (Decimal(Q) * p_hat * (Decimal(1) + fee_rate))
+    else:
+        # SELL: cash rises by net proceeds (weight of remaining shares falls)
+        cash_after = portfolio.cash_vnd + (
+            Decimal(Q) * p_hat * (Decimal(1) - fee_rate)
+        )
+    wmap = weights(cash_after, positions)
+    w_i = 0.0
+    for name, wi in wmap.items():
+        if name.upper() == sym:
+            w_i = float(wi)
+            break
+    return PostTradeWeightInputs(
+        post_qty=post_q,
+        weight=w_i,
+        weights_map=wmap,
+        cash_after=cash_after,
+        positions_vnd=positions,
+    )
+
+
 def run_limit_gate(
     *,
     side: Literal["BUY", "SELL"],
@@ -300,6 +370,7 @@ def run_limit_gate(
     adv20_vnd: Decimal | None,
     mid: Decimal,
     opposite_working: bool = False,
+    marks: Mapping[str, Decimal] | None = None,
 ) -> list[LimitCheck]:
     """FORMULAS §C6 — including DATA_QUALITY, SELF_CROSS (§S1c), PORTFOLIO_MISSING."""
     checks: list[LimitCheck] = []
@@ -432,18 +503,21 @@ def run_limit_gate(
         )
         checks.append(_check("CASH", "PASS", float(portfolio.cash_vnd), None, "N/A for SELL"))
 
-    # post-trade weights
-    positions: dict[str, Decimal] = {}
-    for h in portfolio.holdings:
-        px = mid if h.symbol.upper() == symbol.upper() else mid  # demo: use mid for all
-        positions[h.symbol] = Decimal(h.settled_qty + h.unsettled_qty) * px
-    post_q = portfolio.qty(symbol) + (Q if side == "BUY" else -Q)
-    positions[symbol] = Decimal(max(post_q, 0)) * mid
-    cash_after = portfolio.cash_vnd - (
-        Q * p_hat * (Decimal(1) + Decimal(str(fee))) if side == "BUY" else Decimal(0)
+    # post-trade weights — FORMULAS §C6 (per-name marks; existing + working BUY + Q)
+    fee_dec = Decimal(str(fee))
+    pt = post_trade_weight_inputs(
+        portfolio=portfolio,
+        symbol=symbol,
+        side=side,
+        Q=Q,
+        mid=mid,
+        marks=marks,
+        p_hat=p_hat,
+        fee_rate=fee_dec,
     )
-    w = weights(cash_after, positions)
-    w_i = w.get(symbol, 0.0)
+    post_q = pt.post_qty
+    w = pt.weights_map
+    w_i = pt.weight
     sev = _wr(w_i, limits.post_trade_weight)
     checks.append(
         _check(
@@ -451,7 +525,7 @@ def run_limit_gate(
             sev,
             w_i,
             limits.post_trade_weight.model_dump(),
-            "post-trade weight",
+            "post-trade weight (existing+working+new)",
         )
     )
     hhi_v = hhi(w)
@@ -522,6 +596,7 @@ def pretrade(
     universe: Sequence[str] | None = None,
     is_future: bool | None = None,
     opposite_working: bool = False,
+    marks: Mapping[str, Decimal] | None = None,
 ) -> PretradeResult:
     """Pure pretrade of (inputs, state ≤ as_of, configs). FORMULAS §C."""
     validate_request(
@@ -676,6 +751,7 @@ def pretrade(
         adv20_vnd=adv20_vnd,
         mid=mid,
         opposite_working=opposite_working,
+        marks=marks,
     )
     overall = _worst(checks)
 
