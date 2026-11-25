@@ -1,4 +1,4 @@
-# Observability — Sentry (F010)
+# Observability — Sentry (F010 / F010b)
 
 Error tracking for **collector** (EC2), **API** (FastAPI), **cycle runner**, and **web** (React). No Session Replay. No UI redesign.
 
@@ -20,18 +20,24 @@ Also always disabled when:
 Never commit real DSNs. Root `.env.example` and `web/.env.example` list empty placeholders only.
 
 `SENTRY_ENVIRONMENT` = `dev` | `ec2` (default `dev`).  
-`release` = `git rev-parse --short HEAD` (or `unknown`).
+`release` = `SENTRY_RELEASE` if set (EC2 has no `.git`), else `git rev-parse --short HEAD`.  
+Web release = `VITE_GIT_SHA` injected via Vite `define` (same fallbacks).
 
 Fixed `server_name`: `collector-ec2` (collector), `api-dev` (API). Cycle uses `cycle-dev` / `cycle-ec2`.
 
 ## What is sent
 
-- Unhandled exceptions and 5xx request failures (API FastAPI/Starlette integrations).
-- Process crashes / `capture_exception` if called explicitly.
+- Unhandled exceptions and **5xx** request failures (API FastAPI/Starlette integrations).
+- Structlog events at level ≥ **error** (processor after redaction — LoggingIntegration alone sees nothing because structlog prints to stdout).
+- Explicit ops captures:
+  - NEO / SSI **login failure** (fingerprint `neo-login` / `ssi-login`)
+  - Stream **STREAM_STALE** watchdog (failed to recover within `stream_stale_sec`; fingerprint `stream-stale`) — **not** routine GAP/reconnect
+  - Cycle **stage failure** (fingerprint `cycle`, stage, date)
 
 ## What is **not** sent
 
-- Expected domain outcomes: `409 DUPLICATE_PRETRADE`, risk gate `REJECT` messages, **all 4xx** validation / client errors (`RequestValidationError`, FastAPI `HTTPException` 400–499).
+- **API only:** expected domain outcomes — `409 DUPLICATE_PRETRADE`, risk gate `REJECT`, **all 4xx** validation / client errors. Collector/cycle report all errors (including 401 handshake).
+- Routine GAP / successful reconnect noise.
 - Session Replay (disabled; if ever enabled, web must use `maskAllText` / equivalent).
 - Default PII (`send_default_pii=False`).
 - Local variables in stack frames (`include_local_variables=False`).
@@ -40,15 +46,29 @@ Fixed `server_name`: `collector-ec2` (collector), `api-dev` (API). Cycle uses `c
 
 SDK `EventScrubber(recursive=True)` with denylist extended by:
 
-`token`, `access_token`, `refresh_token`, `consumer_id`, `consumer_secret`, `private_key`, `otp`, `password`, `account`, `account_no`, `pin` (plus common auth header / API-key aliases).
+`token`, `access_token`, `refresh_token`, `consumer_id`, `consumer_secret`, `private_key`, `otp`, `password`, `account`, `account_no`, `pin` (plus auth header / API-key aliases).
+
+Key match is **exact** on normalized key (`lowercase`, `-` → `_`) — not substring (`total_amount` stays).
 
 `before_send` / `before_breadcrumb` additionally:
 
-- strip **URL query strings**
-- redact any value whose key matches the denylist
-- redact `token=…` / `account=…`-style assignments and `Authorization: Bearer …` in free text
+- strip **URL query strings** on `http(s)://` and `ws(s)://` substrings
+- redact `token=…` assignments and JSON/repr forms (`"access_token": "…"`, `'password': '…'`)
+- **value registry:** live secrets from Settings (NEO/SSI credentials, `UC_API_KEY`) plus tokens registered on login/refresh — every exact occurrence → `<REDACTED>`
 
-Unit proof: `tests/unit/common/test_sentry_scrub.py`.
+Unit proof: `tests/unit/common/test_sentry_scrub.py`, `web/src/sentry.test.ts`.
+
+## Owner self-test
+
+With a real DSN set for the target (never commit it):
+
+```bash
+uv run python -m undercurrent.common.sentry_selftest --target api
+uv run python -m undercurrent.common.sentry_selftest --target cycle
+uv run python -m undercurrent.common.sentry_selftest --target collector
+```
+
+Sends **one** exception whose message embeds `token=FAKE…`, `"access_token": "FAKE…"`, and `wss://…?token=FAKE`. Confirm the Sentry UI shows only `<REDACTED>` / query-stripped URLs.
 
 ## Code entry points
 

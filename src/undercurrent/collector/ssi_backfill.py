@@ -493,15 +493,37 @@ def main(argv: list[str] | None = None) -> None:
         print("reason=USAGE missing optional extra [ssi]")
         raise SystemExit(EXIT_USAGE) from None
 
+    from undercurrent.common.sentry_setup import (
+        capture_ops_failure,
+        init_sentry,
+        register_secret,
+        register_secrets_from_settings,
+    )
     from undercurrent.providers.ssi.auth import SsiAuth
     from undercurrent.providers.ssi.rest import SdkTransport, SsiRestClient
 
+    init_sentry(
+        dsn=settings.sentry_dsn_collector,
+        server_name="collector-ec2",
+        environment=settings.sentry_environment,
+        settings=settings,
+    )
+    register_secrets_from_settings(settings)
     auth = SsiAuth(settings)
     try:
         auth.ensure_session()
     except AuthError as exc:
+        capture_ops_failure(
+            "ssi_login_failed",
+            exc=exc,
+            fingerprint=["collector", "ssi-login"],
+            reason=exc.reason,
+        )
         print(f"reason={exc.reason}")
         raise SystemExit(EXIT_AUTH if exc.reason == "AUTH" else EXIT_USAGE) from None
+    # Register live SSI token if present on the auth object.
+    for attr in ("access_token", "token", "bearer_token"):
+        register_secret(getattr(auth, attr, None))
     transport = SdkTransport(auth)
     client = SsiRestClient(transport=transport, auth=auth, rate=1.0)
     code = asyncio.run(

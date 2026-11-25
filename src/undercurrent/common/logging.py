@@ -35,12 +35,16 @@ def redact_processor(
 
 
 def configure_logging(level: str = "INFO") -> None:
+    from undercurrent.common.sentry_setup import structlog_sentry_processor
+
     logging.basicConfig(level=getattr(logging, level.upper(), logging.INFO))
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
             redact_processor,
+            # After redaction — forwards level>=error to Sentry (PrintLogger sees nothing).
+            structlog_sentry_processor,
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(

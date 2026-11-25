@@ -16,7 +16,11 @@ from undercurrent.common.settings import get_settings
 def create_app() -> FastAPI:
     settings = get_settings()
     assert_bind_allowed(settings)
-    init_api_sentry(settings.sentry_dsn_api, environment=settings.sentry_environment)
+    init_api_sentry(
+        settings.sentry_dsn_api,
+        environment=settings.sentry_environment,
+        settings=settings,
+    )
 
     app = FastAPI(
         title="Undercurrent Read API",

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from undercurrent.common.sentry_setup import init_sentry
+from undercurrent.common.sentry_setup import capture_ops_failure, init_sentry
 from undercurrent.common.settings import get_settings
 from undercurrent.ops.fingerprints import (
     engine_fingerprint,
@@ -357,6 +357,13 @@ def run_cycle(
                         finished_at=finished,
                     )
                 print(f"ERROR {d} {stage}: {exc}", file=sys.stderr)
+                capture_ops_failure(
+                    "cycle_stage_failed",
+                    exc=exc,
+                    fingerprint=["cycle", stage, d.isoformat()],
+                    stage=stage,
+                    session_date=d.isoformat(),
+                )
                 raise
 
     try:
@@ -412,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         dsn=settings.sentry_dsn_cycle,
         server_name="cycle-dev" if settings.sentry_environment == "dev" else "cycle-ec2",
         environment=settings.sentry_environment,
+        settings=settings,
     )
     root = Path(args.bronze_root) if args.bronze_root else Path(settings.bronze_dir)
     through = date.fromisoformat(args.through)

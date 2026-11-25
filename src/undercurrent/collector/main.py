@@ -34,7 +34,11 @@ from undercurrent.collector.universe import (
 )
 from undercurrent.common.clock import now_hcm, session_date_of
 from undercurrent.common.logging import configure_logging, get_logger
-from undercurrent.common.sentry_setup import init_sentry
+from undercurrent.common.sentry_setup import (
+    capture_ops_failure,
+    init_sentry,
+    register_secret,
+)
 from undercurrent.common.settings import Settings, get_settings
 from undercurrent.providers.neo.auth import ProviderSession
 from undercurrent.providers.neo.auth import login as neo_login
@@ -163,7 +167,9 @@ async def login_with_retry(
         kwargs["dq"] = dq
     for attempt in range(1, max_attempts + 1):
         try:
-            return await login_fn(**kwargs)
+            sess = await login_fn(**kwargs)
+            register_secret(getattr(sess, "access_token", None))
+            return sess
         except Exception as exc:  # noqa: BLE001
             last = exc
             if dq is not None:
@@ -179,6 +185,12 @@ async def login_with_retry(
                 )
             await asyncio.sleep(backoff_sec * attempt)
     assert last is not None
+    capture_ops_failure(
+        "neo_login_failed",
+        exc=last,
+        fingerprint=["collector", "neo-login"],
+        attempts=max_attempts,
+    )
     raise last
 
 
@@ -241,6 +253,7 @@ async def apply_token_refresh(
     """Re-login without closing the live WebSocket; update REST + next handshake token."""
     del session  # replaced entirely
     new = await login_with_retry(login_fn, auth_kwargs, dq=dq, backoff_sec=1.0)
+    register_secret(new.access_token)
     rest.token = new.access_token
     stream.next_handshake_token = new.access_token
     _conn_record(
@@ -424,17 +437,31 @@ class CollectorApp:
                     detail={"reason": "missing_credentials"},
                 )
             )
+            capture_ops_failure(
+                "neo_missing_credentials",
+                fingerprint=["collector", "neo-login"],
+                reason="missing_credentials",
+            )
             self._publish_health()
             raise SystemExit("NEO_USERNAME/NEO_PASSWORD required")
 
-        self.session = await login(
-            auth_url=self.settings.neo_auth_url,
-            username=self.settings.neo_username,
-            password=self.settings.neo_password,
-            device_id=self.settings.neo_device_id,
-            refresh_lead_sec=self.settings.neo_token_refresh_lead_sec,
-            dq=self.dq,
-        )
+        try:
+            self.session = await login(
+                auth_url=self.settings.neo_auth_url,
+                username=self.settings.neo_username,
+                password=self.settings.neo_password,
+                device_id=self.settings.neo_device_id,
+                refresh_lead_sec=self.settings.neo_token_refresh_lead_sec,
+                dq=self.dq,
+            )
+        except Exception as exc:  # noqa: BLE001
+            capture_ops_failure(
+                "neo_login_failed",
+                exc=exc,
+                fingerprint=["collector", "neo-login"],
+            )
+            raise
+        register_secret(self.session.access_token)
         self.auth_ok = True
         _conn_record(
             self.writer,
@@ -579,6 +606,19 @@ class CollectorApp:
                             "phase": phase,
                         },
                     )
+                )
+                # Watchdog: failed to recover within stream_stale window — one event.
+                capture_ops_failure(
+                    "stream_stale_watchdog",
+                    fingerprint=["collector", "stream-stale"],
+                    stream_stale_sec=stale_sec,
+                    phase=phase,
+                )
+                # warning — not error: avoid double-send via structlog_sentry_processor
+                log.warning(
+                    "stream_stale_watchdog",
+                    stream_stale_sec=stale_sec,
+                    phase=phase,
                 )
                 self.streaming = False
                 return
@@ -1056,6 +1096,7 @@ def main(argv: list[str] | None = None) -> None:
         dsn=settings.sentry_dsn_collector,
         server_name="collector-ec2",
         environment=settings.sentry_environment,
+        settings=settings,
     )
     app = CollectorApp(settings=settings)
     if args.no_cont:

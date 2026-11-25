@@ -1,10 +1,12 @@
-"""Sentry init + scrubbing (F010). Empty DSN / CI / pytest → disabled."""
+"""Sentry init + scrubbing (F010/F010b). Empty DSN / CI / pytest → disabled."""
 
 from __future__ import annotations
 
 import os
 import re
 import subprocess
+import sys
+from collections.abc import MutableMapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -33,15 +35,59 @@ _EXTRA_DENYLIST: tuple[str, ...] = (
 
 DENYLIST: list[str] = list(dict.fromkeys([*DEFAULT_DENYLIST, *_EXTRA_DENYLIST]))
 
-_DENY_KEY_RE = re.compile(
-    r"|".join(re.escape(k) for k in sorted(DENYLIST, key=len, reverse=True)),
-    re.IGNORECASE,
-)
-# Query/body fragments like token=abc or account=123456
+
+def _norm_key(key: str) -> str:
+    return key.lower().replace("-", "_")
+
+
+_DENY_KEYS_NORM: frozenset[str] = frozenset(_norm_key(k) for k in DENYLIST)
+
+# Query/body: token=abc ; JSON/repr: "access_token": "…" / 'password': '…'
 _DENY_ASSIGN_RE = re.compile(
     rf"(?i)\b(?:{'|'.join(re.escape(k) for k in _EXTRA_DENYLIST)})\s*=\s*([^\s&;\"']+)"
 )
+_DENY_JSON_RE = re.compile(
+    rf"(?i)([\"'])({'|'.join(re.escape(k) for k in _EXTRA_DENYLIST)})\1\s*:\s*([\"'])(.*?)\3"
+)
 _BEARER_RE = re.compile(r"(?i)(authorization\s*[:=]\s*)(bearer\s+)?\S+")
+_URL_RE = re.compile(r"(?:https?|wss?)://[^\s\"'<>]+", re.IGNORECASE)
+
+# Live secret values registered at init / token refresh (exact substring replace).
+_SECRET_VALUES: set[str] = set()
+
+# API-only: drop expected 4xx / DUPLICATE_PRETRADE / risk REJECT.
+_DROP_DOMAIN_ERRORS: bool = False
+_SENTRY_ENABLED: bool = False
+
+
+def register_secret(value: str | None) -> None:
+    """Add a live secret for value-based redaction (tokens, accounts, keys)."""
+    if value is None:
+        return
+    s = str(value).strip()
+    if len(s) < 3:
+        return
+    _SECRET_VALUES.add(s)
+
+
+def clear_secret_registry() -> None:
+    """Test helper — empty the live-secret registry."""
+    _SECRET_VALUES.clear()
+
+
+def register_secrets_from_settings(settings: Any) -> None:
+    """Seed registry from Settings / env-backed credentials."""
+    for attr in (
+        "neo_username",
+        "neo_password",
+        "neo_device_id",
+        "ssi_client_id",
+        "ssi_api_key",
+        "ssi_api_secret",
+        "ssi_private_key",
+        "uc_api_key",
+    ):
+        register_secret(getattr(settings, attr, None))
 
 
 def git_short_sha() -> str:
@@ -58,6 +104,14 @@ def git_short_sha() -> str:
         return "unknown"
 
 
+def resolve_release() -> str:
+    """Prefer SENTRY_RELEASE (EC2 has no .git); else git short SHA."""
+    env = os.environ.get("SENTRY_RELEASE", "").strip()
+    if env:
+        return env
+    return git_short_sha()
+
+
 def sentry_force_disabled() -> bool:
     """Tests / e2e / CI never send — even if a DSN is present in the environment."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -69,6 +123,16 @@ def sentry_force_disabled() -> bool:
     return flag in {"1", "true", "yes"}
 
 
+def sentry_enabled() -> bool:
+    return _SENTRY_ENABLED and not sentry_force_disabled()
+
+
+def _key_denied(key: str | None) -> bool:
+    if key is None:
+        return False
+    return _norm_key(str(key)) in _DENY_KEYS_NORM
+
+
 def _strip_url_query(url: str) -> str:
     parts = urlsplit(url)
     if not parts.query and not parts.fragment:
@@ -76,15 +140,23 @@ def _strip_url_query(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
+def _scrub_secret_substrings(s: str) -> str:
+    for secret in sorted(_SECRET_VALUES, key=len, reverse=True):
+        if secret and secret in s:
+            s = s.replace(secret, "<REDACTED>")
+    return s
+
+
 def _scrub_string(value: str) -> str:
-    s = _BEARER_RE.sub(r"\1\2<REDACTED>", value)
+    s = _scrub_secret_substrings(value)
+    s = _BEARER_RE.sub(r"\1\2<REDACTED>", s)
     s = _DENY_ASSIGN_RE.sub(lambda m: m.group(0).split("=", 1)[0] + "=<REDACTED>", s)
-    # Strip query strings embedded in free text
+    s = _DENY_JSON_RE.sub(r"\1\2\1: \3<REDACTED>\3", s)
+    # Strip query strings in http(s)/ws(s) URL-shaped substrings
     if "://" in s and "?" in s:
-        # Only rewrite URL-shaped substrings
         chunks: list[str] = []
         last = 0
-        for m in re.finditer(r"https?://[^\s\"']+", s):
+        for m in _URL_RE.finditer(s):
             chunks.append(s[last : m.start()])
             chunks.append(_strip_url_query(m.group(0)))
             last = m.end()
@@ -94,8 +166,8 @@ def _scrub_string(value: str) -> str:
 
 
 def scrub_value(key: str | None, value: Any) -> Any:
-    """Recursively redact denylist keys and sensitive string patterns."""
-    if key is not None and _DENY_KEY_RE.search(str(key)):
+    """Recursively redact denylist keys (exact normalized match) and patterns."""
+    if _key_denied(key):
         return "<REDACTED>"
     if isinstance(value, dict):
         return {k: scrub_value(str(k), v) for k, v in value.items()}
@@ -109,10 +181,9 @@ def scrub_value(key: str | None, value: Any) -> Any:
 
 
 def scrub_event_dict(event: dict[str, Any]) -> dict[str, Any]:
-    """In-place-safe deep scrub used by before_send / unit tests."""
+    """Deep scrub used by before_send / unit tests."""
     scrubbed = scrub_value(None, event)
     assert isinstance(scrubbed, dict)
-    # Request URL query
     req = scrubbed.get("request")
     if isinstance(req, dict) and isinstance(req.get("url"), str):
         req["url"] = _strip_url_query(req["url"])
@@ -121,10 +192,9 @@ def scrub_event_dict(event: dict[str, Any]) -> dict[str, Any]:
         headers = req.get("headers")
         if isinstance(headers, dict):
             req["headers"] = {
-                k: ("<REDACTED>" if _DENY_KEY_RE.search(str(k)) else scrub_value(str(k), v))
+                k: ("<REDACTED>" if _key_denied(k) else scrub_value(str(k), v))
                 for k, v in headers.items()
             }
-    # Breadcrumbs
     crumbs = scrubbed.get("breadcrumbs")
     if isinstance(crumbs, dict):
         values = crumbs.get("values")
@@ -143,25 +213,22 @@ def scrub_event_dict(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_expected_domain_error(hint: dict[str, Any] | None) -> bool:
-    """409 DUPLICATE_PRETRADE, 4xx validation, risk REJECT — do not report."""
-    if not hint:
+    """API-only: 409 DUPLICATE_PRETRADE, 4xx validation, risk REJECT."""
+    if not _DROP_DOMAIN_ERRORS or not hint:
         return False
     exc_info = hint.get("exc_info")
     if not exc_info or len(exc_info) < 2:
         return False
     exc = exc_info[1]
-    # Starlette / FastAPI HTTPException
     status = getattr(exc, "status_code", None)
     detail = getattr(exc, "detail", None)
     if status is not None and 400 <= int(status) < 500:
         return True
     if isinstance(detail, dict) and str(detail.get("error") or "") == "DUPLICATE_PRETRADE":
         return True
-    # Pydantic / FastAPI validation
     name = type(exc).__name__
     if name in {"RequestValidationError", "ValidationError", "ResponseValidationError"}:
         return True
-    # Risk gate REJECT surfaced as exception message (defensive)
     msg = str(exc)
     if "DUPLICATE_PRETRADE" in msg:
         return True
@@ -190,63 +257,128 @@ def before_breadcrumb(crumb: dict[str, Any], hint: dict[str, Any]) -> dict[str, 
     return crumb
 
 
+def capture_ops_failure(
+    message: str,
+    *,
+    exc: BaseException | None = None,
+    fingerprint: list[str] | None = None,
+    **extra: Any,
+) -> None:
+    """Explicit ops capture (login / stream-stale / cycle stage). No-op if disabled."""
+    if not sentry_enabled():
+        return
+    with sentry_sdk.push_scope() as scope:
+        if fingerprint:
+            scope.fingerprint = fingerprint
+        for k, v in extra.items():
+            scope.set_extra(k, v)
+        if exc is not None:
+            sentry_sdk.capture_exception(exc)
+        else:
+            sentry_sdk.capture_message(message, level="error")
+
+
+def structlog_sentry_processor(
+    logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Forward level>=error to Sentry AFTER redaction. PrintLogger still emits."""
+    del logger, method_name
+    if not sentry_enabled():
+        return event_dict
+    level = str(event_dict.get("level") or "").lower()
+    if level not in {"error", "exception", "critical"}:
+        return event_dict
+    exc_info = event_dict.get("exc_info")
+    with sentry_sdk.push_scope() as scope:
+        for k, v in event_dict.items():
+            if k in {"event", "level", "timestamp", "exc_info"}:
+                continue
+            scope.set_extra(str(k), v)
+        if exc_info:
+            if exc_info is True:
+                sentry_sdk.capture_exception(sys.exc_info())
+            elif isinstance(exc_info, tuple) and len(exc_info) == 3:
+                sentry_sdk.capture_exception(exc_info)
+            elif isinstance(exc_info, BaseException):
+                sentry_sdk.capture_exception(exc_info)
+            else:
+                sentry_sdk.capture_message(
+                    str(event_dict.get("event") or "error"), level="error"
+                )
+        else:
+            sentry_sdk.capture_message(
+                str(event_dict.get("event") or "error"), level="error"
+            )
+    return event_dict
+
+
+def _common_init_kwargs(*, dsn: str, environment: str, server_name: str) -> dict[str, Any]:
+    return {
+        "dsn": dsn,
+        "environment": environment,
+        "release": resolve_release(),
+        "server_name": server_name,
+        "send_default_pii": False,
+        "include_local_variables": False,
+        "event_scrubber": EventScrubber(denylist=DENYLIST, recursive=True),
+        "before_send": before_send,
+        "before_breadcrumb": before_breadcrumb,
+        "traces_sample_rate": 0.0,
+        "profiles_sample_rate": 0.0,
+    }
+
+
+def _resolve_env(environment: str | None) -> str:
+    env = (environment or os.environ.get("SENTRY_ENVIRONMENT") or "dev").strip()
+    return env if env in {"dev", "ec2"} else "dev"
+
+
 def init_sentry(
     *,
     dsn: str,
     server_name: str,
     environment: str | None = None,
+    settings: Any | None = None,
 ) -> bool:
-    """Initialize Sentry. Returns True if enabled."""
+    """Initialize Sentry for collector / cycle (domain 4xx NOT dropped)."""
+    global _DROP_DOMAIN_ERRORS, _SENTRY_ENABLED
     dsn = (dsn or "").strip()
     if not dsn or sentry_force_disabled():
+        _SENTRY_ENABLED = False
+        _DROP_DOMAIN_ERRORS = False
         return False
-    env = (environment or os.environ.get("SENTRY_ENVIRONMENT") or "dev").strip()
-    if env not in {"dev", "ec2"}:
-        env = "dev"
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=env,
-        release=git_short_sha(),
-        server_name=server_name,
-        send_default_pii=False,
-        include_local_variables=False,
-        event_scrubber=EventScrubber(denylist=DENYLIST, recursive=True),
-        before_send=before_send,
-        before_breadcrumb=before_breadcrumb,
-        traces_sample_rate=0.0,
-        profiles_sample_rate=0.0,
-        # No Session Replay (server SDK).
-    )
+    env = _resolve_env(environment)
+    _DROP_DOMAIN_ERRORS = False
+    if settings is not None:
+        register_secrets_from_settings(settings)
+    sentry_sdk.init(**_common_init_kwargs(dsn=dsn, environment=env, server_name=server_name))
+    _SENTRY_ENABLED = True
     return True
 
 
-def init_api_sentry(dsn: str, *, environment: str | None = None) -> bool:
+def init_api_sentry(
+    dsn: str, *, environment: str | None = None, settings: Any | None = None
+) -> bool:
+    """Initialize Sentry for FastAPI (drops expected 4xx / DUPLICATE_PRETRADE)."""
+    global _DROP_DOMAIN_ERRORS, _SENTRY_ENABLED
     from sentry_sdk.integrations.fastapi import FastApiIntegration
     from sentry_sdk.integrations.starlette import StarletteIntegration
 
     dsn = (dsn or "").strip()
     if not dsn or sentry_force_disabled():
+        _SENTRY_ENABLED = False
+        _DROP_DOMAIN_ERRORS = False
         return False
-    env = (environment or os.environ.get("SENTRY_ENVIRONMENT") or "dev").strip()
-    if env not in {"dev", "ec2"}:
-        env = "dev"
-    # Only 5xx count as failed requests — 4xx validation stays local.
+    env = _resolve_env(environment)
+    _DROP_DOMAIN_ERRORS = True
+    if settings is not None:
+        register_secrets_from_settings(settings)
     failed_5xx = set(range(500, 600))
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=env,
-        release=git_short_sha(),
-        server_name="api-dev",
-        send_default_pii=False,
-        include_local_variables=False,
-        event_scrubber=EventScrubber(denylist=DENYLIST, recursive=True),
-        before_send=before_send,
-        before_breadcrumb=before_breadcrumb,
-        traces_sample_rate=0.0,
-        profiles_sample_rate=0.0,
-        integrations=[
-            StarletteIntegration(failed_request_status_codes=failed_5xx),
-            FastApiIntegration(failed_request_status_codes=failed_5xx),
-        ],
-    )
+    kwargs = _common_init_kwargs(dsn=dsn, environment=env, server_name="api-dev")
+    kwargs["integrations"] = [
+        StarletteIntegration(failed_request_status_codes=failed_5xx),
+        FastApiIntegration(failed_request_status_codes=failed_5xx),
+    ]
+    sentry_sdk.init(**kwargs)
+    _SENTRY_ENABLED = True
     return True

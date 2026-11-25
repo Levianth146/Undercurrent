@@ -1,5 +1,5 @@
 /**
- * F010 — Sentry for the React console.
+ * F010/F010b — Sentry for the React console.
  * Empty VITE_SENTRY_DSN_WEB → disabled. No Session Replay.
  */
 import * as Sentry from "@sentry/react";
@@ -18,27 +18,50 @@ const DENY = [
   "pin",
   "authorization",
   "x-api-key",
+  "uc_api_key",
+  "api_key",
+  "api_secret",
 ] as const;
 
-const denyKey = new RegExp(DENY.join("|"), "i");
+const DENY_NORM = new Set(DENY.map((k) => k.toLowerCase().replace(/-/g, "_")));
+
+function normKey(key: string): string {
+  return key.toLowerCase().replace(/-/g, "_");
+}
+
+function keyDenied(key: string | null | undefined): boolean {
+  if (!key) return false;
+  return DENY_NORM.has(normKey(key));
+}
+
 const denyAssign = new RegExp(
   `\\b(?:${DENY.join("|")})\\s*=\\s*([^\\s&;"']+)`,
-  "i",
+  "gi",
 );
+const denyJson = new RegExp(
+  `(["'])(${DENY.join("|")})\\1\\s*:\\s*(["'])(.*?)\\3`,
+  "gi",
+);
+const urlRe = /(?:https?|wss?):\/\/[^\s"'<>]+/gi;
 
 function stripQuery(url: string): string {
   const i = url.indexOf("?");
   return i >= 0 ? url.slice(0, i) : url;
 }
 
-function scrubString(s: string): string {
+/** Exported for unit tests. */
+export function scrubString(s: string): string {
   let out = s.replace(/(authorization\s*[:=]\s*)(bearer\s+)?\S+/gi, "$1$2<REDACTED>");
   out = out.replace(denyAssign, (m) => `${m.split("=")[0]}=<REDACTED>`);
+  out = out.replace(denyJson, (_m, q1, key, q2) => `${q1}${key}${q1}: ${q2}<REDACTED>${q2}`);
+  if (out.includes("://") && out.includes("?")) {
+    out = out.replace(urlRe, (u) => stripQuery(u));
+  }
   return out;
 }
 
 function scrubUnknown(key: string | null, value: unknown): unknown {
-  if (key && denyKey.test(key)) return "<REDACTED>";
+  if (keyDenied(key)) return "<REDACTED>";
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const o = value as Record<string, unknown>;
     const next: Record<string, unknown> = {};
@@ -65,7 +88,6 @@ function scrubEvent(event: Sentry.Event): Sentry.Event {
 export function initWebSentry(): void {
   const dsn = (import.meta.env.VITE_SENTRY_DSN_WEB as string | undefined)?.trim() || "";
   if (!dsn) return;
-  // Vitest / Playwright / CI: never send even if a DSN leaked into the env.
   if (import.meta.env.MODE === "test") return;
   if ((import.meta.env.VITE_CI as string | undefined) === "1") return;
 
