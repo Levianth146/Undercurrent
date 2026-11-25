@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 from tests.e2e.web.viewports import VIEWPORTS
 
 MODULES = [
@@ -20,6 +21,7 @@ MODULES = [
     "portfolio",
     "batch",
     "method",
+    "pipeline",
 ]
 
 FILL_MODULES = {
@@ -278,7 +280,7 @@ def _assert_chart_axes_in_viewport(page, *, mid: str = "") -> None:
 
 
 def _prepare_module(page, mid: str) -> None:
-    page.get_by_test_id(f"nav-{mid}").click()
+    open_module(page, mid)
     if mid == "overview":
         page.wait_for_selector("[data-testid='overview-dq']", timeout=15_000)
         page.wait_for_selector("[data-testid='market-strip']", timeout=15_000)
@@ -291,7 +293,11 @@ def _prepare_module(page, mid: str) -> None:
         ).first
         if first.count():
             first.click()
-            page.wait_for_timeout(700)
+            page.wait_for_selector(
+                "[data-testid='foreign-detail-chart'] [data-uc-echarts='1']",
+                timeout=15_000,
+            )
+            page.wait_for_timeout(900)
     elif mid == "book":
         page.wait_for_selector("[data-testid='book-ranking']", timeout=15_000)
         page.wait_for_timeout(1200)
@@ -327,7 +333,11 @@ def _prepare_module(page, mid: str) -> None:
         ).filter(has_text="FILLED").first
         if filled.count():
             filled.click()
-        page.wait_for_selector("[data-testid='order-detail']", timeout=20_000)
+        # Outer wrapper always mounts when an order is selected; detail may still load.
+        page.wait_for_selector(
+            "[data-testid='blotter-order-detail'], [data-testid='order-detail']",
+            timeout=20_000,
+        )
         page.wait_for_timeout(800)
     elif mid in ("batch", "method"):
         page.wait_for_timeout(500)
@@ -345,7 +355,7 @@ def test_layout_fill_dual_viewport(web_base_url: str, screenshot_dir: Path) -> N
             page = browser.new_page(
                 viewport={"width": vp["width"], "height": vp["height"]}
             )
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")

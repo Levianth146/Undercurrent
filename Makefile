@@ -1,4 +1,4 @@
-.PHONY: lint test collector health demo api ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow test-web web-lint quick check check-full ruff-changed
+.PHONY: lint test collector health demo api api-dev ssi-backfill dq-report ingest replay foreign-report book-report book-inspect pretrade batch-eval test-slow test-web web-lint quick check check-full ruff-changed
 
 DATE ?=
 SPEED ?= 0
@@ -33,7 +33,7 @@ web-lint:
 # Fast iteration loop (target < 60 s). Skills: none.
 quick: ruff-changed
 	uv run dmypy run -- src/undercurrent
-	uv run pytest -q --testmon --testmon-forceselect -m "not slow" -x
+	uv run pytest -q --testmon --testmon-forceselect -m "not slow and not e2e_web" -x
 	@if [ -f web/package.json ]; then cd web && npm exec -- vitest run --changed; fi
 
 # Full gate before saying a task is done. Report wall time.
@@ -74,6 +74,10 @@ test-slow:
 
 api:
 	uv run uvicorn undercurrent.api.main:app --host $${UC_API_HOST:-127.0.0.1} --port $${UC_API_PORT:-8000}
+
+# Dev: auto-reload on changes under src/ (api + analytics + rest of package).
+api-dev:
+	uv run uvicorn undercurrent.api.main:app --host $${UC_API_HOST:-127.0.0.1} --port $${UC_API_PORT:-8000} --reload --reload-dir src
 
 demo:
 	docker compose up -d db

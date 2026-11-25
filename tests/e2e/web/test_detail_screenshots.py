@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 
 from undercurrent.store.db import make_engine
 
@@ -47,13 +48,13 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="load", timeout=60_000)
+        goto_app(page, web_base_url)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
         page.get_by_test_id("theme-select").select_option("classic")
         page.get_by_test_id("lang-select").select_option("vi")
 
         # --- OrderDetail for order 42 ---
-        page.get_by_test_id("nav-blotter").click()
+        open_module(page, "blotter")
         page.wait_for_timeout(1000)
         row42 = page.locator(".ag-center-cols-container .ag-row").filter(has_text="42")
         assert row42.count() >= 1, "sim order 42 must exist for screenshot"
@@ -103,7 +104,10 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         assert 9 <= clock.hour <= 14, clock.isoformat()
 
         forecast = page.get_by_test_id("order-forecast").inner_text()
-        assert "16.18" in forecast and "30.3" in forecast, forecast
+        # vi locale: 16,18 / 30,35
+        assert ("16.18" in forecast or "16,18" in forecast) and (
+            "30.3" in forecast or "30,3" in forecast
+        ), forecast
         fee = page.get_by_test_id("order-fee").inner_text()
         assert fee not in {"—", "0", ""}, fee
         detail = detail_el.inner_text()
@@ -115,7 +119,7 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         # --- VIC PULL 2026-11-16 (historically event 2464; net_cancel 6700) ---
         page.get_by_test_id("context-date").fill("2026-11-16")
         page.get_by_test_id("context-slot").select_option("13:30")
-        page.get_by_test_id("nav-book").click()
+        open_module(page, "book")
         page.wait_for_timeout(800)
         resp = page.request.get(f"{web_base_url}/v1/book/events/{eid_16}")
         assert resp.ok, f"book event {eid_16} missing: {resp.status}"
@@ -136,7 +140,7 @@ def test_order_detail_and_book_inspectors(web_base_url: str, screenshot_dir: Pat
         # --- VIC PULL 2026-11-20 at 240,700 (net_cancel 18600) ---
         page.get_by_test_id("context-date").fill("2026-11-20")
         page.get_by_test_id("context-slot").select_option("13:30")
-        page.get_by_test_id("nav-book").click()
+        open_module(page, "book")
         page.wait_for_timeout(800)
         resp20 = page.request.get(f"{web_base_url}/v1/book/events/{eid_20}")
         assert resp20.ok, f"book event {eid_20} missing: {resp20.status}"

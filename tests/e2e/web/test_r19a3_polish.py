@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
-
+from tests.e2e.web.nav import goto_app
 from tests.e2e.web.test_layout_fill import FILL_MODULES, MODULES, _prepare_module
 
 VPS = [
@@ -101,7 +101,7 @@ def test_r19a3_screenshots_and_tooltips(web_base_url: str, screenshot_dir: Path)
             page = browser.new_page(
                 viewport={"width": int(vp["width"]), "height": int(vp["height"])}
             )
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")

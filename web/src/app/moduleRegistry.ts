@@ -7,7 +7,8 @@ export type ModuleId =
   | "blotter"
   | "portfolio"
   | "batch"
-  | "method";
+  | "method"
+  | "pipeline";
 
 export const MODULES: { id: ModuleId; navKey: string }[] = [
   { id: "overview", navKey: "nav.overview" },
@@ -19,4 +20,5 @@ export const MODULES: { id: ModuleId; navKey: string }[] = [
   { id: "portfolio", navKey: "nav.portfolio" },
   { id: "batch", navKey: "nav.batch" },
   { id: "method", navKey: "nav.method" },
+  { id: "pipeline", navKey: "nav.pipeline" },
 ];

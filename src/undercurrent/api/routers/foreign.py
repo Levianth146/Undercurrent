@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.engine import Connection
@@ -51,11 +52,13 @@ def foreign_ranking(
         at_minute=at,
         limit=limit,
     )
+    from undercurrent.api.insight.direction import enrich_ranking_alert_explains
     from undercurrent.api.quick_read import foreign_quick_read
 
+    rows = enrich_ranking_alert_explains(list(rows))
     # open_alerts.ts → +07 strings; wrap list as object so quick_read can attach
     qr = foreign_quick_read(
-        list(rows),
+        cast(list[Mapping[str, Any]], rows),
         quality=resolved.quality,
         dq_flags=resolved.dq_flags,
     )

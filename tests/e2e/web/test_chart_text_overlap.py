@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 
 MODULES_WITH_CHARTS = [
     "overview",
@@ -220,7 +221,7 @@ _SECTION_WIDTH_JS = """(fullIds) => {
 
 
 def _prepare(page, mid: str) -> None:
-    page.get_by_test_id(f"nav-{mid}").click()
+    open_module(page, mid)
     page.wait_for_timeout(400)
     if mid == "overview":
         page.wait_for_selector("[data-testid='overview-panel']", timeout=15_000)
@@ -247,7 +248,7 @@ def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="load", timeout=60_000)
+        goto_app(page, web_base_url)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
         page.get_by_test_id("theme-select").select_option("classic")
         page.get_by_test_id("lang-select").select_option("vi")

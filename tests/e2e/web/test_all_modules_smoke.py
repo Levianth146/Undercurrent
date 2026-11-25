@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 
 MODULES = [
     "overview",
@@ -95,7 +96,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(web_base_url, wait_until="load", timeout=60_000)
+        goto_app(page, web_base_url)
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
 
         page.get_by_test_id("theme-select").select_option("classic")
@@ -106,7 +107,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
         page.get_by_test_id("context-slot").select_option("10:30")
 
         for mid in MODULES:
-            page.get_by_test_id(f"nav-{mid}").click()
+            open_module(page, mid)
             if mid == "overview":
                 page.wait_for_selector("[data-testid='overview-dq']", timeout=15_000)
                 page.wait_for_timeout(800)
@@ -147,7 +148,7 @@ def test_all_modules_vi_classic_and_en_desk(web_base_url: str, screenshot_dir: P
         page.wait_for_timeout(500)
 
         for mid in MODULES:
-            page.get_by_test_id(f"nav-{mid}").click()
+            open_module(page, mid)
             page.wait_for_timeout(600)
             path = out / f"en-desk-{mid}.png"
             page.screenshot(path=str(path), full_page=False)

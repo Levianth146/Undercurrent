@@ -524,8 +524,25 @@ def book_day(
         return row
 
     # Day-scope PULL/REPRICE from DB (report pulls may carry stale event_ids).
+    # When ``at`` is set (not whole_day), restrict to ts ≤ slot — no look-ahead.
     day_kinds = kinds or {"PULL", "REPRICE"}
     day_params = {**params, "day_kinds": list(day_kinds)}
+    as_of_filter = ""
+    as_of_ts: datetime | None = None
+    if at and not whole_day:
+        hh, mm = at.split(":")
+        as_of_ts = datetime(
+            session_date.year,
+            session_date.month,
+            session_date.day,
+            int(hh),
+            int(mm),
+            tzinfo=hcm,
+        )
+        # Inclusive end of the named minute
+        as_of_ts = as_of_ts + timedelta(seconds=59)
+        day_params["as_of"] = as_of_ts
+        as_of_filter = "AND ts <= :as_of"
     day_rows = conn.execute(
         text(
             f"""
@@ -533,6 +550,7 @@ def book_day(
             FROM analytics.book_event
             WHERE session_date = :d AND config_hash = :h {run_filter}
               AND kind = ANY(:day_kinds)
+              {as_of_filter}
             ORDER BY ts ASC
             LIMIT 200
             """
@@ -542,11 +560,29 @@ def book_day(
     day_pulls: list[dict[str, Any]] = [_unwrap_details(dict(e)) for e in day_rows]
     if not day_pulls and report_pulls:
         # Last resort for quick-read counts only — strip event_id so UI won't 404.
-        day_pulls = [
-            {**_unwrap_details(p), "event_id": None}
-            for p in report_pulls
-            if str(p.get("kind") or "PULL").upper() in day_kinds
-        ]
+        # Still no look-ahead when ``at`` is set.
+        filtered_report = []
+        for p in report_pulls:
+            if str(p.get("kind") or "PULL").upper() not in day_kinds:
+                continue
+            if as_of_ts is not None:
+                raw_ts = p.get("ts")
+                try:
+                    from datetime import datetime as _dt
+
+                    pts = (
+                        raw_ts
+                        if isinstance(raw_ts, _dt)
+                        else _dt.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+                    )
+                    if pts.tzinfo is None:
+                        pts = pts.replace(tzinfo=hcm)
+                    if pts > as_of_ts:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            filtered_report.append({**_unwrap_details(p), "event_id": None})
+        day_pulls = filtered_report
     # "rút lệnh" = PULL only; REPRICE counted separately ("dời giá")
     pulls_only = [
         e for e in day_pulls if str(e.get("kind") or "").upper() == "PULL"
@@ -554,13 +590,51 @@ def book_day(
     reprices_only = [
         e for e in day_pulls if str(e.get("kind") or "").upper() == "REPRICE"
     ]
-    day_pull_count = int(kind_counts.get("PULL") or 0) or len(pulls_only)
-    day_reprice_count = int(kind_counts.get("REPRICE") or 0) or len(reprices_only)
+    if as_of_ts is not None:
+        day_pull_count = len(pulls_only)
+        day_reprice_count = len(reprices_only)
+    else:
+        day_pull_count = int(kind_counts.get("PULL") or 0) or len(pulls_only)
+        day_reprice_count = int(kind_counts.get("REPRICE") or 0) or len(reprices_only)
+
+    # Full-session counts (for explicit "Cả phiên:" lines only)
+    full_pull_count = int(kind_counts.get("PULL") or 0)
+    full_reprice_count = int(kind_counts.get("REPRICE") or 0)
 
     slot_events = [_unwrap_details(dict(e)) for e in events]
+    # Empty slot: fall back to ≤ as_of day list only (never future events)
     if (at and not whole_day) and not slot_events and day_pulls:
         slot_events = day_pulls
         events_from = "day"
+
+    # Alerts: no look-ahead — started_at / ts ≤ as_of
+    alert_rows = [dict(a) for a in b_alerts]
+    if as_of_ts is not None:
+        def _alert_ts(a: dict[str, Any]) -> datetime | None:
+            for k in ("started_at", "ts"):
+                raw = a.get(k)
+                if raw is None:
+                    continue
+                try:
+                    from datetime import datetime as _dt
+
+                    pts = (
+                        raw
+                        if isinstance(raw, _dt)
+                        else _dt.fromisoformat(str(raw).replace("Z", "+00:00"))
+                    )
+                    if pts.tzinfo is None:
+                        pts = pts.replace(tzinfo=hcm)
+                    return pts
+                except (TypeError, ValueError):
+                    continue
+            return None
+
+        alert_rows = [
+            a
+            for a in alert_rows
+            if (t := _alert_ts(a)) is not None and t <= as_of_ts
+        ]
 
     out: dict[str, Any] = {
         "events": slot_events,
@@ -571,16 +645,18 @@ def book_day(
         "day_pulls": day_pulls,
         "day_pull_count": day_pull_count,
         "day_reprice_count": day_reprice_count,
+        "full_session_pull_count": full_pull_count,
+        "full_session_reprice_count": full_reprice_count,
         "events_from": events_from,
         "at": at,
         "whole_day": whole_day,
         "ranking": [],
-        "alerts": [dict(a) for a in b_alerts],
+        "alerts": alert_rows,
     }
     if at:
         from undercurrent.analytics.book_report import build_rankings
 
-        alert_rows = conn.execute(
+        alert_rows_at = conn.execute(
             text(
                 f"""
                 SELECT alert_id, ts, ended_at, symbol, alert_type, severity,
@@ -593,7 +669,7 @@ def book_day(
             ),
             params,
         ).mappings().all()
-        alerts = [dict(a) for a in alert_rows]
+        alerts = [dict(a) for a in alert_rows_at]
         rankings = build_rankings(alerts, session_date=session_date, extra_at=at)
         out["ranking"] = rankings.get(at, [])
         out["rankings_available"] = sorted(rankings.keys())

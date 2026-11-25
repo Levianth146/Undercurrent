@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 from tests.e2e.web.viewports import VIEWPORTS
 
 
@@ -21,14 +22,14 @@ def test_blotter_and_dq_screenshots(web_base_url: str, screenshot_dir: Path) -> 
             page = browser.new_page(
                 viewport={"width": vp["width"], "height": vp["height"]}
             )
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")
             page.get_by_test_id("context-date").fill("2026-11-19")
             page.get_by_test_id("context-slot").select_option("10:30")
 
-            page.get_by_test_id("nav-blotter").click()
+            open_module(page, "blotter")
             page.wait_for_selector("[data-testid='blotter-panel']", timeout=15_000)
             page.wait_for_selector("[data-testid='order-detail']", timeout=15_000)
             page.wait_for_selector("[data-testid='blotter-is-chart']", timeout=10_000)
@@ -64,7 +65,7 @@ def test_blotter_and_dq_screenshots(web_base_url: str, screenshot_dir: Path) -> 
             page.screenshot(path=str(p_blot), full_page=False)
             paths.append(str(p_blot))
 
-            page.get_by_test_id("nav-dq").click()
+            open_module(page, "dq")
             page.wait_for_selector("[data-testid='dq-panel']", timeout=15_000)
             page.wait_for_selector("[data-testid='dq-frames-per-min']", timeout=10_000)
             page.wait_for_timeout(800)

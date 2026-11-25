@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app
 from tests.e2e.web.test_empty_regions import REPORT_MODULES
 from tests.e2e.web.test_layout_fill import _prepare_module
 from tests.e2e.web.viewports import VIEWPORTS
@@ -13,7 +14,7 @@ from tests.e2e.web.viewports import VIEWPORTS
 # Live walkthrough size from the review brief, plus the usual report set.
 R19A5_VPS: list[dict[str, int | str]] = [
     {"width": 1440, "height": 860, "tag": "1440x860"},
-    *[vp for vp in VIEWPORTS if vp["tag"] in {"1430", "1366", "1920"}],
+    *[vp for vp in VIEWPORTS if vp["tag"] in {"1146", "1366", "1920"}],
 ]
 
 MODULES = list(REPORT_MODULES) + ["batch", "method"]
@@ -59,7 +60,7 @@ def test_r19a5_screenshots_console_clean(web_base_url: str, screenshot_dir: Path
                 ),
             )
 
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")

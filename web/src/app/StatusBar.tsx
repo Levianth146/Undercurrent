@@ -127,7 +127,16 @@ export function StatusBar({
         <span className="uc-status-disconnected">{t(lang, "status.disconnected")}</span>
       ) : null}
       <div className="uc-status-primary">
-        <Chip label={t(lang, "status.mode")} value={body?.mode || "—"} />
+        <Chip
+          label={t(lang, "status.mode")}
+          value={(() => {
+            const m = body?.mode;
+            if (!m) return "—";
+            const key = `status.mode.${String(m).toUpperCase()}`;
+            const lab = t(lang, key);
+            return lab !== key ? lab : String(m);
+          })()}
+        />
         <Chip
           label={t(lang, "status.dq")}
           value={String(sessionDq)}

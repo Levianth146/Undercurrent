@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app
 from tests.e2e.web.test_empty_regions import REPORT_MODULES, _scan_empty_regions
 from tests.e2e.web.test_layout_fill import _prepare_module
 from tests.e2e.web.viewports import VIEWPORTS
@@ -18,14 +19,14 @@ def test_r19a4_screenshots_and_empty_regions(web_base_url: str, screenshot_dir: 
     out.mkdir(parents=True, exist_ok=True)
     failures: list[str] = []
     report: dict[str, list[dict]] = {}
-    scroll_vps = [vp for vp in VIEWPORTS if vp["tag"] in {"1430", "1366", "1920"}]
+    scroll_vps = [vp for vp in VIEWPORTS if vp["tag"] in {"1146", "1366", "1920"}]
     with sync_playwright() as p:
         browser = p.chromium.launch()
         for vp in scroll_vps:
             page = browser.new_page(
                 viewport={"width": int(vp["width"]), "height": int(vp["height"])}
             )
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")

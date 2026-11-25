@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 from tests.e2e.web.viewports import VIEWPORTS
 
 MODULES = [
@@ -21,7 +22,9 @@ MODULES = [
 
 
 def _open_module(page, testid: str) -> None:
-    page.get_by_test_id(testid).click()
+    mid = testid.removeprefix("nav-")
+    open_module(page, mid)
+
     page.wait_for_timeout(400)
 
 
@@ -99,7 +102,7 @@ def test_r17_four_viewports_layout_and_screenshots(web_base_url: str, screenshot
             page = browser.new_page(
                 viewport={"width": int(vp["width"]), "height": int(vp["height"])}
             )
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_timeout(800)
             # Ensure classic theme + vi + fixture date
             page.evaluate(
@@ -135,6 +138,6 @@ def test_r17_four_viewports_layout_and_screenshots(web_base_url: str, screenshot
             page.close()
         browser.close()
     assert len(paths) == len(VIEWPORTS) * len(MODULES)
-    assert len(VIEWPORTS) == 4
+    assert len(VIEWPORTS) == 3
     tags = {str(v["tag"]) for v in VIEWPORTS}
-    assert tags == {"1366", "1430", "1440", "1920"}
+    assert tags == {"1146", "1366", "1920"}

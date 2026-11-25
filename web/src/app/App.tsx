@@ -1,16 +1,31 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { MenuBar } from "./MenuBar";
-import { ModuleTree } from "./ModuleTree";
+import { WorkspaceNav } from "./WorkspaceNav";
 import { DockHost } from "./DockHost";
 import { StatusBar } from "./StatusBar";
+import { ContextBar } from "./ContextBar";
+import { LifecycleStrip, type LifecycleStep } from "./LifecycleStrip";
+import { CommandPalette } from "./CommandPalette";
+import { LandingPlaceholder } from "./LandingPlaceholder";
 import type { ModuleId } from "./moduleRegistry";
 import { loadPrefs, savePrefs, type Lang } from "../state/prefs";
 import type { ThemeId } from "../theme/applyTheme";
 import { loadSharedContext, saveSharedContext } from "../state/sharedContext";
 import { loadPins, savePins, effectiveContext } from "../state/pins";
-import { FIXED_SLOTS, snapSlot } from "../state/slot";
-import { t } from "../i18n";
+import { snapSlot } from "../state/slot";
+import {
+  consolePath,
+  navigate,
+  parsePath,
+  type AppRoute,
+} from "./routing";
+import {
+  DEFAULT_WORKSPACE,
+  modulesFor,
+  type WorkspaceId,
+  workspaceHasModule,
+} from "./workspaces";
 import { OverviewPanel } from "../modules/overview/OverviewPanel";
 import { ForeignPanel } from "../modules/foreign/ForeignPanel";
 import { BookPanel } from "../modules/book/BookPanel";
@@ -20,21 +35,76 @@ import { PortfolioPanel } from "../modules/portfolio/PortfolioPanel";
 import { BatchEvalPanel } from "../modules/batchEval/BatchEvalPanel";
 import { MethodPanel } from "../modules/method/MethodPanel";
 import { DqPanel } from "../modules/dq/DqPanel";
+import { PipelinePanel } from "../modules/pipeline/PipelinePanel";
 
-const START_OPEN: ModuleId[] = ["overview"];
+function useRoute(): AppRoute {
+  const [route, setRoute] = useState(() => parsePath(window.location.pathname));
+  useEffect(() => {
+    const onPop = () => setRoute(parsePath(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  return route;
+}
 
 export function App() {
+  const route = useRoute();
   const qc = useQueryClient();
   const initial = useMemo(() => loadPrefs(), []);
   const [lang, setLang] = useState<Lang>(initial.lang);
   const [theme, setTheme] = useState<ThemeId>(initial.theme);
   const [ctx, setCtx] = useState(() => loadSharedContext());
-  const [active, setActive] = useState<ModuleId>("overview");
-  const [open, setOpen] = useState<ModuleId[]>(() => [...START_OPEN]);
+  const [workspace, setWorkspace] = useState<WorkspaceId>(() =>
+    route.kind === "console" ? route.workspace : "front",
+  );
+  const [active, setActive] = useState<ModuleId>(() =>
+    route.kind === "console" ? route.module : "overview",
+  );
+  const [open, setOpen] = useState<ModuleId[]>(() => [
+    route.kind === "console" ? route.module : "overview",
+  ]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [pins, setPins] = useState(() => loadPins());
-  const [focusSymbol, setFocusSymbol] = useState<string | undefined>(undefined);
+  const [focusSymbol, setFocusSymbol] = useState<string | undefined>(
+    () => (route.kind === "console" ? route.symbol : undefined),
+  );
+  const [focusOrderId, setFocusOrderId] = useState<string | null>(
+    () => (route.kind === "console" ? route.orderId ?? null : null),
+  );
+  const [cmdk, setCmdk] = useState(false);
   const eff = effectiveContext(ctx, pins[active]);
+
+  // Sync route → state when URL changes (back/forward / deep link).
+  useEffect(() => {
+    if (route.kind !== "console") return;
+    setWorkspace(route.workspace);
+    setActive(route.module);
+    setOpen([route.module]);
+    if (route.symbol) setFocusSymbol(route.symbol);
+    if (route.orderId) setFocusOrderId(route.orderId);
+  }, [route]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdk(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const pushConsole = useCallback(
+    (
+      ws: WorkspaceId,
+      mid: ModuleId,
+      extra?: { orderId?: string; symbol?: string },
+    ) => {
+      navigate(consolePath(ws, mid, extra));
+    },
+    [],
+  );
 
   const onLang = useCallback(
     (l: Lang) => {
@@ -93,11 +163,31 @@ export function App() {
     savePins(nextPins);
   };
 
-  const openModule = (id: ModuleId) => {
+  const openModule = (id: ModuleId, ws?: WorkspaceId) => {
+    const targetWs =
+      ws && workspaceHasModule(ws, id)
+        ? ws
+        : workspaceHasModule(workspace, id)
+          ? workspace
+          : DEFAULT_WORKSPACE[id];
+    setWorkspace(targetWs);
     setActive(id);
-    // One module per dock by default so AG Grid headers fit at 1440px.
-    // Multi-pane: use menu / pin or reopen alongside later if needed.
     setOpen([id]);
+    // Keep /app/order/:id URL only while blotter is focused on that order.
+    if (id === "blotter" && focusOrderId) {
+      pushConsole(targetWs, id, { orderId: focusOrderId });
+    } else {
+      pushConsole(targetWs, id);
+    }
+  };
+
+  const onWorkspace = (ws: WorkspaceId) => {
+    const mods = modulesFor(ws);
+    const mid = mods.includes(active) ? active : mods[0]!;
+    setWorkspace(ws);
+    setActive(mid);
+    setOpen([mid]);
+    pushConsole(ws, mid);
   };
 
   const onOpenSymbol = (module: "foreign" | "book", symbol: string) => {
@@ -105,7 +195,29 @@ export function App() {
     setCtx(next);
     saveSharedContext(next);
     setFocusSymbol(symbol);
-    openModule(module);
+    const ws = workspaceHasModule(workspace, module) ? workspace : "front";
+    setWorkspace(ws);
+    setActive(module);
+    setOpen([module]);
+    pushConsole(ws, module, { symbol });
+  };
+
+  const openOrder = (orderId: string) => {
+    setFocusOrderId(orderId);
+    setWorkspace("back");
+    setActive("blotter");
+    setOpen(["blotter"]);
+    pushConsole("back", "blotter", { orderId });
+  };
+
+  const onLifecycleStep = (step: LifecycleStep) => {
+    const mid = (step.module || "blotter") as ModuleId;
+    const ws = DEFAULT_WORKSPACE[mid];
+    setActive(mid);
+    setOpen([mid]);
+    setWorkspace(ws);
+    if (focusOrderId) pushConsole(ws, mid, { orderId: focusOrderId });
+    else pushConsole(ws, mid);
   };
 
   const closeModule = (id: ModuleId) => {
@@ -159,7 +271,14 @@ export function App() {
       case "pretrade":
         return <PretradePanel lang={lang} date={panelCtx.date} slot={panelCtx.slot} />;
       case "blotter":
-        return <BlotterPanel lang={lang} refreshKey={refreshKey} />;
+        return (
+          <BlotterPanel
+            lang={lang}
+            refreshKey={refreshKey}
+            focusOrderId={focusOrderId}
+            onSelectOrder={(oid) => setFocusOrderId(oid)}
+          />
+        );
       case "portfolio":
         return (
           <PortfolioPanel
@@ -173,10 +292,16 @@ export function App() {
         return <BatchEvalPanel lang={lang} refreshKey={refreshKey} />;
       case "method":
         return <MethodPanel lang={lang} />;
+      case "pipeline":
+        return <PipelinePanel lang={lang} refreshKey={refreshKey} />;
       default:
         return null;
     }
   };
+
+  if (route.kind === "landing") {
+    return <LandingPlaceholder lang={lang} />;
+  }
 
   return (
     <div className="uc-app-shell">
@@ -192,65 +317,36 @@ export function App() {
         onSelectDate={setDate}
         onOpenModule={openModule}
         onOpenSymbol={onOpenSymbol}
+        onHome={() => navigate("/")}
+        onCommandPalette={() => setCmdk(true)}
       />
       <div className="uc-app-workspace">
-        <ModuleTree
+        <WorkspaceNav
           lang={lang}
+          workspace={workspace}
           active={active}
+          onWorkspace={onWorkspace}
           onOpen={openModule}
           date={eff.date}
           refreshKey={refreshKey}
         />
-        <div
-          style={{
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            minWidth: 0,
-            minHeight: 0,
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              height: 22,
-              flex: "0 0 auto",
-              padding: "0 8px",
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              borderBottom: "1px solid var(--grid)",
-              background: "var(--panel)",
-            }}
-          >
-            <label>
-              {t(lang, "context.date")}{" "}
-              <input
-                value={eff.date}
-                onChange={(e) => setDate(e.target.value)}
-                style={{ width: 110, fontFamily: "var(--font-mono)" }}
-                data-testid="context-date"
-              />
-            </label>
-            <label>
-              {t(lang, "context.slot")}{" "}
-              <select
-                value={snapSlot(eff.slot)}
-                onChange={(e) => setSlot(e.target.value)}
-                style={{ width: 72, fontFamily: "var(--font-mono)" }}
-                data-testid="context-slot"
-              >
-                {FIXED_SLOTS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="button" onClick={togglePin} data-testid="pin-toggle">
-              {pins[active]?.pinned ? t(lang, "pin.unpin") : t(lang, "pin.pin")}
-            </button>
-          </div>
+        <div className="uc-app-main">
+          <ContextBar
+            lang={lang}
+            date={eff.date}
+            slot={eff.slot}
+            pinned={!!pins[active]?.pinned}
+            onDate={setDate}
+            onSlot={setSlot}
+            onTogglePin={togglePin}
+            refreshKey={refreshKey}
+          />
+          <LifecycleStrip
+            lang={lang}
+            orderId={focusOrderId}
+            refreshKey={refreshKey}
+            onStep={onLifecycleStep}
+          />
           <DockHost
             lang={lang}
             open={open}
@@ -262,6 +358,16 @@ export function App() {
         </div>
       </div>
       <StatusBar lang={lang} date={eff.date} refreshKey={refreshKey} />
+      <CommandPalette
+        lang={lang}
+        open={cmdk}
+        onClose={() => setCmdk(false)}
+        onModule={(id, ws) => openModule(id, ws)}
+        onSymbol={(sym) => onOpenSymbol("foreign", sym)}
+        onOrder={openOrder}
+        onDate={setDate}
+        refreshKey={refreshKey}
+      />
     </div>
   );
 }

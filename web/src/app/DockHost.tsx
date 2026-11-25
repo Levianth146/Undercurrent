@@ -36,7 +36,14 @@ export function DockHost({
       <div className="uc-dock-tabs" data-testid="dock-tabs">
         {open.map((id) => (
           <div key={id} className="uc-dock-tab" data-active={active === id ? "1" : "0"}>
-            <button type="button" onClick={() => onFocus(id)} data-testid={`dock-tab-${id}`}>
+            <button
+              type="button"
+              onClick={() => onFocus(id)}
+              data-testid={`dock-tab-${id}`}
+              title={t(lang, `${navKey(id)}.full`) !== `${navKey(id)}.full`
+                ? t(lang, `${navKey(id)}.full`)
+                : t(lang, navKey(id))}
+            >
               {t(lang, navKey(id))}
             </button>
             {open.length > 1 ? (

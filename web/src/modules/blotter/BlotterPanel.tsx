@@ -71,10 +71,27 @@ function tcaRefusedQty(t: TcaBlob | null | undefined): number | null {
   return v == null ? null : Number(v);
 }
 
-export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: number }) {
+export function BlotterPanel({
+  lang,
+  refreshKey,
+  focusOrderId,
+  onSelectOrder,
+}: {
+  lang: Lang;
+  refreshKey: number;
+  focusOrderId?: string | null;
+  onSelectOrder?: (orderId: string) => void;
+}) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
-  const [id, setId] = useState<string | null>(null);
-  const [autoPicked, setAutoPicked] = useState(false);
+  const [id, setId] = useState<string | null>(focusOrderId ?? null);
+  const [autoPicked, setAutoPicked] = useState(!!focusOrderId);
+
+  useEffect(() => {
+    if (focusOrderId) {
+      setId(focusOrderId);
+      setAutoPicked(true);
+    }
+  }, [focusOrderId]);
   const [narrow, setNarrow] = useState(
     () => (typeof window !== "undefined" ? window.innerWidth < 1400 : false),
   );
@@ -124,10 +141,12 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       if (filled === bestFilled && oid > Number(best.order_id)) best = r;
     }
     if (best?.order_id != null) {
-      setId(String(best.order_id));
+      const oid = String(best.order_id);
+      setId(oid);
       setAutoPicked(true);
+      onSelectOrder?.(oid);
     }
-  }, [rows, autoPicked]);
+  }, [rows, autoPicked, onSelectOrder]);
 
   const d = detail.data?.body.data;
   const fills = fillsQ.data || [];
@@ -137,32 +156,61 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
 
   const cols = useMemo<ColDef<OrderRow>[]>(
     () => {
+      const tip = (shortKey: string, fullKey: string) => {
+        const full = t(lang, fullKey);
+        return full !== fullKey ? full : t(lang, shortKey);
+      };
       const out: ColDef<OrderRow>[] = [
-      { field: "order_id", headerName: t(lang, "col.orderId"), width: 90, minWidth: 80, cellClass: "uc-num" },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, minWidth: 72 },
-      { field: "side", headerName: t(lang, "col.side"), width: 70, minWidth: 60 },
-      { field: "status", headerName: t(lang, "col.status"), width: 130, minWidth: 120 },
+      { field: "order_id", headerName: "#", width: 56, minWidth: 52, cellClass: "uc-num", headerTooltip: t(lang, "col.orderId") },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 72, minWidth: 64 },
+      {
+        field: "side",
+        headerName: t(lang, "col.side"),
+        width: 64,
+        minWidth: 56,
+        valueFormatter: (p) => {
+          const u = String(p.value || "").toUpperCase();
+          const key = `order.side.${u}`;
+          const lab = t(lang, key);
+          return lab !== key ? lab : u || "—";
+        },
+      },
+      {
+        field: "status",
+        headerName: t(lang, "col.status"),
+        width: 110,
+        minWidth: 96,
+        valueFormatter: (p) => {
+          const u = String(p.value || "").toUpperCase();
+          const key = `order.status.${u}`;
+          const lab = t(lang, key);
+          return lab !== key ? lab : u || "—";
+        },
+      },
       {
         field: "gate_overall",
         headerName: t(lang, "col.gate"),
-        width: 90,
-        minWidth: 80,
+        width: 80,
+        minWidth: 72,
         valueFormatter: (p) => severityLabel(lang, p.value as string),
       },
       {
         field: "notes",
         headerName: lang === "en" ? "Notes" : "Ghi chú",
         flex: 1,
-        minWidth: 120,
+        minWidth: 100,
         valueGetter: (p) => {
-          const notes = p.data?.notes ? String(p.data.notes) : "";
+          const raw = p.data?.notes ? String(p.data.notes) : "";
+          const key = raw ? `order.note.${raw}` : "";
+          const notes =
+            raw && t(lang, key) !== key ? t(lang, key) : raw;
           if (!narrow) return notes || "—";
           const refused = tcaRefusedQty(p.data?.tca);
           if (refused != null && refused > 0) {
             const tag =
               lang === "en"
-                ? `refused ${formatQty(refused, lang)}`
-                : `từ chối ${formatQty(refused, lang)}`;
+                ? `phantom liquidity ${formatQty(refused, lang)} sh`
+                : `thanh khoản ảo ${formatQty(refused, lang)} cp`;
             return notes ? `${notes}; ${tag}` : tag;
           }
           return notes || "—";
@@ -171,7 +219,8 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {
         field: "qty",
         headerName: t(lang, "col.qty"),
-        width: 80,
+        width: 96,
+        minWidth: 88,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
@@ -179,7 +228,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {
         field: "filled_qty",
         headerName: t(lang, "col.filled"),
-        width: 90,
+        headerTooltip: tip("col.filled", "col.filled.full"),
+        width: 96,
+        minWidth: 88,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) =>
@@ -191,7 +242,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {
         field: "avg_px",
         headerName: t(lang, "col.avgPx"),
-        width: 110,
+        headerTooltip: tip("col.avgPx", "col.avgPx.full"),
+        width: 100,
+        minWidth: 92,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatPrice(p.value as string | number | null | undefined, lang),
@@ -199,7 +252,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {
         colId: "is_bps",
         headerName: t(lang, "col.isBps"),
-        width: 90,
+        headerTooltip: tip("col.isBps", "col.isBps.full"),
+        width: 72,
+        minWidth: 64,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => tcaIsBps(p.data?.tca),
@@ -208,7 +263,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {
         colId: "fee_bps",
         headerName: t(lang, "col.feeBps"),
-        width: 90,
+        headerTooltip: tip("col.feeBps", "col.feeBps.full"),
+        width: 72,
+        minWidth: 64,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => tcaFeeBps(p.data?.tca),
@@ -217,7 +274,9 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       {
         colId: "refused_qty",
         headerName: t(lang, "col.refusedQty"),
-        width: 100,
+        headerTooltip: tip("col.refusedQty", "col.refusedQty.full"),
+        width: 88,
+        minWidth: 80,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => tcaRefusedQty(p.data?.tca),
@@ -225,7 +284,16 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
       },
     ];
       if (narrow) {
-        return out.filter((c) => c.colId !== "fee_bps" && c.colId !== "refused_qty");
+        // Below 1400: keep id/symbol/side/qty/filled/IS; merge notes into detail panel
+        return out.filter(
+          (c) =>
+            c.colId !== "fee_bps" &&
+            c.colId !== "refused_qty" &&
+            c.field !== "status" &&
+            c.field !== "gate_overall" &&
+            c.field !== "notes" &&
+            c.field !== "avg_px",
+        );
       }
       return out;
     },
@@ -437,19 +505,36 @@ export function BlotterPanel({ lang, refreshKey }: { lang: Lang; refreshKey: num
             suppressHorizontalScroll
             onGridSizeChanged={(e) => {
               try {
-                e.api.sizeColumnsToFit();
+                e.api.sizeColumnsToFit({
+                  defaultMinWidth: 64,
+                  columnLimits: e.api.getColumns()?.map((c) => ({
+                    key: c.getColId(),
+                    minWidth: Math.max(c.getMinWidth() ?? 64, 64),
+                  })),
+                });
               } catch {
                 /* grid not ready */
               }
             }}
             onFirstDataRendered={(e) => {
               try {
-                e.api.sizeColumnsToFit();
+                e.api.sizeColumnsToFit({
+                  defaultMinWidth: 64,
+                  columnLimits: e.api.getColumns()?.map((c) => ({
+                    key: c.getColId(),
+                    minWidth: Math.max(c.getMinWidth() ?? 64, 64),
+                  })),
+                });
               } catch {
                 /* grid not ready */
               }
             }}
-            onRowClicked={(e) => setId(String(e.data?.order_id ?? ""))}
+            onRowClicked={(e) => {
+              const oid = String(e.data?.order_id ?? "");
+              if (!oid) return;
+              setId(oid);
+              onSelectOrder?.(oid);
+            }}
           />
         </div>
         <div

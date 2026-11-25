@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
-
+from tests.e2e.web.nav import goto_app
 from tests.e2e.web.test_layout_fill import FILL_MODULES, _prepare_module
 from tests.e2e.web.viewports import VIEWPORTS
 
@@ -199,12 +199,12 @@ def test_empty_regions_three_viewports(web_base_url: str, screenshot_dir: Path) 
     out_dir.mkdir(parents=True, exist_ok=True)
     failures: list[str] = []
 
-    scroll_vps = [vp for vp in VIEWPORTS if vp["tag"] in {"1430", "1366", "1920"}]
+    scroll_vps = [vp for vp in VIEWPORTS if vp["tag"] in {"1146", "1366", "1920"}]
     with sync_playwright() as p:
         browser = p.chromium.launch()
         for vp in scroll_vps:
             page = browser.new_page(viewport={"width": vp["width"], "height": vp["height"]})
-            page.goto(web_base_url, wait_until="load", timeout=60_000)
+            goto_app(page, web_base_url)
             page.wait_for_selector("text=Undercurrent", timeout=15_000)
             page.get_by_test_id("theme-select").select_option("classic")
             page.get_by_test_id("lang-select").select_option("vi")
@@ -219,7 +219,6 @@ def test_empty_regions_three_viewports(web_base_url: str, screenshot_dir: Path) 
                 key = f"{vp['tag']}-{mid}"
                 report[key] = hits
                 # r19a2 screenshots top/middle/bottom
-                dock = page.locator(".uc-dock-panel").first
                 for pos, frac in (("top", 0.0), ("middle", 0.45), ("bottom", 1.0)):
                     page.evaluate(
                         """([sel, f]) => {
@@ -233,8 +232,17 @@ def test_empty_regions_three_viewports(web_base_url: str, screenshot_dir: Path) 
                     page.wait_for_timeout(200)
                     path = out_dir / f"r19a2-{vp['tag']}-{mid}-{pos}.png"
                     page.screenshot(path=str(path), full_page=False)
-                tall = [h for h in hits if h.get("kind", "").startswith("vertical_gap") and h.get("height", 0) >= 120]
-                wide = [h for h in hits if h.get("kind") == "horizontal_empty" and h.get("frac", 0) > 0.25]
+                tall = [
+                    h
+                    for h in hits
+                    if str(h.get("kind", "")).startswith("vertical_gap")
+                    and h.get("height", 0) >= 120
+                ]
+                wide = [
+                    h
+                    for h in hits
+                    if h.get("kind") == "horizontal_empty" and h.get("frac", 0) > 0.25
+                ]
                 if tall or wide:
                     failures.append(f"{key}: tall={tall} wide={wide}")
 

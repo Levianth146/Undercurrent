@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 from tests.e2e.web.viewports import VIEWPORTS
 
 MODULES = [
@@ -30,7 +31,7 @@ THEMES = [
 
 
 def _open(page, mid: str) -> None:
-    page.get_by_test_id(f"nav-{mid}").click()
+    open_module(page, mid)
     page.wait_for_timeout(350)
     if mid == "blotter":
         page.wait_for_selector("[data-testid='blotter-panel']", timeout=15_000)
@@ -59,7 +60,7 @@ def test_r14_all_module_screenshots(web_base_url: str, screenshot_dir: Path) -> 
                 page = browser.new_page(
                     viewport={"width": vp["width"], "height": vp["height"]}
                 )
-                page.goto(web_base_url, wait_until="load", timeout=60_000)
+                goto_app(page, web_base_url)
                 page.wait_for_selector("text=Undercurrent", timeout=15_000)
                 page.get_by_test_id("theme-select").select_option(th["theme"])
                 page.get_by_test_id("lang-select").select_option(th["lang"])

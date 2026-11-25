@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
+from tests.e2e.web.nav import goto_app, open_module
 
 
 @pytest.mark.e2e_web
@@ -16,11 +17,11 @@ def test_first_load_under_2s(web_base_url: str) -> None:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         t0 = time.perf_counter()
-        page.goto(web_base_url, wait_until="domcontentloaded")
+        goto_app(page, web_base_url)
         page.wait_for_selector("[data-testid='module-tree']", timeout=10_000)
         page.wait_for_selector("[data-testid='status-bar']", timeout=10_000)
         # Interactive: can open a module
-        page.get_by_test_id("nav-overview").click()
+        open_module(page, "overview")
         elapsed = time.perf_counter() - t0
         browser.close()
     print(f"FIRST_LOAD_S={elapsed:.3f}")

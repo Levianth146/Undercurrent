@@ -135,6 +135,8 @@ export function MenuBar({
   onSelectDate,
   onOpenModule,
   onOpenSymbol,
+  onHome,
+  onCommandPalette,
 }: {
   lang: Lang;
   theme: ThemeId;
@@ -147,6 +149,8 @@ export function MenuBar({
   onSelectDate: (d: string) => void;
   onOpenModule: (id: ModuleId) => void;
   onOpenSymbol: (module: "foreign" | "book", symbol: string) => void;
+  onHome?: () => void;
+  onCommandPalette?: () => void;
 }) {
   const sessions = useQuery({
     queryKey: ["menu-sessions", refreshKey],
@@ -179,7 +183,16 @@ export function MenuBar({
 
   return (
     <header className="uc-menu-bar" data-testid="menu-bar">
-      <strong>{t(lang, "app.title")}</strong>
+      <button
+        type="button"
+        className="uc-wordmark"
+        data-testid="wordmark"
+        translate="no"
+        onClick={() => onHome?.()}
+        title={t(lang, "app.title")}
+      >
+        {t(lang, "app.title")}
+      </button>
       <MenuDrop
         lang={lang}
         labelKey="menu.session"
@@ -272,6 +285,14 @@ export function MenuBar({
         ]}
       />
       <span style={{ flex: 1 }} />
+      <button
+        type="button"
+        onClick={() => onCommandPalette?.()}
+        data-testid="menu-cmdk"
+        title={t(lang, "cmdk.hint")}
+      >
+        {t(lang, "menu.cmdk")}
+      </button>
       <button type="button" onClick={onRefresh} data-testid="menu-refresh">
         {t(lang, "menu.refresh")}
       </button>

@@ -106,6 +106,11 @@ export function ModuleTree({
                       onClick={() => onOpen(id)}
                       data-testid={`nav-${id}`}
                       data-active={active === id ? "1" : "0"}
+                      title={
+                        t(lang, `${m.navKey}.full`) !== `${m.navKey}.full`
+                          ? t(lang, `${m.navKey}.full`)
+                          : t(lang, m.navKey)
+                      }
                     >
                       <span className="uc-nav-label">{t(lang, m.navKey)}</span>
                       {badge ? (
