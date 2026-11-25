@@ -99,6 +99,46 @@ Day-19 locked after fingerprint/replace/DQ/perf fixes (see `day19.md`). Two dry-
 
 STALE_BOOK v5→v7 drop = MULTI confirm-window restores removed (`multi_pull_enabled=false` + v6/v7 age/LEVEL_SHIFT). See re-lock report.
 
+### Module A re-lock v4 (approved Nam 2026-11-25)
+
+`MODULE_LOGIC_VERSION["A"]` → `foreign-flow-v4`. Engine `config_hash` → `01676cf362e2…` (was `5ea6cc7012bd…`).
+
+**Changelog A v1→v4:** (1) §A6 dominance — labelled side = dominant CUSUM leg; (2) generic `ACCUMULATION`/`DISTRIBUTION` classes + `absorption` flag; (3) §A10 hysteresis — emit only after candidate **direction** holds ≥ `alert_min_hold_bars` (default 3); subclass = latest bar; cooldown per direction; flip needs opposite CUSUM > h and dominate for hold bars.
+
+**Verified:** bars + Module B `book_events_alerts_hash` equal prior lock (`5ea6cc70…`) via `ops.stage_run` (config id remapped); order **42** `tca_hash` `47962656…` restored (forecast band `[0,0]` as locked); order **43** `tca_hash` `3c932304…` first lock; DQ ERROR 16..25 = 0.
+
+**Alert counts (classification + FLOW_SPIKE) — v1 / v3 / v4**
+
+| date | v1 (`fccb592c…`) | v3 (`5ea6cc70…`) | v4 (`01676cf3…`) |
+|------|-----------------:|-----------------:|-----------------:|
+| 2026-11-16 | 360 | 818 | 148 |
+| 2026-11-17 | — | 819 | 162 |
+| 2026-11-18 | — | 829 | 144 |
+| 2026-11-19 | — | 948 | 175 |
+| 2026-11-20 | — | 870 | 169 |
+| 2026-11-23 | — | 814 | 192 |
+| 2026-11-25 | — | 722 | 117 |
+
+Day-16 by class (v1 → v3 → v4): STEALTH_ACC 144→331→35; STEALTH_DIST 132→288→23; AGG_ACC 30→33→18; AGG_DIST 40→44→19; ACCUM 0→56→22; DIST 0→52→17; FLOW_SPIKE 14→14→14. v4/v1 day-16 = 0.41 (< 1.2×).
+
+### Module A re-lock v5 (A15; accepted retroactively Nam 2026-11-26)
+
+`MODULE_LOGIC_VERSION["A"]` → `foreign-flow-v5`. Engine `config_hash` unchanged (`01676cf362e2…`).
+
+**Changelog v5 (A15): per-side CUSUM run** — labelled-side window = last bar that side's S was 0 → alert bar; opposite leg leaving 0 must not reset the labelled run. Affects `window_min` / `window_dnfv_vnd` / subclass labels (e.g. MSN 19/11 14:23 AGGRESSIVE_DIST → DIST) and `metrics_alerts_hash`; bars + Module B unchanged.
+
+**Alert counts (classification + FLOW_SPIKE) — v4 vs v5**
+
+| date | v4 | v5 | Δ |
+|------|---:|---:|--:|
+| 2026-11-16 | 148 | 141 | −7 |
+| 2026-11-17 | 162 | 146 | −16 |
+| 2026-11-18 | 144 | 132 | −12 |
+| 2026-11-19 | 175 | 164 | −11 |
+| 2026-11-20 | 169 | 161 | −8 |
+| 2026-11-23 | 192 | 176 | −16 |
+| 2026-11-25 | 117 | 111 | −6 |
+
 ## Stage targets
 
 | stage | target |

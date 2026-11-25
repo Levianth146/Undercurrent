@@ -1,35 +1,43 @@
 {
-  "config_hash": "5ea6cc7012bd7037d0223b8fd8250a24616e5037a0ce9bd020cf1f8676e076c9",
+  "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+  "MODULE_LOGIC_A": "foreign-flow-v5",
   "MODULE_LOGIC_B": "book-integrity-v7",
+  "tca_order_42": "47962656f1354f42a48472041d7ea2782df803d6ae768fab536ec89b68e1236c",
+  "tca_order_43": "3c93230424ff59eac5849a97e6c493430d02c0eb0365a205f25175c7b4849880",
   "2026-11-16": {
     "bars_hash": "sha256:d8f32acff1fa2775631f3aa2252dd5bd57f2ce2c55730d8db9e3067aebf253b4",
-    "metrics_alerts_hash": "9a17cbfc0fff3300c807eff2f58be739e6065cc4ca3a43997780d35188fdecd4",
+    "metrics_alerts_hash": "5fd85247bcfd9a6d73372b246c70809aefe4947457e8d4f86f18c3d98482b73b",
     "book_events_alerts_hash": "b4df8c3d19bb5dfd3c8ca87f248318f304641ffd489a434a40a58ae05a0c3803"
   },
   "2026-11-17": {
     "bars_hash": "sha256:b6fb92d51c7ea9aa5c4d68758f92265e6dbd503d7928ade65fd96a994d6a773c",
-    "metrics_alerts_hash": "3f345407e5306aff8c63026b5db59c5a91ab2dd6bf7b16cbac818412058c0d3f",
+    "metrics_alerts_hash": "0f6181da354cd523440ad4fe2b86a3667a0bf8e96ccaf49a5ba5bfda164cd7cb",
     "book_events_alerts_hash": "5aa65ff55ffad5a6713abe5b5c325650a70a816e11dfad99e1628a5cc6490e66"
   },
   "2026-11-18": {
     "bars_hash": "sha256:f7bfcde25c9540d5c4cf9b667a7a529d321dc472db2437665cd400af695f6d2a",
-    "metrics_alerts_hash": "80e0837ce97f2233c319e846130a4d540cd51baa7ffba8ec91bb912c29a5b5f8",
+    "metrics_alerts_hash": "0cf14afe7ef9c084c1746f120cd83e9c68937ab15456c0016fc180ad79c0888d",
     "book_events_alerts_hash": "175e07710862de33ed7126b71e950885ae913a05b390eccef925e342acceaeb0"
   },
   "2026-11-19": {
     "bars_hash": "sha256:aa05aa9243194ffadd16f0b0f6a4044996536409dd580c5bb7c1f5d9b7c6a335",
-    "metrics_alerts_hash": "2cb740601cefa79879fe865ff7b72ffb26092801d5564060e25600ed26761eb7",
+    "metrics_alerts_hash": "7411839f65b74bacf0d3a34d021b6b385293e0bd22e47b5fc9b81f784b31fddc",
     "book_events_alerts_hash": "761a01654ee462ba5679d2de39a8b6d00b72d8824396affbf161e35acc738d47"
   },
   "2026-11-20": {
     "bars_hash": "sha256:32a29448e0545c7212775fc55092aa19f267d28705a3d2aae0cfd3740a6426c2",
-    "metrics_alerts_hash": "58655e4d0c6ec50e0c1c4a542360c41d934b92c80ff0de4c5e697779b951344a",
+    "metrics_alerts_hash": "fd131e498fdd5265ad0f78bedab2dd51332228f78dc1f1094e0739e0ef81ed73",
     "book_events_alerts_hash": "69162047cef12e4cb27b420bdd2300c3c2489002c2f1f196a9e3026559d7f74b"
   },
   "2026-11-23": {
     "bars_hash": "sha256:3912c22b8cd1a3ca766e9da2af4865cebe94c751f1393b3f00c17d9c3fa813c0",
-    "metrics_alerts_hash": "fe08aad845a51104bc91c21cd44b26df1cf7bf1312bd45f38405df073129119f",
+    "metrics_alerts_hash": "e6922f600085ca5bb5f77479d116dc6b155fe34e838119f48fb62c98ce26665d",
     "book_events_alerts_hash": "29b9fd401dd3e6377032d435072b49957540e2077e9fdab75f8fe693349109e1"
   },
-  "note": "B re-locked book-integrity-v7 / config 5ea6cc7012bd… (2026-11-24). bars+A content-stable vs prior configs with config_hash remapped; B hashes from engine stage_run (day-18 dry-run)."
+  "2026-11-25": {
+    "bars_hash": "sha256:84a37f0f23d11c15d0d26f76fc8d76246273be5a4200a524264d3bcb9e031410",
+    "metrics_alerts_hash": "7f99ba11c7685b57c48596381a9e6dc42845fdbebbf0ce76e89c4d3504c297b6",
+    "book_events_alerts_hash": "f79172478911e42067f2ecaa3f64e7eff6bb3847ad10e0015e46f4b205fc7764"
+  },
+  "note": "A15 / foreign-flow-v5 (accepted retroactively 2026-11-26): per-side CUSUM run window; metrics_alerts_hash as locked; bars+B unchanged; config 01676cf362e2\u2026."
 }

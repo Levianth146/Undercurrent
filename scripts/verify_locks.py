@@ -6,6 +6,9 @@ Gates (all must pass before reporting Verify: pass):
 2. Optional engine subprocess exit code == 0 when --run-engine is set
 3. bars_hash / metrics_alerts_hash / book_events_alerts_hash match the lock
 4. PULL / REPRICE counts match docs/locks/baseline.md table when present
+5. Live MODULE_LOGIC_VERSION matches lock MODULE_LOGIC_A / MODULE_LOGIC_B;
+   content-hash drift while MODULE_LOGIC is unchanged → FAIL (bump + owner
+   approval required before re-lock)
 
 Never report pass on leftover table rows while stage_run is error/running.
 """
@@ -24,6 +27,7 @@ from typing import Any
 from sqlalchemy import text
 
 from undercurrent.common.settings import get_settings
+from undercurrent.common.versions import MODULE_LOGIC_VERSION
 from undercurrent.engine.run_id import config_hash
 from undercurrent.ops.stage_run import get_stage_run
 from undercurrent.store.db import make_engine
@@ -40,6 +44,53 @@ BASELINE_PATH = ROOT / "docs" / "locks" / "baseline.md"
 
 def _load_locks() -> dict[str, Any]:
     return json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+
+
+def _check_module_logic(locks: dict[str, Any]) -> list[str]:
+    """Fail when lock MODULE_LOGIC_* ≠ live MODULE_LOGIC_VERSION."""
+    failures: list[str] = []
+    for key, mod in (("MODULE_LOGIC_A", "A"), ("MODULE_LOGIC_B", "B")):
+        locked = locks.get(key)
+        if locked is None:
+            continue
+        live = MODULE_LOGIC_VERSION.get(mod)
+        if str(locked) != str(live):
+            failures.append(
+                f"{key}: live={live!r} lock={locked!r} "
+                "(bump versions.py and lock together after owner approval)"
+            )
+    return failures
+
+
+def _hash_drift_while_logic_unchanged(
+    *,
+    day: str,
+    key: str,
+    got: str | None,
+    expect: str | None,
+    locks: dict[str, Any],
+) -> str | None:
+    """Content hash drifted but MODULE_LOGIC still matches lock → explicit FAIL reason."""
+    if not expect or got == expect:
+        return None
+    # Which module owns this hash key
+    mod_key = (
+        "MODULE_LOGIC_A"
+        if key == "metrics_alerts_hash"
+        else "MODULE_LOGIC_B"
+        if key == "book_events_alerts_hash"
+        else None
+    )
+    if mod_key is None:
+        return f"{day}: {key} mismatch"
+    locked = locks.get(mod_key)
+    live = MODULE_LOGIC_VERSION.get("A" if mod_key.endswith("_A") else "B")
+    if locked is not None and str(locked) == str(live):
+        return (
+            f"{day}: {key} changed while {mod_key}={locked!r} unchanged — "
+            "bump MODULE_LOGIC, per-day diff, owner approval BEFORE re-lock"
+        )
+    return f"{day}: {key} mismatch"
 
 
 def _pull_reprice_from_baseline() -> dict[str, tuple[int, int]]:
@@ -208,6 +259,9 @@ def main(argv: list[str] | None = None) -> int:
     dates = args.dates or sorted(k for k in locks if re.match(r"\d{4}-\d{2}-\d{2}", k))
     pull_map = _pull_reprice_from_baseline()
     failures: list[str] = []
+    failures.extend(_check_module_logic(locks))
+    for msg in failures:
+        print(f"FAIL {msg}")
 
     if args.run_engine:
         for ds in dates:
@@ -248,11 +302,17 @@ def main(argv: list[str] | None = None) -> int:
             got = _hashes_for_day(conn, d, cfg)
             for key in ("bars_hash", "metrics_alerts_hash", "book_events_alerts_hash"):
                 expect = lock.get(key)
-                if expect and got.get(key) != expect:
-                    failures.append(f"{ds}: {key} mismatch")
+                got_v = got.get(key)
+                if expect and got_v != expect:
+                    reason = _hash_drift_while_logic_unchanged(
+                        day=ds, key=key, got=got_v, expect=str(expect), locks=locks
+                    ) or f"{ds}: {key} mismatch"
+                    failures.append(reason)
                     print(f"{ds}: FAIL {key}")
-                    print(f"  got    {got.get(key)}")
+                    print(f"  got    {got_v}")
                     print(f"  expect {expect}")
+                    if "unchanged" in reason:
+                        print(f"  gate   {reason}")
             if ds in pull_map:
                 ep, er = pull_map[ds]
                 if int(got["pull"]) != ep or int(got["reprice"]) != er:

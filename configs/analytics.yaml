@@ -18,6 +18,8 @@ foreign_flow:            # FORMULAS §A
   room_tight: 0.95
   day_z_high: 2.0
   cooldown_min: 10
+  # FORMULAS §A10: consecutive 1-min bars a direction must hold before emit / flip
+  alert_min_hold_bars: 3
   # VND floor for ΔNFV robust scale (FORMULAS §A3); provenance: ~quiet-minute noise floor
   s_floor_vnd: 50000000
 book:                    # FORMULAS §B

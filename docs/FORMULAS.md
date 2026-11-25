@@ -48,7 +48,10 @@ Bars on a fixed grid of length Δ ∈ {15 s, 60 s}, aligned to the local clock, 
 - **CUSUM** on standardized `z_b` (reset at session start): winsorize
   `z̃_b = clip(z_b, ±z_clip)` (default `z_clip = 5`; Hawkins & Olwell 1998 robust CUSUM),
   then `S⁺_b = max(0, S⁺_{b−1} + z̃_b − k)`, `S⁻_b = max(0, S⁻_{b−1} − z̃_b − k)`;
-  defaults `k = 0.5`, `h = 4.0`. A run starts when S goes from 0 to >0.
+  defaults `k = 0.5`, `h = 4.0`. A run on a side starts when that side's S goes from
+  0 to >0 and ends when it returns to 0. **Per-side runs** (`foreign-flow-v5`):
+  `S⁺` and `S⁻` track independent run lengths / ΣΔNFV; a tick that starts the
+  opposite side must not reset the labelled side's run.
 - **EWMA** (display only): `μ_b = λx_b + (1−λ)μ_{b−1}`.
 
 ### §0.6 Time-of-day baseline
@@ -77,12 +80,14 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
 - §A4 Persistence: robust CUSUM on winsorized `z̃A_b = clip(zA_b, ±z_clip)`
   (`z_clip` config, default 5.0; Hawkins & Olwell 1998) → `S⁺, S⁻`.
   Accumulation when `S⁺ > h`; distribution when `S⁻ > h`.
+  Run window (v5): for each side, bars and ΣΔNFV accumulate from the last bar
+  that side was 0 until it returns to 0; sides are independent (see §0.5).
 - §A5 Price response over the run `[b0, b]` (n bars): `R_run = ln(mid_b / mid_{b0−1})`,
   `σ_run = σ_1m(slot) · √n`, with `σ_1m` = robust scale `1.4826·MAD` of 1-minute log
   mid returns. If prior-session returns are insufficient: `σ_1m = σ_d/√225` from
   SSI `ref.daily_bar` adjusted closes (60 sessions), flag `SIGMA_FROM_DAILY`.
   If no daily history → flag `NO_SIGMA`; classification alerts suppressed (never σ=0).
-- §A6 Classification at bar b (r19a10 lock — `foreign-flow-v3`):
+- §A6 Classification at bar b (r19a10 lock — `foreign-flow-v5`):
   A directional class requires its side to **dominate**:
   - Dominant side: ACCUM if `S⁺ > h` AND `S⁺ ≥ S⁻`; DIST if `S⁻ > h` AND `S⁻ > S⁺`;
     else `MIXED` ("tín hiệu hai chiều") — **no directional alert**.
@@ -93,11 +98,14 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
     - Flag `ABSORPTION` when `R_run < −c·σ_run` (price moves against the flow) —
       UI "Tích lũy · giá ngược chiều (hấp thụ)"; DIST mirrored
       "Phân phối · giá ngược chiều (đỡ giá)".
-  - Every symbol with a dominant side has a class; ranking `class` == open alert class.
+  - Every symbol with a dominant side has a class; ranking `class` == `classify()` at
+    that bar (not open-alert-only — alerts may lag under §A10 hysteresis).
   - `FLOW_SPIKE` (info): `|zA_b| ≥ 3.5` without a dominant-side class.
   - Alert `value` = CUSUM of the labelled side (`S⁺` for ACCUM, `S⁻` for DIST).
-  - **UI amount verb:** signed ΣΔNFV of the CUSUM run window (run start → alert bar);
-    verb follows that sign, never the class label. Opposite session net stated explicitly.
+  - **UI amount / window:** signed ΣΔNFV and minute count of the **labelled-side**
+    CUSUM run (last bar that side was 0 → alert bar) — not the hysteresis hold
+    start and not a restart of the opposite leg. Verb follows that sign, never the
+    class label. Opposite session net stated explicitly.
   - **UI display severity** uses labelled-side CUSUM / `h` (not `max(S⁺, S⁻)`).
     Generic `ACCUMULATION`/`DISTRIBUTION` engine severity = INFO; STEALTH/AGGRESSIVE keep §A10.
 - §A7 Room utilization: `RU = 1 − room_remaining / room_total` (None if total ≤ 0). Context flag `ROOM_TIGHT` if `RU ≥ 0.95` (buy-side constrained; accumulation signal less meaningful).
@@ -111,8 +119,18 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - Cold start: if fewer than 5 prior sessions, the §0.6 baseline is replaced by prior-session bars pooled ∪ bars of the same session strictly before `b` (expanding window), min 30 points, flag `WARMUP_SAME_SESSION`; alert severity capped at INFO.
   - `σ_1m(slot)` fallback when prior-session bars are insufficient: `σ_d / √225` (σ_d = robust std of daily log returns on adjusted SSI closes, 60 sessions), flag `SIGMA_FROM_DAILY`. Missing daily history → `NO_SIGMA` (no classification; never σ=0).
 - §A10 Alerts:
-  - Classification alerts are edge-triggered on entering a §A6 class; cooldown 10 min per symbol & type on event time; re-entry within cooldown reopens the same alert. `ended_at` = first bar where the class no longer holds.
-  - Escalation (same direction STEALTH → AGGRESSIVE, or severity increase) bypasses cooldown and links `parent_alert_id`.
+  - **Hysteresis:** a classification alert is emitted only after the candidate **direction**
+    (accumulation vs distribution) holds for ≥ `alert_min_hold_bars` consecutive 1-minute
+    bars (config, default 3). The stored/displayed sub-class is the **latest** bar's
+    (STEALTH / AGGRESSIVE / generic). Same-direction sub-class changes do **not** open a
+    new alert; escalation STEALTH/generic → AGGRESSIVE keeps the existing bypass and
+    links `parent_alert_id`.
+  - Per-symbol cooldown (`cooldown_min`, default 10) is **per direction**: all buy-side
+    classes share one cooldown, all sell-side share one. Re-entry within cooldown reopens
+    the same alert row. `ended_at` = first bar where the held direction no longer applies
+    (neutral / missing / flip completed).
+  - **Direction flip:** the opposite CUSUM must exceed `h` **and** dominate for
+    `alert_min_hold_bars` bars before the old alert ends and the new-side alert opens.
   - `FLOW_SPIKE` is a point alert (`ended_at = started_at`), suppressed while the symbol has an active classification alert; stores direction and ΔNFV.
   - Severity (engine): INFO (spike, or any alert during warm-up), WARN (classification), HIGH (classification AND `|zA_day| ≥ 2` in the same direction).
   - **UI display severity by multiple of threshold** (Overview “Diễn giải”; does not change stored

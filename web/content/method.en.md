@@ -48,8 +48,8 @@ Virtual book, **PULL** / **REPRICE** events, thin book, trap signals.
 **C — Pre-trade Impact & Limit Gate** — Trade **$N$ VND now**: cost (bps), schedule with
 default ρ, and do simulated portfolio limits **pass**?
 
-**Simulation & TCA** — Orders are **simulated only** (`is_simulated`); no NEO order
-endpoints. Compare realized **implementation shortfall (IS)** to the pre-trade impact band.
+**Simulation & TCA** — Orders are **simulated only** (simulated only); no NEO order
+endpoints. Compare realized realized cost (IS) to the pre-trade impact band.
 
 ## 4. From tick to insight
 
@@ -124,8 +124,13 @@ Cooldown does not block STEALTH → AGGRESSIVE escalation.
 
 FORMULAS §A1–§A6: $\Delta NFV_b = \Delta FB_b - \Delta FS_b$;
 
-$$z_A = \frac{\Delta NFV - \mathrm{median}}{\mathrm{scale}},\quad
-\mathrm{scale} = \max(1.4826\cdot\mathrm{MAD},\mathrm{IQR}/1.349,s_{\mathrm{floor}})$$
+$$
+z_A = \frac{\Delta NFV - \mathrm{median}}{\mathrm{scale}}
+$$
+
+$$
+\mathrm{scale} = \max(1.4826\cdot\mathrm{MAD},\mathrm{IQR}/1.349,s_{\mathrm{floor}})
+$$
 
 $s_{\mathrm{floor}} = {{analytics.foreign_flow.s_floor_vnd}}$ VND; spike when
 $|z_A| \ge {{analytics.foreign_flow.spike_z}}$.
@@ -227,8 +232,10 @@ visible depth; ADV20/$\sigma_d$ are **T+1 SSI** — lagged.
 
 FORMULAS §C2–§C6:
 
-$$I_{\mathrm{bps}}(Q;\kappa) = 0.5\cdot\mathrm{spread\_bps} + \kappa \cdot \sigma_d
-\cdot \sqrt{Q/\mathrm{ADV20}} \cdot 10^4$$
+$$
+I_{\mathrm{bps}}(Q;\kappa) = 0.5\cdot\mathrm{spread\_bps} + \kappa \cdot \sigma_d
+\cdot \sqrt{Q/\mathrm{ADV20}} \cdot 10^4
+$$
 
 | Check | Threshold |
 |-------|-----------|

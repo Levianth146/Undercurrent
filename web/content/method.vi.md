@@ -12,171 +12,173 @@ Dữ liệu demo hiện có:
 
 - **6 phiên giao dịch** liên tiếp **2026-11-16 … 2026-11-23** (nghỉ cuối tuần;
   **24/11** là ngày nghỉ lễ, không có phiên).
-- **~1,2–1,9 triệu frame/ngày** trên mã cơ sở (phiên **18/11**: ingest =
-  **1 541 234** frame).
-- **32 mã** HOSE/HNX cộng **VN30F** (phái sinh có sổ, không kích hoạt bẫy §B11).
+- **~1,2–1,9 triệu khung/ngày** trên mã cơ sở (phiên **18/11**: khoảng **1,5 triệu** khung).
+- **32 mã** HOSE/HNX cộng hợp đồng chỉ số (có sổ, không kích hoạt bẫy thanh khoản).
 
-Mọi số analytics, alert, risk và execution lấy từ **NEO**; SSI chỉ bổ sung bar ngày
-và đối soát — không thay thế intraday khi thiếu feed.
+Mọi số phân tích, cảnh báo, rủi ro và thực thi lấy từ **NEO** (nguồn chính); **SSI**
+(nguồn phụ) chỉ bổ sung bar ngày và đối soát — không thay thế dữ liệu trong ngày khi thiếu feed.
 
 ## 2. Vấn đề
 
-Bảng giá retail cho bạn **giá, khối lượng và ba mức sổ** — đủ để vào lệnh nhỏ, không
+Bảng giá bán lẻ cho bạn **giá, khối lượng và ba mức sổ** — đủ để vào lệnh nhỏ, không
 đủ để quản lý rủi ro cấu trúc.
 
-> Ba khoảng trống lặp lại trên desk: dòng NN **chìm trong tổng**, tường bid/ask **biến
-> mất trước khi khớp**, và **slippage** của lệnh lớn so với giá quyết định.
+> Ba khoảng trống lặp lại trên bàn làm việc: dòng nước ngoài **chìm trong tổng**, tường
+> mua/bán **biến mất trước khi khớp**, và **độ lệch giá** của lệnh lớn so với giá quyết định.
 
-1. **Luồng nước ngoài** — mua/bán NN báo cộng dồn; một đợt tích lũy nhiều phiên có thể
+1. **Luồng nước ngoài** — mua/bán báo cộng dồn; một đợt tích lũy nhiều phiên có thể
    nằm dưới ngưỡng “một cục” trên màn hình.
-2. **Thanh khoản ảo** — mức size lớn ở L1–L3 rồi **rút** (PULL) hoặc **dời giá** (REPRICE)
-   trong vài giây; bảng giá vẫn “đẹp” cho đến khi bạn đánh taker.
-3. **Chi phí thực thi** — notional hàng chục tỷ cần **impact**, lịch **participation** ρ,
-   và kiểm tra hạn mức — không có trên bảng giá.
+2. **Thanh khoản ảo** — khối lớn ở ba mức đầu rồi **rút** hoặc **dời giá** trong vài giây;
+   bảng giá vẫn “đẹp” cho đến khi bạn đánh theo lệnh thị trường.
+3. **Chi phí thực thi** — giá trị hàng chục tỷ cần ước lượng tác động giá, lịch tham gia
+   khớp, và kiểm tra hạn mức — không có trên bảng giá.
 
-Undercurrent gom ba vấn đề đó thành ba module (A, B, C) cộng **mô phỏng & TCA** để so
-sánh dự báo với thực tế replay.
+Undercurrent gom ba vấn đề đó thành ba module cộng **mô phỏng** để so sánh dự báo với
+thực tế khi phát lại phiên.
 
-## 3. Ba câu hỏi → ba module (+ Mô phỏng & TCA)
+## 3. Ba câu hỏi → ba module (+ Mô phỏng)
 
-**A — Foreign Flow Radar** — Dòng nước ngoài có đang **tích lũy hoặc phân phối âm thầm**
-không? Xếp hạng theo bar với $\Delta NFV$, robust $z_A$ và CUSUM hai chiều.
+**A — Radar dòng ngoại** — Dòng nước ngoài có đang **tích lũy hoặc phân phối âm thầm**
+không? Xếp hạng theo phút với chênh mua–bán ròng, điểm z vững và bộ đếm hai chiều.
 
-**B — Book Integrity** — Sổ L3 có phải **bẫy thanh khoản** (tường lớn rồi kéo) không?
-Sổ ảo, sự kiện **PULL** / **REPRICE**, thin book và dấu hiệu trap.
+**B — Toàn vẹn sổ** — Sổ ba mức có phải **bẫy thanh khoản** (tường lớn rồi kéo) không?
+Sổ ảo, sự kiện rút / dời giá, sổ mỏng và dấu hiệu bẫy.
 
-**C — Pre-trade Impact & Limit Gate** — Mua/bán **$N$ VND bây giờ** tốn bao nhiêu (bps),
-mất bao lâu với ρ mặc định, và danh mục mô phỏng có vượt hạn mức không?
+**C — Tác động trước lệnh & cổng hạn mức** — Mua/bán **một số tiền lớn ngay bây giờ**
+tốn bao nhiêu (điểm cơ bản), mất bao lâu với tỷ lệ tham gia mặc định, và danh mục mô phỏng
+có vượt hạn mức không?
 
-**Mô phỏng & TCA** — Lệnh chỉ **mô phỏng** (`is_simulated`); không gọi endpoint đặt/hủy
-NEO. So **implementation shortfall (IS)** thực với dải impact trước giao dịch.
+**Mô phỏng** — Lệnh chỉ chạy trong hệ thống; không gọi cổng đặt/hủy thật. So chi phí thực
+với dải dự báo trước giao dịch.
 
 ## 4. Từ tick đến nhận định
 
 ```
- 0  NEO WebSocket/REST  +  SSI FastConnect (T+1)
+ 0  Nguồn chính (thời gian thực)  +  nguồn phụ (T+1)
          |
- 1  bronze — nguyên bản theo run_id, hash kiểm chứng
+ 1  bronze — nguyên bản, có mã kiểm chứng
          |
- 2  silver — tick/qty/phase chuẩn hóa, DQ flags
+ 2  silver — đơn vị chuẩn, cờ chất lượng
          |
  3  engine — module A / B / C trên đồng hồ sự kiện
          |
- 4  exec — mô phỏng fill + TCA (open-loop replay)
+ 4  mô phỏng khớp + đo chi phí (phát lại vòng hở)
          |
- 5  API /v1 — envelope chất lượng + config_hash
+ 5  API — kèm trạng thái chất lượng
          |
- 6  console — Foreign Radar, Book Terrain, Pre-trade, báo cáo TCA
+ 6  console — Radar ngoại, địa hình sổ, trước lệnh, báo cáo chi phí
 ```
 
-**0 — Nguồn:** NEO là nguồn sự thật intraday; SSI chỉ `ref.daily_bar` (ADV20, $\sigma_d$)
-và reference — không lấp chỗ trống NEO một cách im lặng.
+**0 — Nguồn:** NEO là sự thật trong ngày; SSI chỉ bar ngày và tham chiếu —
+không lấp chỗ trống một cách im lặng.
 
-**1 — Bronze:** Lưu payload thô để **replay tái lập**; cùng bronze + cùng config → cùng
-hash metric (xem `docs/locks`).
+**1 — Bronze:** Lưu bản ghi thô để **phát lại tái lập**; cùng bản ghi + cùng cấu hình → cùng
+kết quả.
 
-**2 — Silver:** Chuẩn hóa đơn vị VND/cp, `session_date` Asia/Ho_Chi_Minh; gắn cờ DQ
-(`STALE_BOOK`, `FEED_GAP`, …).
+**2 — Silver:** Chuẩn hóa đơn vị đồng/cổ, ngày phiên theo giờ Việt Nam; gắn cờ chất lượng.
 
-**3 — Engine:** Không gọi `datetime.now()`; mọi metric tại $t$ chỉ dùng dữ liệu $\le t$;
-baseline chỉ từ phiên **trước** (`d' < d`).
+**3 — Engine:** Không lấy giờ tường; mọi chỉ số tại thời điểm $t$ chỉ dùng dữ liệu
+$\le t$; chuẩn chỉ từ phiên **trước**.
 
-**4 — Exec:** Khớp trên luồng accepted với ρ; từ chối thanh khoản ảo (`PHANTOM_REFUSED`);
-TCA báo IS, delay, phí.
+**4 — Mô phỏng:** Khớp trên luồng đã chấp nhận; từ chối thanh khoản ảo; báo chi phí,
+độ trễ, phí.
 
-**5 — API:** Mỗi response kèm `OK` / `DEGRADED` / `NO_DATA` / `FAILED`, `run_id`,
-`config_hash`.
+**5 — API:** Mỗi phản hồi kèm trạng thái đủ / suy giảm / không dữ liệu / lỗi.
 
-**6 — Console:** Hiển thị giải thích alert — không tính lại công thức phía client.
+**6 — Console:** Hiển thị giải thích cảnh báo — không tính lại công thức phía trình duyệt.
 
-> **Đảm bảo:** đồng hồ sự kiện, không look-ahead, không đặt lệnh thật — chỉ đọc thị
+> **Đảm bảo:** đồng hồ sự kiện, không nhìn trước, không đặt lệnh thật — chỉ đọc thị
 > trường và mô phỏng.
 
-## 5. Module A — Foreign Flow Radar
+## 5. Module A — Radar dòng ngoại
 
-**Câu hỏi:** Có dấu hiệu nước ngoài **mua chậm, liên tục** (STEALTH) thay vì một cục
-aggressive không?
+**Câu hỏi:** Có dấu hiệu nước ngoài **mua chậm, liên tục** thay vì một cục mạnh không?
 
-**Trực giác:** Mỗi bar 1 phút, lấy $\Delta NFV$ từ chênh lệch khối NN tích lũy × VWAP
-bar — không dùng field giá trị NN nhảy lung tung trên wire. Chuỗi lệch dương kéo dài
-làm CUSUM $S^+$ vượt $h$.
+**Trực giác:** Mỗi phút, lấy chênh mua–bán ròng nước ngoài từ khối tích lũy × giá trung bình
+khớp phút — không dùng trường giá trị nhảy lung tung trên đường truyền. Chuỗi lệch dương
+kéo dài làm bộ đếm $S^+$ vượt ngưỡng $h$ (ví dụ $h = 4$ là **ngưỡng**, không phải số phút).
 
 **Cách hoạt động (tóm tắt):**
 
-1. Tính $\Delta NFV_b$ và robust $z_A$ so với baseline phiên trước.
-2. Winsorize và cập nhật CUSUM $S^+$, $S^-$ (reset đầu phiên).
-3. Phân loại STEALTH vs AGGRESSIVE; cooldown alert trừ khi leo severity.
+1. Tính chênh ròng và điểm z vững so với chuẩn phiên trước.
+2. Làm mượt và cập nhật bộ đếm $S^+$, $S^-$ (reset đầu phiên).
+3. Phân loại tích lũy/phân phối âm thầm hay mạnh; chỉ khi **một phía chiếm ưu thế**;
+   tín hiệu hai chiều không mở cảnh báo hướng.
 
-**Ví dụ thực — VPB, STEALTH_ACCUMULATION:** Phiên **2026-11-18**, **14:24** ICT —
-$z_A \approx +112{,}09$, $\Delta NFV \approx +5{,}57$ tỷ VND, chạy CUSUM **$h = 4$**
-bar. Đây là tích lũy âm thầm: $|R_{run}|$ nhỏ so với cửa sổ aggressive nhưng $S^+$ đã
-vượt ngưỡng.
+**CUSUM so với chuẩn riêng của mã:** $S^+$ / $S^-$ đo độ lệch so với nhịp dòng ngoại
+*của chính mã đó* (baseline phiên trước), không phải dấu của ΣΔNFV tuyệt đối trong
+cửa sổ. Vì vậy nhãn «Tích lũy» vẫn có thể xuất hiện khi phiên vẫn bán ròng — nghĩa là
+lực bán đang *nhẹ hơn* nhịp thường (CUSUM dương), chứ không phải khối ngoại đã chuyển
+sang mua. Khi nhãn và dấu cửa sổ trái chiều, UI ghi rõ: «lực bán/mua giảm so với nhịp
+thường (vẫn bán/mua ròng …)».
 
-**Đọc trên Foreign Radar:** Hàng VPB lên tier STEALTH; chart $\Delta NFV$ dương liên
-tiếp; badge `STEALTH_ACCUMULATION`; so $z_A$ với đường baseline median/MAD. Cooldown
-không chặn nếu cùng hướng chuyển lên AGGRESSIVE.
+**Ví dụ thực** — số liệu lấy từ cơ sở dữ liệu phiên demo (xem khối “Ví dụ từ dữ liệu”
+trên trang; không dùng mã đang có tín hiệu hai chiều làm ví dụ tích lũy).
 
-**Giới hạn:** Thiếu dưới {{analytics.baseline.min_sessions}} phiên sạch → warmup pooled;
-`FEED_GAP`/`PARTIAL` bỏ qua bar trong CUSUM; spike chỉ z không có CUSUM = `FLOW_SPIKE`.
+**Đọc trên Radar:** Hàng mã lên nhóm tích lũy âm thầm; biểu đồ chênh ròng dương liên tiếp;
+so điểm z với đường chuẩn. Cảnh báo có thể leo từ âm thầm lên mạnh cùng hướng.
+
+**Giới hạn:** Thiếu phiên sạch → làm nóng cùng phiên; khoảng trống feed bỏ qua phút trong
+bộ đếm; đột biến chỉ theo điểm z (không có chạy bộ đếm) là cảnh báo thông tin.
 
 <details>
 <summary>Chi tiết kỹ thuật</summary>
 
-FORMULAS §A1–§A6: $\Delta NFV_b = \Delta FB_b - \Delta FS_b$;
+FORMULAS §A1–§A6: $\Delta NFV_b = \Delta FB_b - \Delta FS_b$.
 
-$$z_A = \frac{\Delta NFV - \mathrm{median}}{\mathrm{scale}},\quad
-\mathrm{scale} = \max(1.4826\cdot\mathrm{MAD},\mathrm{IQR}/1.349,s_{\mathrm{floor}})$$
+$$
+z_A = \frac{\Delta NFV - \mathrm{median}}{\mathrm{scale}}
+$$
 
-$s_{\mathrm{floor}} = {{analytics.foreign_flow.s_floor_vnd}}$ VND; spike $|z_A| \ge
-{{analytics.foreign_flow.spike_z}}$.
+$$
+\mathrm{scale} = \max(1.4826\cdot\mathrm{MAD},\mathrm{IQR}/1.349,s_{\mathrm{floor}})
+$$
 
-CUSUM (§A4): $k = {{analytics.foreign_flow.cusum.k}}$, $h =
-{{analytics.foreign_flow.cusum.h}}$, clip $|z| \le
+$s_{\mathrm{floor}} = {{analytics.foreign_flow.s_floor_vnd}}$ VND; spike
+$|z_A| \ge {{analytics.foreign_flow.spike_z}}$.
+
+CUSUM (§A4): $k = {{analytics.foreign_flow.cusum.k}}$, ngưỡng
+$h = {{analytics.foreign_flow.cusum.h}}$, clip $|z| \le
 {{analytics.foreign_flow.cusum.z_clip}}$.
 
-STEALTH: $|R_{run}| \le c\cdot\sigma_{run}$, $c = {{analytics.foreign_flow.stealth_c}}$;
-foreign share $\ge {{analytics.foreign_flow.fshare_min_pct}}$ (pct). Cooldown
+Dominance (§A6): ACCUM cần $S^+ > h$ và $S^+ \ge S^-$; DIST cần $S^- > h$ và
+$S^- > S^+$; cả hai vượt $h$ mà không âm thầm/mạnh → hỗn hợp (không cảnh báo hướng).
+
+Âm thầm: $|R_{run}| \le c\cdot\sigma_{run}$, $c = {{analytics.foreign_flow.stealth_c}}$;
+foreign share $\ge {{analytics.foreign_flow.fshare_min_pct}}$. Cooldown
 {{analytics.foreign_flow.cooldown_min}} phút.
 
 </details>
 
-## 6. Module B — Book Integrity
+## 6. Module B — Toàn vẹn sổ
 
 **Câu hỏi:** Mức giá đang nhìn có phải **tường thật** hay **ảnh** sắp bị kéo?
 
-**Trực giác:** Engine giữ **sổ ảo** $V$: khớp trừ depth, phần biến mất không giải thích
-bởi khớp = hủy. Tường ( **wall** ) là mức size lớn bền vững; nếu gross drop không đi
-cùng REPRICE sang mức tích cực hơn → **PULL**.
+**Trực giác:** Hệ thống giữ **sổ ảo**: khớp trừ khối còn lại; phần biến mất không giải thích
+bởi khớp = hủy. Tường là mức khối lớn bền vững; nếu khối tụt mạnh mà không đi cùng dời giá
+sang mức tốt hơn → **rút lệnh**.
 
 **Cách hoạt động (tóm tắt):**
 
-1. Gán khớp vào mức đối diện trên $V$ (trade thường sớm hơn book 1–3 frame).
-2. Arm wall khi size ≥ pct{{analytics.book.wall_size_pct}} và đủ snapshot/age.
-3. Trong {{analytics.book.pull_max_seconds}} s: REPRICE trước, PULL trên phần còn lại.
-4. Tag `at_touch` khi wall nằm tại giá tốt nhất; STALE_BOOK loại flicker A→B→A.
+1. Gán khớp vào mức đối diện trên sổ ảo (khớp thường sớm hơn sổ vài khung).
+2. Mở theo dõi tường khi khối ≥ ngưỡng phần trăm cấu hình và đủ tuổi/khung.
+3. Trong cửa sổ ngắn: ưu tiên nhận **dời giá**, phần còn lại là **rút**.
+4. Đánh dấu tường tại giá tốt nhất; lọc sổ cũ kiểu nháy A→B→A.
 
-**Ví dụ PULL — VHM:** **2026-11-23** **11:17:30**, ASK **60 600** — **net_cancel**
-**201 900** cp trên **wall_qty_t0** **228 200** cp (~88% gross drop, không có
-REPRICE đủ frac). Console Book Terrain: sự kiện PULL màu cảnh báo; cột `net_cancel`
-là phần “rút” không giải thích bởi khớp hay dời giá.
+**Ví dụ thực** — số liệu rút/dời giá lấy từ cơ sở dữ liệu (khối “Ví dụ từ dữ liệu”).
 
-**Ví dụ REPRICE (không phải bẫy) — FPT:** BID **44 150** lúc **10:12:53** — qty dịch
-sang **44 200**, **moved_qty** **104 900** cp; `cancelled_net` nhỏ vì phần lớn là **dời
-giá tích cực**, không phải phantom pull.
+**Đọc trên console:** Rút = rủi ro bẫy thanh khoản; dời giá = dịch chuyển tích cực.
+Rút gần lúc tính trước lệnh → độ sâu sổ không đáng tin.
 
-**Đọc trên console:** PULL = 「rút lệnh / bẫy thanh khoản」; REPRICE = 「dời giá tích
-cực」; `at_touch` nhấn mạnh rủi ro tại L1. Pull gần pre-trade → cờ
-`VISIBLE_DEPTH_UNRELIABLE` (không haircut tự động).
-
-**Giới hạn:** Chỉ **3 mức** NEO; không iceberg; §B8.4 **MULTI_LEVEL_PULL** thử nghiệm
-(tắt mặc định) — không đưa vào trap §B11.
+**Giới hạn:** Chỉ **ba mức** nhìn thấy; không thấy lệnh ẩn; đa mức rút đang thử nghiệm
+(tắt mặc định) — không đưa vào bẫy.
 
 <details>
 <summary>Chi tiết kỹ thuật</summary>
 
 FORMULAS §B5–§B11: wall persistence {{analytics.book.wall_min_snapshots}} snapshot,
 `pull_removed_frac` = {{analytics.book.pull_removed_frac}},
-`reprice_moved_frac` mặc định 0.50 (REPRICE và PULL loại trừ nhau).
+`reprice_moved_frac` mặc định 0.50 (dời giá và rút lệnh loại trừ nhau).
 
 STALE_BOOK §B8a: A→B→A trong $\le$ {{analytics.book.stale_book_max_sec}} s.
 
@@ -188,45 +190,48 @@ censored {{analytics.book.resilience_censor_sec}} s.
 
 </details>
 
-## 7. Module C — Pre-trade Impact & Limit Gate
+## 7. Module C — Tác động trước lệnh & cổng hạn mức
 
-**Câu hỏi:** Nếu đặt **$N$ VND** ngay bây giờ, **impact** bao nhiêu bps, lịch khớp
-bao lâu, và cổng hạn mức có **reject** không?
+**Câu hỏi:** Nếu đặt **một khoản lớn** ngay bây giờ, tác động bao nhiêu điểm cơ bản, lịch
+khớp bao lâu, và cổng hạn mức có từ chối không?
 
-**Trực giác:** Đi bộ **L1–L3** trên sổ hiện tại cho `cost_vis_bps`; model căn bậc hai
-trên ADV20 và $\sigma_d$ cho dải forecast; gate so với `configs/limits.yaml`.
+**Trực giác:** Đi bộ ba mức sổ hiện tại cho chi phí nhìn thấy; mô hình căn bậc hai trên
+giá trị khớp trung bình và biến động ngày cho dải dự báo; cổng so với hạn mức cấu hình.
 
 **Cách hoạt động (tóm tắt):**
 
-1. `as_of` = thời điểm snapshot; walk ask (mua) / bid (bán) tối đa 3 mức.
-2. Impact $I_{\mathrm{bps}}(Q;\kappa)$ với $\kappa \in [{{limits.impact_kappa}}]$.
-3. Lịch slot với $\rho = {{limits.participation_rate}}$; EV volume từ baseline 1 phút.
-4. Kiểm tra notional, participation ADV, trọng số, HHI, top-3, liquidity days.
+1. Chốt thời điểm sổ; đi bộ phía bán (mua) / phía mua (bán) tối đa ba mức.
+2. Tính dải tác động theo công thức căn bậc hai.
+3. Lập lịch phút với tỷ lệ tham gia mặc định.
+4. Kiểm tra giá trị lệnh, tỷ lệ so với trung bình, tỷ trọng, tập trung danh mục, ngày thanh khoản.
 
-**Ví dụ TCA — lệnh 42 VIC 10 tỷ:** **IS thực 14,01 bps** so với forecast pre-trade
-`impact_bps` **[16,18 – 30,35]** bps (cùng bronze/config trong lock). IS **thấp hơn**
-mid forecast — điển hình **open-loop**: replay không đẩy giá sau lệnh mô phỏng.
+**Ví dụ thực** — lệnh mô phỏng VIC 10 tỷ và chi phí thực lấy từ cơ sở dữ liệu
+(khối “Ví dụ từ dữ liệu”).
 
-**Đọc trên console:** Pre-trade band và cờ limit; sau sim, TCA table: IS, delay,
-arrival, fee; so sánh IS với dải impact §C.
+**Đọc trên console:** Dải trước lệnh và cờ hạn mức; sau mô phỏng, bảng chi phí: điểm
+thực hiện, độ trễ, phí; so với dải dự báo.
 
 **Cơ chế mô phỏng (4 bước):**
 
-1. Tính **pretrade** (impact + cổng hạn mức) tại `as_of`.
-2. **Đặt lệnh** mô phỏng — không gửi ra thị trường.
-3. **Khớp theo $\rho$** trên sổ ảo khi REPLAY (cycle) hoặc LIVE.
-4. **TCA** so với dải dự báo (IS, fee, refused_*).
+1. Tính trước lệnh (tác động + cổng hạn mức) tại thời điểm chọn.
+2. Đặt lệnh mô phỏng — không gửi ra thị trường.
+3. Khớp theo tỷ lệ tham gia trên sổ ảo khi phát lại hoặc chạy trực tiếp.
+4. Đo chi phí so với dải dự báo.
 
-**Giới hạn:** Chỉ depth **quan sát được**; pull 5 phút trước `as_of` → depth không tin
-cậy; ADV20/$\sigma_d$ **T+1 SSI** — có độ trễ.
+**Giới hạn:** Chỉ độ sâu **nhìn thấy**; rút gần thời điểm tính → sổ không tin cậy;
+chuẩn ngày từ nguồn phụ có độ trễ một ngày.
 
 <details>
 <summary>Chi tiết kỹ thuật</summary>
 
 FORMULAS §C2–§C6:
 
-$$I_{\mathrm{bps}}(Q;\kappa) = 0.5\cdot\mathrm{spread\_bps} + \kappa \cdot \sigma_d
-\cdot \sqrt{Q/\mathrm{ADV20}} \cdot 10^4$$
+$$
+I_{\mathrm{bps}}(Q;\kappa) = 0.5\cdot\mathrm{spread\_bps} + \kappa \cdot \sigma_d
+\cdot \sqrt{Q/\mathrm{ADV20}} \cdot 10^4
+$$
+
+Bảng ngưỡng (không nằm trong công thức toán):
 
 | Kiểm tra | Ngưỡng |
 |----------|--------|
@@ -237,53 +242,50 @@ $$I_{\mathrm{bps}}(Q;\kappa) = 0.5\cdot\mathrm{spread\_bps} + \kappa \cdot \sigm
 | Top-3 | {{limits.post_trade_top3}} |
 | Liquidity days | {{limits.liquidity_days}} |
 
-Sim: `rho_portfolio` = {{limits.rho_portfolio}}; §S open-loop bias — IS thường lệch
-**thấp** so với forecast permanent impact.
+Sim: `rho_portfolio` = {{limits.rho_portfolio}}; mô phỏng vòng hở — chi phí thực thường
+thấp hơn dự báo tác động lâu dài.
 
 </details>
 
 ## 8. Tin cậy
 
-> **Tái lập:** cùng file bronze + cùng `config_hash` → cùng `metrics_alerts_hash`,
-> `tca_hash` — giá trị khóa trong `docs/locks/hashes_lock.json` và ghi chú
-> `docs/locks/baseline.md`.
+> **Tái lập:** cùng bản ghi thô + cùng cấu hình → cùng mã băm kết quả — giá trị khóa trong
+> bộ khóa dự án.
 
-- **DQ intraday:** crossed/locked book, off-tick, `CUM_RESET`, dedup frame,
-  `STALE_REGRESS`, `FEED_GAP`, độ trễ EXCHANGE→recv.
-- **Envelope API:**
-  - **OK** — feed đủ cho metric yêu cầu.
-  - **DEGRADED** — vẫn hiển thị nhưng có cờ (warmup, thin book, partial session, …).
-  - **NO_DATA** — không có bronze/snapshot cho `as_of`.
-  - **FAILED** — pipeline/DQ chặn tin cậy số (không suy diễn im lặng).
+- **Chất lượng trong ngày:** sổ chéo/khóa, lệch tick, reset cộng dồn, trùng khung, khoảng trống feed.
+- **Trạng thái API:**
+  - **Đủ** — feed đủ cho chỉ số yêu cầu.
+  - **Suy giảm** — vẫn hiển thị nhưng có cờ (làm nóng, sổ mỏng, phiên thiếu, …).
+  - **Không dữ liệu** — không có bản ghi cho thời điểm chọn.
+  - **Lỗi** — đường ống chặn tin cậy số (không suy diễn im lặng).
 
-Console luôn hiện `run_id`, `config_hash` và trạng thái chất lượng — không ẩn khi xấu.
+Console luôn hiện mã chạy và trạng thái chất lượng — không ẩn khi xấu.
 
 ## 9. Giới hạn trung thực
 
-1. **Sổ NEO 3 mức** — snapshot, không order-by-order; không thấy iceberg hay depth ngoài
-   cửa sổ.
-2. **Lịch sử intraday** demo từ **16/11/2026**; baseline dài phụ thuộc SSI ngày.
-3. **STALE_BOOK / echo / level-shift** — guard giảm false PULL nhưng không triệt spoof.
-4. **MULTI_LEVEL_PULL** — thử nghiệm, **tắt** mặc định; không feed trap §B11.
-5. **Mô phỏng open-loop** — thiên lệch IS thấp vs forecast căn bậc hai.
-6. **SSI** — ADV20, $\sigma_d$, NFV ngày hoàn tất; không thay NEO realtime.
+1. **Sổ ba mức** — ảnh chụp, không từng lệnh; không thấy lệnh ẩn hay khối ngoài cửa sổ.
+2. **Lịch sử trong ngày** demo từ **16/11/2026**; chuẩn dài phụ thuộc bar ngày nguồn phụ.
+3. **Sổ cũ / nhiễu** — bộ lọc giảm cảnh báo giả nhưng không triệt hết.
+4. **Rút đa mức** — thử nghiệm, **tắt** mặc định; không nuôi bẫy.
+5. **Mô phỏng vòng hở** — chi phí thực thường thấp hơn dự báo.
+6. **Nguồn phụ** — trung bình khớp, biến động ngày, ròng ngày hoàn tất; không thay nguồn chính thời gian thực.
 
-> Chúng tôi ghi rõ những giới hạn này trên UI và trong lock — không bán “alpha chắc
+> Chúng tôi ghi rõ những giới hạn này trên giao diện và trong khóa — không bán “tín hiệu chắc
 > chắn”.
 
 ## 10. Thuật ngữ & miễn trừ
 
 | Thuật ngữ | Ý nghĩa ngắn |
 |-----------|----------------|
-| **PULL** | Rút lệnh — gross drop tại mức wall không giải thích bởi REPRICE/khớp |
-| **REPRICE** | Dời giá tích cực — qty xuất hiện ở mức tốt hơn cùng phía |
-| **wall** | Mức size lớn bền (pct{{analytics.book.wall_size_pct}}) đủ tuổi/snapshot |
-| **at_touch** | Wall tại L1 / giá tốt nhất lúc $t_0$ |
-| **IS** | Implementation shortfall so với giá quyết định (bps) |
-| **ρ** | Tỷ lệ participation so với volume kỳ vọng |
-| **ADV20** | Trung bình giá trị khớp 20 phiên (SSI) |
-| **$\sigma_d$** | Độ lệch log-return ngày (SSI, adjusted) |
-| **bronze / silver** | Tầng lưu thô / chuẩn hóa trước engine |
+| **Rút lệnh** | Khối tường biến mất không giải thích bởi khớp hay dời giá |
+| **Dời giá** | Khối xuất hiện ở mức tốt hơn cùng phía |
+| **Tường** | Mức khối lớn bền (ngưỡng phần trăm cấu hình) đủ tuổi |
+| **Tại giá tốt** | Tường ở mức tốt nhất lúc bắt đầu theo dõi |
+| **Chi phí thực** | Độ lệch so với giá quyết định (điểm cơ bản) |
+| **Tỷ lệ tham gia** | Phần khối lượng kỳ vọng dùng để khớp |
+| **Trung bình khớp** | Trung bình giá trị khớp nhiều phiên (nguồn phụ) |
+| **Biến động ngày** | Độ lệch lợi suất log ngày (nguồn phụ) |
+| **Bronze / silver** | Tầng lưu thô / chuẩn hóa trước engine |
 
-**Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.** Kết quả phụ thuộc feed
-NEO, giả định mô hình và ngưỡng tại thời điểm chạy. Không có lệnh thật trên thị trường.
+**Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.** Kết quả phụ thuộc feed,
+giả định mô hình và ngưỡng tại thời điểm chạy. Không có lệnh thật trên thị trường.
