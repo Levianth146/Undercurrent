@@ -34,6 +34,7 @@ from undercurrent.collector.universe import (
 )
 from undercurrent.common.clock import now_hcm, session_date_of
 from undercurrent.common.logging import configure_logging, get_logger
+from undercurrent.common.sentry_setup import init_sentry
 from undercurrent.common.settings import Settings, get_settings
 from undercurrent.providers.neo.auth import ProviderSession
 from undercurrent.providers.neo.auth import login as neo_login
@@ -1050,7 +1051,13 @@ def main(argv: list[str] | None = None) -> None:
         help="Force coverage checks on (ignore session phase)",
     )
     args = parser.parse_args(argv)
-    app = CollectorApp()
+    settings = get_settings()
+    init_sentry(
+        dsn=settings.sentry_dsn_collector,
+        server_name="collector-ec2",
+        environment=settings.sentry_environment,
+    )
+    app = CollectorApp(settings=settings)
     if args.no_cont:
         app._force_cont = False
     if args.force_cont:

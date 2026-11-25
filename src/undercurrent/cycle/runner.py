@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from undercurrent.common.sentry_setup import init_sentry
 from undercurrent.common.settings import get_settings
 from undercurrent.ops.fingerprints import (
     engine_fingerprint,
@@ -407,6 +408,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--bronze-root", default=None)
     args = p.parse_args(argv)
     settings = get_settings()
+    init_sentry(
+        dsn=settings.sentry_dsn_cycle,
+        server_name="cycle-dev" if settings.sentry_environment == "dev" else "cycle-ec2",
+        environment=settings.sentry_environment,
+    )
     root = Path(args.bronze_root) if args.bronze_root else Path(settings.bronze_dir)
     through = date.fromisoformat(args.through)
     from_d = date.fromisoformat(args.from_date) if args.from_date else None

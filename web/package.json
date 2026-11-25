@@ -14,6 +14,7 @@
     "check-ui-strings": "node scripts/check-no-hardcoded-ui.mjs"
   },
   "dependencies": {
+    "@sentry/react": "^9.47.2",
     "@tanstack/react-query": "^5.66.0",
     "ag-grid-community": "^33.1.0",
     "ag-grid-react": "^33.1.0",

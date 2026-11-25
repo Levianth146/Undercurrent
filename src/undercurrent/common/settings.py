@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     uc_cors_origin: str = Field(default="", alias="UC_CORS_ORIGIN")
     uc_web_dist: str = Field(default="web/dist", alias="UC_WEB_DIST")
 
+    # Sentry (F010) — empty DSN disables. Never put real DSNs in the repo.
+    sentry_dsn_api: str = Field(default="", alias="SENTRY_DSN_API")
+    sentry_dsn_cycle: str = Field(default="", alias="SENTRY_DSN_CYCLE")
+    sentry_dsn_collector: str = Field(default="", alias="SENTRY_DSN_COLLECTOR")
+    sentry_environment: str = Field(default="dev", alias="SENTRY_ENVIRONMENT")
+
 
 def get_settings() -> Settings:
     return Settings()

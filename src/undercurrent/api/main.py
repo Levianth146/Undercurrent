@@ -9,12 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from undercurrent.api.security import assert_bind_allowed, require_api_key
+from undercurrent.common.sentry_setup import init_api_sentry
 from undercurrent.common.settings import get_settings
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     assert_bind_allowed(settings)
+    init_api_sentry(settings.sentry_dsn_api, environment=settings.sentry_environment)
 
     app = FastAPI(
         title="Undercurrent Read API",
@@ -40,6 +42,7 @@ def create_app() -> FastAPI:
         foreign,
         health,
         market,
+        method_examples,
         portfolio,
         pretrade,
         sessions,
@@ -58,6 +61,7 @@ def create_app() -> FastAPI:
         sim_orders,
         portfolio,
         batch_eval,
+        method_examples,
     ):
         app.include_router(mod.router, prefix="/v1", dependencies=deps)
 
