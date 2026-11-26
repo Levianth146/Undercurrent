@@ -105,7 +105,7 @@ def test_identical_frames_do_not_count_toward_wall_min_snapshots() -> None:
     t0 = datetime(2026, 11, 16, 3, 0, tzinfo=UTC)
     s = _ask_snap([(21100.0, 50), (21150.0, 50), (21200.0, 1000)], bid=21050.0)
     # Four identical frames over 0.10 s (aggressor-echo pattern) — age < 1 s
-    for i, ms in enumerate((0, 30, 70, 100)):
+    for _i, ms in enumerate((0, 30, 70, 100)):
         reg.on_snapshot(
             s,
             ts=t0 + timedelta(milliseconds=ms),
