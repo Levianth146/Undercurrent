@@ -118,5 +118,23 @@ async def test_portfolio_vic_buy_not_double_counted(
         d = str(e.get("session_date") or "")
         by_day[d] = by_day.get(d, 0) + 1
     assert all(n == 1 for n in by_day.values()), f"VIC buy duplicated: {by_day}"
-    total_qty = sum(int(e.get("qty") or 0) for e in vic_buys)
-    assert total_qty == 40_300
+    # Per session_date: order 42 (16/11, 40_300) and order 43 (19/11, 41_400).
+    qty_by_day: dict[str, int] = {}
+    for e in vic_buys:
+        d = str(e.get("session_date") or "")
+        qty_by_day[d] = qty_by_day.get(d, 0) + int(e.get("qty") or 0)
+    assert qty_by_day == {"2026-11-16": 40_300, "2026-11-19": 41_400}, qty_by_day
+
+    # No look-ahead: as of 18/11 the 19/11 order must not appear.
+    r18 = await api_client.get(
+        "/v1/portfolio/sim_default/analysis", params={"date": "2026-11-18"}
+    )
+    assert r18.status_code == 200, r18.text
+    ledger18 = (r18.json().get("data") or {}).get("cash_ledger") or []
+    vic18 = [
+        e
+        for e in ledger18
+        if e.get("kind") == "buy" and str(e.get("symbol") or "") == "VIC"
+    ]
+    assert {str(e.get("session_date") or "") for e in vic18} == {"2026-11-16"}
+    assert sum(int(e.get("qty") or 0) for e in vic18) == 40_300

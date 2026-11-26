@@ -34,7 +34,8 @@ async def test_order_42_lifecycle_six_steps(api_client) -> None:
     assert by_id["fill"]["summary"]["fills_count"] >= 1
     assert by_id["tca"]["status"] == "ok"
     tca_hash = (by_id["tca"]["summary"] or {}).get("tca_hash") or ""
-    assert tca_hash.startswith("47962656")
+    # sim-execution-v2: forecast band inside the TCA payload (47962656 was the v1 [0,0] payload)
+    assert tca_hash.startswith("b6f2d6e1")
     # Missing steps must be explicit — never invented numbers
     for s in steps:
         assert s["status"] in ("ok", "missing")
