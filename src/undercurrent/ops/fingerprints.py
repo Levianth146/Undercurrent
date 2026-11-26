@@ -277,3 +277,43 @@ def ssi_fingerprint(bronze_root: Path, session_date: str) -> str:
     payload = {"bronze_ssi": files}
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return "sha256:" + _sha256_hex(raw)
+
+
+ENGINE_INPUT_KEYS: tuple[str, ...] = (
+    "config_hash",
+    "bronze_neo_fp",
+    "adv_sigma_window_hash",
+    "ledger_state_hash",
+)
+
+
+def engine_input_block(
+    conn: Connection,
+    *,
+    session_date: date,
+    bronze_root: Path,
+    bronze_neo_fp: str,
+    config_hash: str,
+    portfolio_id: int | None = None,
+) -> dict[str, str]:
+    """Per-day engine inputs recorded next to output hashes (stage_run + hashes_lock.json).
+
+    Lets verify_locks attribute a content-hash drift to changed inputs
+    (INPUTS_CHANGED) vs. changed logic on identical inputs (LOGIC_DRIFT).
+    ``bronze_neo_fp`` / ``config_hash`` come from the engine run itself; the σ/ADV
+    window and ledger hashes are the same digests the engine fingerprint uses.
+    """
+    from undercurrent.bars.grid import read_conn_universe
+
+    detail = read_conn_universe(bronze_root, session_date.isoformat())
+    eqs = [str(x).upper() for x in (detail or {}).get("equities") or []]
+    return {
+        "config_hash": config_hash,
+        "bronze_neo_fp": bronze_neo_fp,
+        "adv_sigma_window_hash": adv_sigma_window_hash(
+            conn, session_date=session_date, symbols=eqs
+        ),
+        "ledger_state_hash": ledger_state_hash(
+            conn, session_date=session_date, portfolio_id=portfolio_id
+        ),
+    }

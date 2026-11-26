@@ -225,13 +225,17 @@ def _run_engine(
     ]
     if profile:
         argv.append("--profile")
+    rc = 0
     with redirect_stdout(buf), redirect_stderr(err):
         try:
-            engine_main(argv)
+            engine_main(argv)  # always raises SystemExit(run_engine(...))
         except SystemExit as e:
-            if int(e.code or 0) not in (0, None):
-                raise RuntimeError(f"engine exit {e.code}: {err.getvalue()[-500:]}") from e
+            rc = int(e.code or 0)
     out = buf.getvalue()
+    if rc != 0:
+        # 2 = bars unavailable, 3 = bronze missing, 4/5 = db/live checks, 6 = fatal.
+        tail = (err.getvalue() or out)[-500:]
+        raise RuntimeError(f"engine exit {rc}: {tail}")
     # Always show engine stdout when profiling (cycle otherwise swallows it).
     if profile:
         print(out, end="")
@@ -245,6 +249,9 @@ def _run_engine(
         "bronze_neo_fp",
         "config_hash",
         "run_id",
+        "bar_reuse",
+        "modules",
+        "hash_scheme",
     ):
         for line in out.splitlines():
             if f"{key}=" in line:
@@ -285,86 +292,100 @@ def run_cycle(
     with eng.begin() as conn:
         fail_running_stage_runs(conn)
 
-    for d in dates:
-        for stage in _STAGES:
-            with eng.connect() as conn:
-                fp = _fingerprint_for(conn, d=d, stage=stage, bronze_root=bronze_root)
-                row = get_stage_run(conn, session_date=d, stage=stage)
-                decision = _decide(
-                    row["input_fingerprint"] if row else None,
-                    fp,
-                    force=force,
-                    status=str(row["status"]) if row and row.get("status") else None,
+    def _execute(d: date, stage: Stage) -> None:
+        with eng.connect() as conn:
+            fp = _fingerprint_for(conn, d=d, stage=stage, bronze_root=bronze_root)
+            row = get_stage_run(conn, session_date=d, stage=stage)
+            decision = _decide(
+                row["input_fingerprint"] if row else None,
+                fp,
+                force=force,
+                status=str(row["status"]) if row and row.get("status") else None,
+            )
+        results.append((d, stage, decision))
+        print(f"{d.isoformat()} | {stage} | {decision}")
+        if dry_run or decision == "CLEAN":
+            return
+        # FAILED / NEW / FINGERPRINT_CHANGED all re-execute.
+        started = datetime.now(UTC)
+        with eng.begin() as conn:
+            upsert_stage_run(
+                conn,
+                session_date=d,
+                stage=stage,
+                input_fingerprint=fp,
+                output_hashes={},
+                status="running",
+                started_at=started,
+                finished_at=None,
+            )
+        try:
+            if stage == "ssi":
+                out = _run_ssi(d.isoformat(), bronze_root)
+            elif stage == "ingest":
+                out = _run_ingest(d.isoformat(), bronze_root, profile=profile)
+                # Same DQ report path as standalone ingest → dq-report
+                try:
+                    from undercurrent.dq.report import write_report
+
+                    write_report(d.isoformat())
+                except Exception as dq_exc:  # noqa: BLE001
+                    print(f"dq_report warning: {dq_exc}", file=sys.stderr)
+            else:
+                out = _run_engine(d.isoformat(), bronze_root, profile=profile)
+                out["inputs"] = _engine_inputs(d=d, bronze_root=bronze_root, out=out)
+            finished = datetime.now(UTC)
+            # Recompute AFTER upstream+this stage so dry-run matches stored fp.
+            with eng.begin() as conn:
+                fp_after = _fingerprint_for(conn, d=d, stage=stage, bronze_root=bronze_root)
+                upsert_stage_run(
+                    conn,
+                    session_date=d,
+                    stage=stage,
+                    input_fingerprint=fp_after,
+                    output_hashes=out,
+                    status="ok",
+                    started_at=started,
+                    finished_at=finished,
                 )
-            results.append((d, stage, decision))
-            print(f"{d.isoformat()} | {stage} | {decision}")
-            if dry_run or decision == "CLEAN":
-                continue
-            # FAILED / NEW / FINGERPRINT_CHANGED all re-execute.
-            started = datetime.now(UTC)
+        except Exception as exc:  # noqa: BLE001
+            finished = datetime.now(UTC)
             with eng.begin() as conn:
                 upsert_stage_run(
                     conn,
                     session_date=d,
                     stage=stage,
                     input_fingerprint=fp,
-                    output_hashes={},
-                    status="running",
+                    output_hashes={"error": str(exc)},
+                    status="error",
                     started_at=started,
-                    finished_at=None,
+                    finished_at=finished,
                 )
-            try:
-                if stage == "ssi":
-                    out = _run_ssi(d.isoformat(), bronze_root)
-                elif stage == "ingest":
-                    out = _run_ingest(d.isoformat(), bronze_root, profile=profile)
-                    # Same DQ report path as standalone ingest → dq-report
-                    try:
-                        from undercurrent.dq.report import write_report
+            print(f"ERROR {d} {stage}: {exc}", file=sys.stderr)
+            capture_ops_failure(
+                "cycle_stage_failed",
+                exc=exc,
+                fingerprint=["cycle", stage, d.isoformat()],
+                stage=stage,
+                session_date=d.isoformat(),
+            )
+            raise
 
-                        write_report(d.isoformat())
-                    except Exception as dq_exc:  # noqa: BLE001
-                        print(f"dq_report warning: {dq_exc}", file=sys.stderr)
-                else:
-                    out = _run_engine(d.isoformat(), bronze_root, profile=profile)
-                finished = datetime.now(UTC)
-                # Recompute AFTER upstream+this stage so dry-run matches stored fp.
-                with eng.begin() as conn:
-                    fp_after = _fingerprint_for(
-                        conn, d=d, stage=stage, bronze_root=bronze_root
-                    )
-                    upsert_stage_run(
-                        conn,
-                        session_date=d,
-                        stage=stage,
-                        input_fingerprint=fp_after,
-                        output_hashes=out,
-                        status="ok",
-                        started_at=started,
-                        finished_at=finished,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                finished = datetime.now(UTC)
-                with eng.begin() as conn:
-                    upsert_stage_run(
-                        conn,
-                        session_date=d,
-                        stage=stage,
-                        input_fingerprint=fp,
-                        output_hashes={"error": str(exc)},
-                        status="error",
-                        started_at=started,
-                        finished_at=finished,
-                    )
-                print(f"ERROR {d} {stage}: {exc}", file=sys.stderr)
-                capture_ops_failure(
-                    "cycle_stage_failed",
-                    exc=exc,
-                    fingerprint=["cycle", stage, d.isoformat()],
-                    stage=stage,
-                    session_date=d.isoformat(),
-                )
-                raise
+    for d in dates:
+        for stage in _STAGES:
+            _execute(d, stage)
+
+    # A later stage of this cycle may dirty an engine row that already finished
+    # (ingest of D+1 upserts SSI daily bars for D-1 → mark_engine_dirty_from(D)).
+    # Re-run those dates now instead of exiting 0 with status=skipped left behind.
+    if not dry_run:
+        for _pass in range(_MAX_DIRTY_PASSES):
+            dirty = _dirty_engine_dates(eng, dates)
+            if not dirty:
+                break
+            for d in dirty:
+                print(f"{d.isoformat()} | engine | DIRTIED_DURING_CYCLE → re-run")
+                _execute(d, "engine")
 
     try:
         with eng.begin() as conn:
@@ -390,6 +411,60 @@ def run_cycle(
     except Exception as exc:  # noqa: BLE001
         print(f"cycle_audit warning: {exc}", file=sys.stderr)
     return results
+
+
+_MAX_DIRTY_PASSES = 2
+
+
+def _dirty_engine_dates(eng: Any, dates: list[date]) -> list[date]:
+    """Engine rows in ``dates`` marked DIRTY (status=skipped) after they ran."""
+    out: list[date] = []
+    with eng.connect() as conn:
+        for d in dates:
+            row = get_stage_run(conn, session_date=d, stage="engine")
+            if row and str(row.get("input_fingerprint") or "").startswith("DIRTY:"):
+                out.append(d)
+    return out
+
+
+def post_cycle_problems(dates: list[date]) -> list[str]:
+    """Every stage_run in ``dates`` that is not status=ok with a clean fingerprint."""
+    probs: list[str] = []
+    eng = make_engine()
+    with eng.connect() as conn:
+        for d in sorted(set(dates)):
+            for stage in _STAGES:
+                row = get_stage_run(conn, session_date=d, stage=stage)
+                if row is None:
+                    probs.append(f"{d.isoformat()} {stage} missing")
+                    continue
+                st = str(row.get("status") or "")
+                fp = str(row.get("input_fingerprint") or "")
+                if st != "ok" or fp.startswith("DIRTY:"):
+                    probs.append(
+                        f"{d.isoformat()} {stage} {st}"
+                        + (" (DIRTY)" if fp.startswith("DIRTY:") else "")
+                    )
+    return probs
+
+
+def _engine_inputs(*, d: date, bronze_root: Path, out: dict[str, Any]) -> dict[str, Any]:
+    """Per-day engine input block (stored in stage_run; mirrored in hashes_lock.json)."""
+    from undercurrent.ops.fingerprints import engine_input_block
+
+    try:
+        eng = make_engine()
+        with eng.connect() as conn:
+            return engine_input_block(
+                conn,
+                session_date=d,
+                bronze_root=bronze_root,
+                bronze_neo_fp=str(out.get("bronze_neo_fp") or ""),
+                config_hash=str(out.get("config_hash") or ""),
+            )
+    except Exception as exc:  # noqa: BLE001 — attribution only; lock candidate refuses it
+        print(f"engine_inputs warning {d}: {exc}", file=sys.stderr)
+        return {"error": str(exc)}
 
 
 def dirty_hint_message(*, from_date: date, latest: date | None = None) -> str:
@@ -424,17 +499,24 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.bronze_root) if args.bronze_root else Path(settings.bronze_dir)
     through = date.fromisoformat(args.through)
     from_d = date.fromisoformat(args.from_date) if args.from_date else None
-    results = run_cycle(
-        through=through,
-        from_date=from_d,
-        bronze_root=root,
-        force=bool(args.force),
-        dry_run=bool(args.dry_run),
-        profile=bool(args.profile),
-    )
-    if args.dry_run and any(dec == "FAILED" for _d, _s, dec in results):
+    try:
+        results = run_cycle(
+            through=through,
+            from_date=from_d,
+            bronze_root=root,
+            force=bool(args.force),
+            dry_run=bool(args.dry_run),
+            profile=bool(args.profile),
+        )
+    except Exception as exc:  # noqa: BLE001 — stage already recorded status=error
+        print(f"CYCLE FAILED: {exc}", file=sys.stderr)
         return 1
-    return 0
+    if args.dry_run:
+        return 1 if any(dec == "FAILED" for _d, _s, dec in results) else 0
+    problems = post_cycle_problems([d for d, _s, _dec in results])
+    for msg in problems:
+        print(f"CYCLE NOT CLEAN: {msg}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

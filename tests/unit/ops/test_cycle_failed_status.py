@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import date
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from undercurrent.cycle.runner import _decide, main, run_cycle
 
 
@@ -110,7 +108,10 @@ def test_non_dry_reruns_failed_status_stage() -> None:
         patch("undercurrent.cycle.runner.upsert_stage_run"),
         patch("undercurrent.ops.stage_run.fail_running_stage_runs"),
         patch("undercurrent.cycle.runner._fingerprint_for", side_effect=fake_fp),
-        patch("undercurrent.cycle.runner._run_ssi", side_effect=lambda *a, **k: ran.append("ssi") or {}),
+        patch(
+            "undercurrent.cycle.runner._run_ssi",
+            side_effect=lambda *a, **k: ran.append("ssi") or {},
+        ),
         patch(
             "undercurrent.cycle.runner._run_ingest",
             side_effect=lambda *a, **k: ran.append("ingest") or {},
