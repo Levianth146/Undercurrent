@@ -2,10 +2,19 @@ import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 
 /** Info glyph with metric tooltip (definition / threshold / source). */
-export function MetricTip({ lang, tipKey }: { lang: Lang; tipKey: string }) {
+export function MetricTip({
+  lang,
+  tipKey,
+  title,
+}: {
+  lang: Lang;
+  tipKey: string;
+  title?: string;
+}) {
+  const tipText = title ?? t(lang, tipKey);
   return (
     <span
-      title={t(lang, tipKey)}
+      title={tipText}
       style={{
         marginLeft: 4,
         color: "var(--muted)",
@@ -14,7 +23,7 @@ export function MetricTip({ lang, tipKey }: { lang: Lang; tipKey: string }) {
         fontSize: 11,
         lineHeight: 1,
       }}
-      aria-label={t(lang, tipKey)}
+      aria-label={tipText}
     >
       ⓘ
     </span>

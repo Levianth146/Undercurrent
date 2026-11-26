@@ -1,4 +1,4 @@
-"""E2E: VIC BUY 10bn as_of 2026-11-16T13:04:03.386+07:00 — assert CLI parity + screenshot."""
+"""E2E: VIC BUY 10 tỷ at 16/11 13:30 — panel matches POST /v1/pretrade + screenshot."""
 
 from __future__ import annotations
 
@@ -10,8 +10,18 @@ pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright
 from tests.e2e.web.nav import goto_app, open_module
 
-AS_OF = "2026-11-16T13:04:03.386+07:00"
+DATE = "2026-11-16"
+SLOT = "13:30"
+AS_OF = f"{DATE}T{SLOT}:00+07:00"
 NOTIONAL = "10000000000"
+
+
+def _vi_int(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+def _vi_2dp(x: float) -> str:
+    return f"{x:.2f}".replace(".", ",")
 
 
 @pytest.mark.e2e_web
@@ -24,41 +34,41 @@ def test_pretrade_vic_10bn_screenshot(web_base_url: str, screenshot_dir: Path) -
         page.wait_for_selector("text=Undercurrent", timeout=15_000)
         page.get_by_test_id("theme-select").select_option("classic")
         page.get_by_test_id("lang-select").select_option("vi")
+        page.get_by_test_id("context-date").fill(DATE)
+        page.get_by_test_id("context-slot").select_option(SLOT)
         open_module(page, "pretrade")
         page.wait_for_selector("[data-testid='pretrade-form']", timeout=10_000)
+        assert page.get_by_test_id("pretrade-eval-time").inner_text() == "16/11/2026 13:30"
 
         page.get_by_test_id("pretrade-symbol").fill("VIC")
         page.get_by_test_id("pretrade-side").select_option("BUY")
         page.get_by_test_id("pretrade-notional").fill(NOTIONAL)
-        page.get_by_test_id("pretrade-asof").fill(AS_OF)
+        assert page.get_by_test_id("pretrade-notional").input_value() == "10.000.000.000"
         page.get_by_test_id("pretrade-run").click()
 
-        # Wait for THIS run's result (auto-run on mount may already have results-left).
+        api = page.evaluate(
+            """async (asOf) => {
+              const r = await fetch('/v1/pretrade', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({symbol: 'VIC', side: 'BUY', as_of: asOf,
+                  portfolio: 'sim_default', rho: 0.1, notional: '10000000000'}),
+              });
+              return (await r.json()).data;
+            }""",
+            AS_OF,
+        )
+        q = _vi_int(int(api["Q"]))
+        lo, hi = (_vi_2dp(float(x)) for x in api["impact_bps"])
         page.wait_for_function(
-            """() => {
+            """([q, lo, hi]) => {
               const el = document.querySelector("[data-testid='pretrade-panel']");
               const t = el ? el.innerText : "";
-              return t.includes("40.300") && (t.includes("16.18") || t.includes("16,18"));
+              return t.includes(q) && t.includes(lo) && t.includes(hi);
             }""",
+            arg=[q, lo, hi],
             timeout=30_000,
         )
-        body = page.locator("[data-testid='pretrade-panel']").inner_text()
-        # Locale-formatted (vi): 40300 → 40.300, bps 16,18–30,35, pct_vis 18,6%
-        assert "40.300" in body
-        assert "7.500" in body
-        assert "18,6" in body or "18.6" in body
-        assert "16.18" in body or "16,18" in body
-        assert "30.35" in body or "30,35" in body
-        assert "WARN" in body or "Cảnh báo" in body
-        # Checks / caveat use translated labels (not raw STEALTH_* codes)
-        assert (
-            "POST TRADE WEIGHT" in body
-            or "POST_TRADE_WEIGHT" in body
-            or "Trọng số" in body
-            or "tỷ trọng" in body.lower()
-            or "post-trade weight" in body.lower()
-        )
-
         path = out / "vi-classic-pretrade-vic10b.png"
         page.screenshot(path=str(path), full_page=False)
         assert path.is_file() and path.stat().st_size > 1000

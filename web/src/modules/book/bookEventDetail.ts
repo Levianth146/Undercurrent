@@ -22,6 +22,7 @@ export function bookEventDetailLine(
   lang: Lang,
   row: {
     kind?: unknown;
+    side?: unknown;
     price?: unknown;
     px?: unknown;
     qty?: unknown;
@@ -32,6 +33,7 @@ export function bookEventDetailLine(
   const det = parseDetails(row.details);
   const px = row.price ?? row.px ?? det.price;
   const atTouch = Boolean(det.at_touch);
+  const side = String(row.side || det.side || "").toUpperCase();
 
   if (kind === "PULL") {
     const nc = Number(det.net_cancel ?? row.qty ?? 0);
@@ -49,8 +51,15 @@ export function bookEventDetailLine(
     const dest = det.new_price ?? px;
     const q = formatQty(moved, lang);
     const p = formatPrice(dest as string | number | null | undefined, lang);
-    if (lang === "en") return `moved ${q} sh to ${p}`;
-    return `dời ${q} cp lên ${p}`;
+    // ASK moves down / BID moves up — «dời N cp lên/xuống P»
+    if (lang === "en") {
+      const verbEn =
+        side === "ASK" ? "moved down to" : side === "BID" ? "moved up to" : "moved to";
+      return `${verbEn} ${q} sh → ${p}`;
+    }
+    if (side === "ASK") return `dời ${q} cp xuống ${p}`;
+    if (side === "BID") return `dời ${q} cp lên ${p}`;
+    return `dời ${q} cp → ${p}`;
   }
 
   if (kind === "SWEEP") {

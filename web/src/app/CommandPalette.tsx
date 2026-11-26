@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
+import { filterSymbols, useSymbols } from "../components/SymbolCombobox";
 import { MODULES, type ModuleId } from "./moduleRegistry";
 import { DEFAULT_WORKSPACE, type WorkspaceId } from "./workspaces";
 
@@ -11,14 +12,6 @@ type Item =
   | { kind: "symbol"; id: string; label: string }
   | { kind: "order"; id: string; label: string }
   | { kind: "date"; id: string; label: string };
-
-/** 32 liquid names for Ctrl+K symbol jump (VN30 + a few liquid). */
-const SYMBOL_PALETTE = [
-  "ACB", "BCM", "BID", "BVH", "CTG", "FPT", "GAS", "GVR", "HDB", "HPG",
-  "MBB", "MSN", "MWG", "PLX", "POW", "SAB", "SHB", "SSB", "SSI", "STB",
-  "TCB", "TPB", "VCB", "VHM", "VIB", "VIC", "VJC", "VNM", "VPB", "VRE",
-  "LPB", "TCX",
-];
 
 export function CommandPalette({
   lang,
@@ -40,7 +33,9 @@ export function CommandPalette({
   refreshKey: number;
 }) {
   const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const symbols = useSymbols();
   const sessions = useQuery({
     queryKey: ["cmdk-sessions", refreshKey],
     queryFn: () => apiGet<{ session_date?: string }[] | { items?: { session_date?: string }[] }>("/sessions?limit=30"),
@@ -81,10 +76,13 @@ export function CommandPalette({
       }
     }
 
-    for (const s of SYMBOL_PALETTE) {
-      if (!needle || s.toLowerCase().includes(needle)) {
-        out.push({ kind: "symbol", id: s, label: `${t(lang, "cmdk.symbol")}: ${s}` });
-      }
+    for (const s of filterSymbols(symbols.data?.body.data || [], needle)) {
+      const meta = [s.name, s.exchange].filter(Boolean).join(" · ");
+      out.push({
+        kind: "symbol",
+        id: s.symbol,
+        label: `${t(lang, "cmdk.symbol")}: ${s.symbol}${meta ? ` · ${meta}` : ""}`,
+      });
     }
 
     const rawOrd = orders.data?.body.data;
@@ -124,7 +122,8 @@ export function CommandPalette({
     }
 
     return out.slice(0, 40);
-  }, [q, lang, orders.data, sessions.data]);
+  }, [q, lang, orders.data, sessions.data, symbols.data]);
+  const current = Math.min(active, Math.max(items.length - 1, 0));
 
   if (!open) return null;
 
@@ -142,21 +141,46 @@ export function CommandPalette({
         <input
           ref={inputRef}
           value={q}
-          onChange={(e) => setQ(e.target.value)}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setActive(0);
+          }}
           placeholder={t(lang, "cmdk.placeholder")}
           aria-label={t(lang, "cmdk.placeholder")}
+          role="combobox"
+          aria-expanded={items.length > 0}
+          aria-controls="uc-cmdk-list"
+          aria-activedescendant={items[current] ? `cmdk-opt-${current}` : undefined}
           data-testid="cmdk-input"
           onKeyDown={(e) => {
-            if (e.key === "Enter" && items[0]) {
+            if (e.key === "ArrowDown") {
               e.preventDefault();
-              run(items[0]);
+              setActive(Math.min(current + 1, items.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive(Math.max(current - 1, 0));
+            } else if (e.key === "Enter" && items[current]) {
+              e.preventDefault();
+              run(items[current]);
             }
           }}
         />
-        <ul className="uc-cmdk-list" role="listbox">
-          {items.map((it) => (
-            <li key={`${it.kind}-${it.id}`}>
-              <button type="button" onClick={() => run(it)} data-testid={`cmdk-${it.kind}-${it.id}`}>
+        <ul className="uc-cmdk-list" role="listbox" id="uc-cmdk-list">
+          {items.map((it, i) => (
+            <li
+              key={`${it.kind}-${it.id}`}
+              id={`cmdk-opt-${i}`}
+              role="option"
+              aria-selected={i === current}
+              data-active={i === current || undefined}
+            >
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => run(it)}
+                onMouseEnter={() => setActive(i)}
+                data-testid={`cmdk-${it.kind}-${it.id}`}
+              >
                 {it.label}
               </button>
             </li>

@@ -25,6 +25,9 @@ export type AlertRow = {
   session_nfv_vnd?: number | null;
   /** Slot clock HH:MM (HCM) when rendering at a fixed as-of. */
   as_of_hhmm?: string;
+  /** API insight sentences (CUSUM run window + mirror wording). */
+  explain_vi?: string | null;
+  explain_en?: string | null;
 };
 
 /** FORMULAS §A10 UI display severity by |signal|/threshold multiple. */
@@ -46,16 +49,6 @@ function parseExplanation(row: AlertRow): Record<string, unknown> | null {
   return raw && typeof raw === "object" ? raw : null;
 }
 
-function fmtTy(vnd: number, lang: Lang): string {
-  const ty = vnd / 1e9;
-  const loc = lang === "en" ? "en-US" : "vi-VN";
-  const n = Math.abs(ty).toLocaleString(loc, {
-    maximumFractionDigits: ty >= 10 ? 1 : 2,
-    minimumFractionDigits: 0,
-  });
-  return lang === "en" ? `${n}bn VND` : `${n} tỷ`;
-}
-
 /** Classification alert types (CUSUM S± vs h). */
 function isClassificationAlert(cls: string): boolean {
   const u = cls.toUpperCase();
@@ -69,7 +62,7 @@ function isClassificationAlert(cls: string): boolean {
 
 /**
  * FORMULAS §A10 UI — signal / threshold multiple for display severity.
- * Classification: max(S⁺, S⁻) / h; spike / other: |zA| / threshold (default 4).
+ * Classification: labelled-side CUSUM / h; spike / other: |zA| / threshold.
  */
 export function displayMultiple(row: AlertRow): number | null {
   const ex = parseExplanation(row);
@@ -83,7 +76,6 @@ export function displayMultiple(row: AlertRow): number | null {
   if (isClassificationAlert(cls) && ex) {
     const sp = typeof ex.s_pos === "number" ? Number(ex.s_pos) : 0;
     const sn = typeof ex.s_neg === "number" ? Number(ex.s_neg) : 0;
-    // FORMULAS §A6/§A10 UI — labelled-side CUSUM only (not max(S+,S−))
     const u = cls.toUpperCase();
     const s = u.includes("DISTRIBUTION")
       ? sn
@@ -102,140 +94,10 @@ export function displayMultiple(row: AlertRow): number | null {
   return Math.abs(z) / h;
 }
 
-/** §A3 robust scale floor for ΔNFV (VND) — same floor used when forming zA. */
-const Z_A_FLOOR_VND = 50_000_000;
-
-/**
- * FORMULAS §A6 UI — direction from class (CUSUM leg); amount from run ΣΔNFV.
- * Never flip buy/sell from a short-window sign. Disagreement → explicit clause.
- */
-export function alertExplainLine(lang: Lang, row: AlertRow): string {
-  const loc = lang === "en" ? "en-US" : "vi-VN";
-  const cls = String(row.class || row.alert_type || row.kind || "").toUpperCase();
-  const ex = parseExplanation(row);
-  const sym = row.symbol || "?";
-
-  const zA =
-    ex && typeof ex.z_a === "number"
-      ? Number(ex.z_a)
-      : null;
-  const sPos = ex && typeof ex.s_pos === "number" ? Number(ex.s_pos) : 0;
-  const sNeg = ex && typeof ex.s_neg === "number" ? Number(ex.s_neg) : 0;
-  const sMax = Math.max(Math.abs(sPos), Math.abs(sNeg));
-  const classification = isClassificationAlert(cls);
-
-  // r19a9 B: amount = signed window ΣΔNFV; verb follows amount sign, never the label.
-  let dnfv: number | null =
-    ex && typeof ex.run_dnfv_vnd === "number"
-      ? Number(ex.run_dnfv_vnd)
-      : ex && typeof ex.window_dnfv_vnd === "number"
-        ? Number(ex.window_dnfv_vnd)
-        : null;
-  const lastBar =
-    ex && typeof ex.dnfv_vnd === "number"
-      ? Number(ex.dnfv_vnd)
-      : ex && typeof ex.delta_nfv === "number"
-        ? Number(ex.delta_nfv)
-        : null;
-  if (
-    dnfv == null &&
-    lastBar != null &&
-    !(classification && sMax >= 3 && Math.abs(lastBar) < 0.25 * sMax * Z_A_FLOOR_VND)
-  ) {
-    dnfv = lastBar;
-  }
-  // Invent from dominant CUSUM leg (sign), not class label
-  if (
-    classification &&
-    sMax >= 3 &&
-    (dnfv == null || Math.abs(dnfv) < 0.25 * sMax * Z_A_FLOOR_VND)
-  ) {
-    const sign = sNeg > sPos ? -1 : 1;
-    dnfv = sign * sMax * Z_A_FLOOR_VND;
-  }
-
-  const buy = dnfv != null ? dnfv > 0 : sPos > sNeg;
-  const h =
-    ex && typeof ex.h === "number" && ex.h > 0
-      ? Number(ex.h)
-      : row.threshold != null && Number(row.threshold) > 0
-        ? Number(row.threshold)
-        : 4;
-  const cusum = classification
-    ? cls.includes("DISTRIBUTION")
-      ? sNeg || sMax
-      : cls.includes("ACCUMULATION")
-        ? sPos || sMax
-        : sMax
-    : Math.abs(zA ?? sMax);
-
-  // CUSUM run length (run start → alert bar) — never slot − alert time
-  const nMin: number | null =
-    ex && typeof ex.window_min === "number" && Number(ex.window_min) > 0
-      ? Number(ex.window_min)
-      : ex && typeof ex.n_bars === "number" && Number(ex.n_bars) > 0
-        ? Number(ex.n_bars)
-        : null;
-
-  if (cusum > 0 && Number.isFinite(cusum)) {
-    const cusumStr = cusum.toLocaleString(loc, { maximumFractionDigits: 1 });
-    const hStr = h.toLocaleString(loc, { maximumFractionDigits: 0 });
-    const money = dnfv != null ? fmtTy(Math.abs(dnfv), lang) : null;
-    const mins =
-      nMin != null && nMin > 0
-        ? lang === "en"
-          ? `over the last ${nMin} min`
-          : `trong ${nMin} phút qua`
-        : lang === "en"
-          ? "over the signal window"
-          : "trong cửa sổ tín hiệu";
-
-    const sessRaw =
-      ex && typeof ex.session_nfv_vnd === "number"
-        ? Number(ex.session_nfv_vnd)
-        : typeof row.session_nfv_vnd === "number"
-          ? Number(row.session_nfv_vnd)
-          : null;
-    const opposite =
-      dnfv != null &&
-      sessRaw != null &&
-      dnfv !== 0 &&
-      sessRaw !== 0 &&
-      dnfv > 0 !== sessRaw > 0;
-
-    if (lang === "en") {
-      if (money == null) {
-        return `${sym}: CUSUM ${cusumStr} (threshold ${hStr})`;
-      }
-      const side = buy ? "net bought" : "net sold";
-      let line = `${sym}: foreign ${side} ${money} ${mins}; CUSUM ${cusumStr} (threshold ${hStr})`;
-      if (opposite && sessRaw != null) {
-        const opp = sessRaw > 0 ? "bought" : "sold";
-        line += `; session so far net ${opp} ${fmtTy(Math.abs(sessRaw), lang)}`;
-      }
-      return line;
-    }
-    if (money == null) {
-      return `${sym}: tín hiệu CUSUM ${cusumStr} (ngưỡng ${hStr})`;
-    }
-    const side = buy ? "mua" : "bán";
-    let line = `${sym}: khối ngoại ${side} ròng ${money} ${mins}; CUSUM ${cusumStr} (ngưỡng ${hStr})`;
-    if (opposite && sessRaw != null) {
-      const opp = sessRaw > 0 ? "mua" : "bán";
-      line += `; cả phiên đến lúc này ${opp} ròng ${fmtTy(Math.abs(sessRaw), lang)}`;
-    }
-    return line;
-  }
-
-  if (ex && (ex.net_cancel != null || ex.qty != null)) {
-    const qty = Number(ex.net_cancel ?? ex.qty);
-    if (Number.isFinite(qty)) {
-      const q = qty.toLocaleString(loc);
-      return lang === "en"
-        ? `${sym}: pulled ${q} sh (book pull)`
-        : `${sym}: rút ${q} cp (sổ lệnh)`;
-    }
-  }
+/** Prefer API insight sentences; never rebuild on the client. */
+export function alertExplainFromApi(lang: Lang, row: AlertRow): string {
+  const line = lang === "en" ? row.explain_en : row.explain_vi;
+  if (line && String(line).trim()) return String(line);
   return "—";
 }
 
@@ -366,8 +228,8 @@ export function AlertsFeed({
       {
         field: "ts",
         headerName: t(lang, "col.time"),
-        width: 72,
-        minWidth: 68,
+        width: 88,
+        minWidth: 84,
         flex: 0,
         cellClass: "uc-num",
         valueFormatter: (p) => formatClock(p.value as string),
@@ -391,9 +253,12 @@ export function AlertsFeed({
       {
         colId: "explain",
         headerName: t(lang, "col.explain"),
-        minWidth: 320,
+        minWidth: 280,
         flex: 1,
-        valueGetter: (p) => (p.data ? alertExplainLine(lang, p.data) : "—"),
+        wrapText: true,
+        autoHeight: true,
+        cellClass: "uc-alert-explain",
+        valueGetter: (p) => (p.data ? alertExplainFromApi(lang, p.data) : "—"),
         tooltipValueGetter: (p) => String(p.value ?? ""),
       },
       {
@@ -402,7 +267,7 @@ export function AlertsFeed({
         width: 72,
         minWidth: 68,
         flex: 0,
-        valueFormatter: (p) => severityLabel(lang, p.value as string),
+        valueFormatter: (p) => severityLabel(lang, p.value as string, "alert"),
       },
       // Module / bare value / threshold removed — money+price live in Diễn giải.
     ],
@@ -421,10 +286,10 @@ export function AlertsFeed({
             data-testid="alert-severity-filter"
           >
             <option value="all">{t(lang, "overview.severity.all")}</option>
-            <option value="INFO">INFO</option>
-            <option value="WARN">WARN</option>
-            <option value="ALERT">ALERT</option>
-            <option value="REJECT">REJECT</option>
+            <option value="INFO">{severityLabel(lang, "INFO", "alert")}</option>
+            <option value="WARN">{severityLabel(lang, "WARN", "alert")}</option>
+            <option value="ALERT">{severityLabel(lang, "ALERT", "alert")}</option>
+            <option value="REJECT">{severityLabel(lang, "REJECT", "gate")}</option>
           </select>
         </label>
       </div>
@@ -435,7 +300,12 @@ export function AlertsFeed({
       ) : (
         <div
           className="ag-theme-uc"
-          style={{ height: 24 + 6 * 22, minHeight: 160, marginTop: 4, width: "100%" }}
+          style={{
+            height: 24 + 6 * 44,
+            minHeight: 200,
+            marginTop: 4,
+            width: "100%",
+          }}
           data-testid="alerts-feed"
         >
           <AgGridReact<AlertRow>
@@ -445,13 +315,15 @@ export function AlertsFeed({
             defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
             localeText={gridLocaleText(lang)}
             headerHeight={24}
-            rowHeight={22}
             suppressCellFocus
             suppressHorizontalScroll={false}
+            tooltipShowDelay={200}
+            enableBrowserTooltips
             onFirstDataRendered={(e) => {
-              // Size to header text (not cell "OK") so Loại / severity stay readable
-              e.api.autoSizeColumns(["class", "severity", "symbol", "explain"], false);
+              e.api.autoSizeColumns(["class", "severity", "symbol"], false);
+              e.api.resetRowHeights();
             }}
+            onGridSizeChanged={(e) => e.api.resetRowHeights()}
           />
         </div>
       )}

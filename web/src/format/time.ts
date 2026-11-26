@@ -22,6 +22,14 @@ export function formatMarketTs(iso: string | null | undefined): string {
   }
 }
 
+/** Clock without seconds — chart category / heatmap X: 09:15 */
+export function formatClockHm(iso: string | null | undefined): string {
+  const full = formatClock(iso);
+  if (full === "—") return full;
+  const m = full.match(/^(\d{2}:\d{2})/);
+  return m ? m[1]! : full.slice(0, 5);
+}
+
 /** Clock-only display for grids: 09:15:02 */
 export function formatClock(iso: string | null | undefined): string {
   if (!iso) return "—";

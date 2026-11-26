@@ -6,6 +6,8 @@ import { PanelState } from "../../components/PanelState";
 import { ChartFrame } from "../../components/ChartFrame";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
+import { formatBps } from "../../format/bps";
+import { formatPct } from "../../format/pct";
 import {
   cssChartColors,
   chartGrid,
@@ -17,6 +19,7 @@ import {
 
 type BatchRun = {
   run_id?: string;
+  label?: string;
   dates?: string[];
   date_from?: string | null;
   date_to?: string | null;
@@ -48,11 +51,25 @@ type BatchData = {
   seed?: number;
   n?: number;
   run_id?: string;
+  label?: string;
+  conclusion_vi?: string | null;
+  conclusion_en?: string | null;
 };
 
-function fmt2(v: number | null | undefined): string {
+function fmt2(v: number | null | undefined, lang: Lang): string {
   if (v == null || Number.isNaN(Number(v))) return "—";
-  return Number(v).toFixed(2);
+  return Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+/** Bucket lower bound ≥ 25 (names like ``[25%,∞)`` — no "ADV" token). */
+function isAdv25Bucket(name: string): boolean {
+  const m = String(name).match(/[\[≥>=]\s*(\d+(?:[.,]\d+)?)\s*%?/);
+  if (!m) return false;
+  const lo = Number(String(m[1]).replace(",", "."));
+  return Number.isFinite(lo) && lo >= 25;
 }
 
 function dedupeBuckets(raw: BucketRow[]): BucketRow[] {
@@ -107,6 +124,46 @@ export function BatchEvalPanel({
   const buckets = useMemo(() => dedupeBuckets(d?.buckets || []), [d?.buckets]);
   const colors = useMemo(() => cssChartColors(), []);
 
+  const conclusion = useMemo(() => {
+    const fromApi = lang === "en" ? d?.conclusion_en : d?.conclusion_vi;
+    if (fromApi) return fromApi;
+    // Fallback mirror of api.insight.batch.batch_conclusion
+    if (bias == null && coverage == null) return null;
+    const cov =
+      coverage == null ? null : Number(coverage) > 1.5 ? Number(coverage) / 100 : Number(coverage);
+    const advBucket = buckets.find((b) =>
+      isAdv25Bucket(String(b.name || b.bucket || "")),
+    );
+    const b = Number(
+      advBucket != null ? (advBucket.bias_bps ?? advBucket.bias ?? bias) : bias,
+    );
+    if (!Number.isFinite(b) && cov == null) return null;
+    const parts: string[] = [];
+    if (cov != null && cov < 0.5) {
+      parts.push(
+        lang === "en"
+          ? `in-band rate ${formatPct(cov, lang, { asFraction: true, digits: 0 })} — model poorly calibrated`
+          : `tỷ lệ nằm trong dải ${formatPct(cov, lang, { asFraction: true, digits: 0 })} — mô hình hiệu chỉnh kém`,
+      );
+    }
+    if (Number.isFinite(b)) {
+      if (b < -0.5) {
+        parts.push(
+          lang === "en"
+            ? `bias ${formatBps(b, lang)} bps at ≥25% ADV = over-forecast for large orders (bias = realized − forecast)`
+            : `độ lệch ${formatBps(b, lang)} bps ở nhóm ≥25 % ADV = dự báo cao hơn thực tế cho lệnh lớn (độ lệch = IS thực hiện − dự báo)`,
+        );
+      } else if (b > 0.5) {
+        parts.push(
+          lang === "en"
+            ? `bias ${formatBps(b, lang)} bps at ≥25% ADV = under-forecast`
+            : `độ lệch ${formatBps(b, lang)} bps ở nhóm ≥25 % ADV = dự báo thấp hơn thực tế`,
+        );
+      }
+    }
+    return parts.length ? parts.join("; ") + "." : null;
+  }, [bias, buckets, coverage, d, lang]);
+
   const biasChart = useMemo(() => {
     const names = buckets.map((b) => String(b.name || b.bucket || ""));
     const vals = buckets.map((b) => Number(b.bias_bps ?? b.bias ?? 0));
@@ -114,19 +171,21 @@ export function BatchEvalPanel({
       backgroundColor: "transparent",
       animation: false,
       grid: chartGrid(),
-      tooltip: monoTooltip(colors, lang, { Bias: "bps" }),
-      legend: chartLegend(colors, ["Bias"]),
+      tooltip: monoTooltip(colors, lang, {
+        [t(lang, "batch.biasBps")]: "bps",
+      }),
+      legend: chartLegend(colors, [t(lang, "batch.biasBps")]),
       xAxis: {
         type: "category" as const,
         data: names,
-        axisLabel: { ...categoryAxisLabel(colors), rotate: 30 },
+        axisLabel: { ...categoryAxisLabel(colors), rotate: 0 },
       },
       yAxis: valueAxis(colors, lang, "bps", {
         splitLine: { lineStyle: { color: colors.grid } },
       }),
       series: [
         {
-          name: "Bias",
+          name: t(lang, "batch.biasBps"),
           type: "bar" as const,
           data: vals,
           itemStyle: { color: colors.accent },
@@ -179,15 +238,31 @@ export function BatchEvalPanel({
             >
               {runs.map((r) => {
                 const id = r.run_id || "";
-                const range =
-                  r.date_from && r.date_to && r.date_from !== r.date_to
-                    ? `${r.date_from}…${r.date_to}`
-                    : r.date_from || (r.dates || []).join(",") || "—";
-                const seed = r.seed != null ? `seed ${r.seed}` : "";
-                const n = r.n_orders != null ? `n=${r.n_orders}` : "";
+                const fmtDay = (iso: string) => {
+                  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+                  return m ? `${Number(m[3])}/${Number(m[2])}` : iso;
+                };
+                let range = "—";
+                if (r.date_from && r.date_to && r.date_from !== r.date_to) {
+                  range =
+                    lang === "vi"
+                      ? `${fmtDay(r.date_from)}–${fmtDay(r.date_to)}`
+                      : `${r.date_from}…${r.date_to}`;
+                } else if (r.date_from) {
+                  range = lang === "vi" ? fmtDay(r.date_from) : r.date_from;
+                } else if (r.dates?.length) {
+                  range = r.dates.join(",");
+                }
+                const n =
+                  r.n_orders != null
+                    ? lang === "vi"
+                      ? `${r.n_orders} lệnh thử`
+                      : `n=${r.n_orders}`
+                    : "";
+                const label = r.label || [range, n].filter(Boolean).join(" · ") || id;
                 return (
-                  <option key={id} value={id}>
-                    {[range, seed, n].filter(Boolean).join(" · ")}
+                  <option key={id} value={id} title={id}>
+                    {label}
                   </option>
                 );
               })}
@@ -199,25 +274,59 @@ export function BatchEvalPanel({
       {selected && q.isError ? <PanelState lang={lang} kind="error" /> : null}
       {d ? (
         <div style={{ padding: 8, display: "flex", flexDirection: "column", gap: 8, minHeight: 0, flex: 1 }}>
-          <table
-            style={{ borderCollapse: "collapse", fontFamily: "var(--font-mono)", width: "100%" }}
+          <dl
+            className="uc-batch-kpi"
             data-testid="batch-totals"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gap: 8,
+              margin: 0,
+            }}
           >
-            <tbody>
-              <tr>
-                <td style={{ padding: 4, color: "var(--muted)" }}>Bias (bps)</td>
-                <td style={{ padding: 4, textAlign: "right" }}>{fmt2(bias)}</td>
-              </tr>
-              <tr>
-                <td style={{ padding: 4, color: "var(--muted)" }}>Coverage</td>
-                <td style={{ padding: 4, textAlign: "right" }}>{fmt2(coverage)}</td>
-              </tr>
-              <tr>
-                <td style={{ padding: 4, color: "var(--muted)" }}>Refused share</td>
-                <td style={{ padding: 4, textAlign: "right" }}>{fmt2(d.refused_share)}</td>
-              </tr>
-            </tbody>
-          </table>
+            <div className="uc-batch-kpi-item" style={{ border: "1px solid var(--grid)", padding: "6px 8px" }}>
+              <dt style={{ margin: 0, fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
+                {t(lang, "batch.biasBps")}
+              </dt>
+              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                {bias == null ? "—" : formatBps(bias, lang)}
+              </dd>
+            </div>
+            <div className="uc-batch-kpi-item" style={{ border: "1px solid var(--grid)", padding: "6px 8px" }}>
+              <dt style={{ margin: 0, fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
+                {t(lang, "batch.coveragePct")}
+              </dt>
+              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                {coverage == null
+                  ? "—"
+                  : formatPct(Number(coverage), lang, {
+                      asFraction: coverage <= 1,
+                      digits: 1,
+                    })}
+              </dd>
+            </div>
+            <div className="uc-batch-kpi-item" style={{ border: "1px solid var(--grid)", padding: "6px 8px" }}>
+              <dt style={{ margin: 0, fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
+                {t(lang, "batch.refusedPct")}
+              </dt>
+              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                {d.refused_share == null
+                  ? "—"
+                  : formatPct(Number(d.refused_share), lang, {
+                      asFraction: Number(d.refused_share) <= 1,
+                      digits: 1,
+                    })}
+              </dd>
+            </div>
+          </dl>
+          {conclusion ? (
+            <p
+              data-testid="batch-conclusion"
+              style={{ margin: 0, fontFamily: "var(--font-ui)", fontSize: 12, color: "var(--text)" }}
+            >
+              {conclusion}
+            </p>
+          ) : null}
           {buckets.length ? (
             <>
               <table
@@ -227,11 +336,11 @@ export function BatchEvalPanel({
                 <thead>
                   <tr>
                     <th style={{ textAlign: "left", borderBottom: "1px solid var(--grid)" }}>
-                      Bucket
+                      {lang === "en" ? "Bucket" : "Nhóm"}
                     </th>
                     <th style={{ textAlign: "right", borderBottom: "1px solid var(--grid)" }}>n</th>
                     <th style={{ textAlign: "right", borderBottom: "1px solid var(--grid)" }}>
-                      Bias (bps)
+                      {t(lang, "batch.biasBps")}
                     </th>
                   </tr>
                 </thead>
@@ -261,7 +370,7 @@ export function BatchEvalPanel({
                             fontFamily: "var(--font-mono)",
                           }}
                         >
-                          {fmt2(b.bias_bps ?? b.bias)}
+                          {fmt2(b.bias_bps ?? b.bias, lang)}
                         </td>
                       </tr>
                     );
@@ -275,7 +384,7 @@ export function BatchEvalPanel({
               >
                 <ChartFrame
                   lang={lang}
-                  title={lang === "en" ? "Bias by bucket (bps)" : "Bias theo bucket (bps)"}
+                  title={t(lang, "batch.biasByBucket")}
                   option={biasChart}
                   fill
                   exportName="batch-bias-by-bucket"

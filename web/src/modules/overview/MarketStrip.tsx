@@ -109,7 +109,7 @@ export function MarketStrip({
             <span className={`uc-chg ${up ? "up" : "down"}`}>
               {chg == null || noData
                 ? "—"
-                : `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`}
+                : `${chg >= 0 ? "+" : ""}${chg.toLocaleString(lang === "en" ? "en-US" : "vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`}
             </span>
             {isBasis ? (
               <span
@@ -128,7 +128,10 @@ export function MarketStrip({
               >
                 {basis == null || noData
                   ? `${t(lang, "market.basis")}: —`
-                  : `${t(lang, "market.basis")}: ${basis >= 0 ? "+" : ""}${basis.toFixed(2)}`}
+                  : `${t(lang, "market.basis")}: ${basis >= 0 ? "+" : ""}${basis.toLocaleString(
+                      lang === "en" ? "en-US" : "vi-VN",
+                      { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+                    )}`}
               </span>
             ) : null}
             <Spark values={c.spark || []} up={up} />

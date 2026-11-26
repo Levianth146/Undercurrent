@@ -99,8 +99,7 @@ export function PipelinePanel({ lang, refreshKey }: { lang: Lang; refreshKey: nu
       {
         field: "input_fingerprint",
         headerName: t(lang, "pipeline.fingerprint"),
-        flex: 1,
-        minWidth: 160,
+        width: 180,
         cellRenderer: (p: ICellRendererParams<StageRow>) => (
           <HashCell value={p.value as string | undefined} lang={lang} />
         ),
@@ -108,7 +107,8 @@ export function PipelinePanel({ lang, refreshKey }: { lang: Lang; refreshKey: nu
       {
         field: "finished_at",
         headerName: t(lang, "pipeline.finished"),
-        width: 130,
+        flex: 1,
+        minWidth: 130,
         valueFormatter: (p) => {
           if (!p.value) return "—";
           const s = formatMarketTs(String(p.value));

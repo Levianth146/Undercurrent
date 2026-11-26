@@ -6,8 +6,14 @@ import { MetricTip } from "./MetricTip";
 
 function shortRunId(runId: string | null | undefined): string {
   if (!runId) return "—";
-  // Prefer trailing hash-like segment (…-036668624432)
-  const parts = runId.split("-");
+  // Prefer trailing hex/digit segment; never surface snake_case labels (batch_accuracy…)
+  const parts = runId.split(/[-_./]/);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i] || "";
+    if (/^[0-9a-f]{8,}$/i.test(p)) return p.slice(0, 12);
+    if (/^\d{10,}$/.test(p)) return p.slice(0, 12);
+  }
+  if (/[a-z]+_[a-z]+/i.test(runId)) return "—";
   const last = parts[parts.length - 1] || runId;
   if (last.length >= 8) return last.slice(0, 12);
   return runId.length > 16 ? `${runId.slice(0, 14)}…` : runId;
@@ -34,8 +40,10 @@ export function PanelTitleStrip({
   stageHint?: string | null;
   dqFlags?: string[] | null;
 }) {
-  const hash8 = configHash ? configHash.slice(0, 8) : "—";
   const runShort = shortRunId(runId);
+  const qualityTip = configHash
+    ? `${t(lang, "tip.quality")}\n${t(lang, "tip.configHash")}: ${configHash}`
+    : undefined;
   return (
     <div data-testid="panel-title">
       <div
@@ -67,7 +75,7 @@ export function PanelTitleStrip({
           </span>
         ) : null}
         <QualityTag quality={quality} stageHint={stageHint} dqFlags={dqFlags} lang={lang} />
-        <MetricTip lang={lang} tipKey="tip.quality" />
+        <MetricTip lang={lang} tipKey="tip.quality" title={qualityTip} />
         <span
           title={runId || undefined}
           onClick={() => {
@@ -83,12 +91,6 @@ export function PanelTitleStrip({
           }}
         >
           {runShort}
-        </span>
-        <span
-          style={{ fontFamily: "var(--font-mono)", color: "var(--muted)", flexShrink: 0 }}
-          title={configHash || undefined}
-        >
-          {hash8}
         </span>
       </div>
       {descKey ? (

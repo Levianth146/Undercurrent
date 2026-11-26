@@ -3,9 +3,9 @@ import { apiPost, ApiError } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { QuickRead } from "../../components/QuickRead";
 import { t } from "../../i18n";
+import { severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
-import { formatPct } from "../../format/pct";
 import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
 import { canSimSubmit } from "./submitGate";
@@ -200,11 +200,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     result != null
       ? [
           {
-            label: "Q",
+            label: t(lang, "pretrade.q"),
             value: result.Q != null ? formatQty(result.Q, lang) : "—",
           },
           {
-            label: "Q_vis",
+            label: t(lang, "pretrade.qVis"),
             value: result.Q_vis != null ? formatQty(result.Q_vis, lang) : "—",
           },
           {
@@ -215,11 +215,15 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
                 : "—",
           },
           {
-            label: t(lang, "pretrade.qVisPct"),
-            value:
-              result.pct_vis != null
-                ? formatPct(Number(result.pct_vis), lang, { asFraction: true, digits: 1 })
-                : "—",
+            label: t(lang, "pretrade.depthMult"),
+            value: (() => {
+              const q = result.Q != null ? Number(result.Q) : null;
+              const qv = result.Q_vis != null ? Number(result.Q_vis) : null;
+              if (q == null || qv == null || !(qv > 0)) return "—";
+              const m = q / qv;
+              const loc = lang === "en" ? "en-US" : "vi-VN";
+              return `${m.toLocaleString(loc, { maximumFractionDigits: 0 })}×`;
+            })(),
           },
           {
             label: t(lang, "pretrade.minutes"),
@@ -227,7 +231,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           },
           {
             label: t(lang, "col.severity"),
-            value: result.overall || "—",
+            value: severityLabel(lang, result.overall),
           },
         ]
       : undefined;
@@ -239,8 +243,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   const sess = sessionFromAsOf(ticket.asOf);
   const nextStep =
     lang === "en"
-      ? `REPLAY: fills when session ${sess} is re-run (cycle). LIVE: fills in-session.`
-      : `REPLAY: lệnh sẽ khớp khi chạy lại phiên ${sess} (cycle). LIVE: khớp trong phiên.`;
+      ? `Playback: fills when session ${sess} is re-run (cycle). Real-time: fills in-session.`
+      : `Phát lại: lệnh sẽ khớp khi chạy lại phiên ${sess} (cycle). Trực tiếp: khớp trong phiên.`;
 
   const [cancelConfirm, setCancelConfirm] = useState(false);
 
@@ -269,14 +273,22 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       >
         <strong>{lang === "en" ? "Simulation mechanism" : "Cơ chế mô phỏng"}</strong>
         <ol style={{ margin: "4px 0 0", paddingLeft: 18, color: "var(--text)" }}>
-          <li>{lang === "en" ? "Run pretrade (impact + gates)" : "Tính pretrade (impact + cổng hạn mức)"}</li>
+          <li>
+            {lang === "en"
+              ? "Run pre-trade (impact + gates)"
+              : "Tính trước giao dịch (chi phí tác động + cổng hạn mức)"}
+          </li>
           <li>{lang === "en" ? "Place simulated order (no market send)" : "Đặt lệnh mô phỏng (không gửi sàn)"}</li>
           <li>
             {lang === "en"
-              ? "Fills on virtual book at ρ during REPLAY/LIVE"
-              : "Khớp theo ρ trên sổ ảo khi REPLAY/LIVE"}
+              ? "Fills on virtual book at ρ when replaying / in-session"
+              : "Khớp theo ρ trên sổ ảo khi chạy lại phiên / trong phiên"}
           </li>
-          <li>{lang === "en" ? "TCA vs forecast band" : "TCA so với dải dự báo"}</li>
+          <li>
+            {lang === "en"
+              ? "TCA vs forecast band"
+              : "Đo chi phí thực hiện so với dải dự báo"}
+          </li>
         </ol>
       </div>
 
@@ -303,7 +315,17 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             {lang === "en" ? "Simulated order" : "Lệnh mô phỏng"} #{submitted.order_id}
           </strong>
           <div style={{ fontFamily: "var(--font-mono)", marginTop: 4 }}>
-            {submitted.symbol} · {submitted.side} · {submitted.status || "WORKING"}
+            {submitted.symbol} ·{" "}
+            {String(submitted.side || "").toUpperCase() === "SELL"
+              ? t(lang, "order.side.SELL")
+              : t(lang, "order.side.BUY")}{" "}
+            ·{" "}
+            {(() => {
+              const st = String(submitted.status || "WORKING").toUpperCase();
+              const key = `order.status.${st}`;
+              const lab = t(lang, key);
+              return lab !== key ? lab : st;
+            })()}
           </div>
           <div style={{ marginTop: 6, color: "var(--muted)" }}>{nextStep}</div>
           {submitted.status === "WORKING" ? (
@@ -387,19 +409,26 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             </li>
             <li>
               {lang === "en" ? "Value" : "Giá trị"}:{" "}
-              {ticket.useQty ? ticket.qty : formatVnd(ticket.notional, lang)} · ρ {ticket.rho}
+              {ticket.useQty
+                ? `${formatQty(ticket.qty, lang)} ${t(lang, "unit.shares")}`
+                : formatVnd(ticket.notional, lang)}{" "}
+              · ρ{" "}
+              {Number(ticket.rho).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
             </li>
             <li>
               {t(lang, "blotter.forecast")}: {forecastBand}
             </li>
             <li>
-              {lang === "en" ? "Gate" : "Cổng"}: {result.overall}
+              {lang === "en" ? "Gate" : "Cổng"}: {severityLabel(lang, result.overall)}
             </li>
             <li style={{ color: "var(--muted)" }}>
               {lang === "en" ? "Does not send to the market" : "Không gửi ra thị trường"}
             </li>
           </ul>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div className="uc-pretrade-btn-row">
             <button
               type="button"
               className="primary"
@@ -437,6 +466,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           gap: 0,
         }}
         data-testid="pretrade-result-layout"
+        data-result-q={result?.Q ?? undefined}
       >
         <div
           style={{
@@ -454,7 +484,14 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           <span>
             {ticket.symbol} ·{" "}
             {ticket.side === "BUY" ? t(lang, "pretrade.side.buy") : t(lang, "pretrade.side.sell")} ·{" "}
-            {ticket.useQty ? ticket.qty : "10 tỷ"} · ρ {ticket.rho}
+            {ticket.useQty
+              ? `${formatQty(ticket.qty, lang)} ${t(lang, "unit.shares")}`
+              : formatVnd(ticket.notional, lang)}{" "}
+            · ρ{" "}
+            {Number(ticket.rho).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </span>
           <span>
             {t(lang, "blotter.forecast")}: {forecastBand}
@@ -463,27 +500,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             {t(lang, "pretrade.minutes")}: {result?.minutes != null ? String(result.minutes) : "—"}
           </span>
         </div>
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "row",
-            flex: "1 1 auto",
-            minHeight: 300,
-            gap: 8,
-            alignItems: "stretch",
-          }}
-        >
-          <div
-            style={{
-              flex: "0 0 380px",
-              minWidth: 320,
-              maxWidth: 420,
-              overflow: "auto",
-              borderRight: "1px solid var(--grid)",
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
+        <div className="uc-pretrade-layout-row">
+          <div className="uc-pretrade-form-col">
             <PretradeForm
               lang={lang}
               ticket={ticket}
@@ -501,23 +519,10 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
               />
             ) : null}
           </div>
-          <div
-            className="uc-chart-host"
-            style={{ flex: "1 1 40%", minWidth: 0, minHeight: 300 }}
-            data-testid="pretrade-cost-curve-host"
-          >
+          <div className="uc-chart-host uc-pretrade-curve-col" data-testid="pretrade-cost-curve-host">
             {curve}
           </div>
-          <div
-            style={{
-              flex: "1 1 40%",
-              minWidth: 0,
-              minHeight: 300,
-              display: "flex",
-              flexDirection: "column",
-            }}
-            data-testid="pretrade-cost-surface-host"
-          >
+          <div className="uc-pretrade-surface-col" data-testid="pretrade-cost-surface-host">
             {surface}
           </div>
         </div>

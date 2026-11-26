@@ -37,12 +37,12 @@ describe("ForeignRankingGrid field mapping", () => {
     await screen.findByText("BSR");
     expect(within(grid).getByText("BSR")).toBeTruthy();
     expect(within(grid).getAllByText("Tích lũy âm thầm").length).toBeGreaterThanOrEqual(1);
-    expect(within(grid).getByText("41.13")).toBeTruthy();
-    expect(within(grid).getByText("0.92")).toBeTruthy();
+    expect(within(grid).getByText("41,13")).toBeTruthy();
+    expect(within(grid).getByText("0,92")).toBeTruthy();
     expect(within(grid).getByText("BID")).toBeTruthy();
     expect(within(grid).getAllByText("Phân phối âm thầm").length).toBeGreaterThanOrEqual(1);
-    expect(within(grid).getByText("24.00")).toBeTruthy();
-    expect(within(grid).getAllByText("1.23").length).toBeGreaterThanOrEqual(1);
+    expect(within(grid).getByText("24,0")).toBeTruthy();
+    expect(within(grid).getAllByText("1,23").length).toBeGreaterThanOrEqual(1);
     unmount();
   });
 });

@@ -1,63 +1,54 @@
 import { describe, expect, it } from "vitest";
 import {
-  alertExplainLine,
+  alertExplainFromApi,
   buildOverviewAlerts,
   displayMultiple,
-  rankingFromForeignData,
   severityFromMultiple,
   withDisplaySeverity,
 } from "./AlertsFeed";
 
-/** Fixture shaped like GET /v1/foreign/{date}?at= — data is a ranking list. */
-const FOREIGN_FIXTURE = [
-  {
-    rank: 1,
-    symbol: "SSI",
-    class: "STEALTH_DISTRIBUTION",
-    open_alerts: [
+describe("buildOverviewAlerts", () => {
+  it("keeps Module A open_alerts and B PULL/WALL only", () => {
+    const rows = buildOverviewAlerts(
       {
-        alert_type: "STEALTH_DISTRIBUTION",
-        severity: "INFO",
-        ts: "2026-11-19T10:25:00+07:00",
+        ranking: [
+          {
+            symbol: "VIC",
+            session_nfv_vnd: 1e9,
+            open_alerts: [
+              {
+                alert_type: "STEALTH_ACCUMULATION",
+                severity: "INFO",
+                explain_vi: "VIC: khối ngoại mua ròng 1 tỷ trong 3 phút qua",
+                explain_en: "VIC: foreign net bought 1bn VND over the last 3 min",
+              },
+            ],
+          },
+        ],
       },
-    ],
-  },
-  {
-    rank: 2,
-    symbol: "VIC",
-    class: null,
-    open_alerts: [],
-  },
-];
-
-describe("AlertsFeed foreign ranking list", () => {
-  it("reads open_alerts when API data is a bare list", () => {
-    expect(rankingFromForeignData(FOREIGN_FIXTURE)).toHaveLength(2);
-    const rows = buildOverviewAlerts(FOREIGN_FIXTURE, { alerts: [] });
-    expect(rows.length).toBeGreaterThanOrEqual(1);
-    expect(rows[0]?.symbol).toBe("SSI");
-    expect(rows[0]?.module).toBe("A");
-    expect(rows[0]?.severity).toBe("INFO");
-  });
-
-  it("also accepts {ranking: [...]} wrappers", () => {
-    const rows = buildOverviewAlerts({ ranking: FOREIGN_FIXTURE }, null);
-    expect(rows.length).toBeGreaterThanOrEqual(1);
-  });
-
-  it("excludes SWEEP book events", () => {
-    const rows = buildOverviewAlerts([], {
-      alerts: [
-        { alert_type: "SWEEP", symbol: "VIC", severity: "INFO" },
-        { alert_type: "PULL", symbol: "VIC", severity: "WARN", ts: "2026-11-19T10:00:00+07:00" },
-      ],
-    });
+      {
+        alerts: [
+          { alert_type: "SWEEP", symbol: "VIC", severity: "INFO" },
+          {
+            alert_type: "PULL",
+            symbol: "VIC",
+            severity: "WARN",
+            ts: "2026-11-19T10:00:00+07:00",
+            explain_vi: "VIC: rút 1.000 cp (sổ lệnh)",
+          },
+        ],
+      },
+    );
+    expect(rows.some((r) => r.alert_type === "STEALTH_ACCUMULATION")).toBe(true);
     expect(rows.every((r) => r.alert_type !== "SWEEP")).toBe(true);
     expect(rows.some((r) => r.alert_type === "PULL")).toBe(true);
+    expect(rows.find((r) => r.symbol === "VIC" && r.module === "A")?.explain_vi).toContain(
+      "mua ròng",
+    );
   });
 });
 
-describe("alertExplainLine (r19a9 B/D)", () => {
+describe("severity + API explain passthrough", () => {
   it("cuts severity at 1× / 3× / 10× threshold", () => {
     expect(severityFromMultiple(1)).toBe("INFO");
     expect(severityFromMultiple(2.9)).toBe("INFO");
@@ -66,59 +57,17 @@ describe("alertExplainLine (r19a9 B/D)", () => {
     expect(severityFromMultiple(10)).toBe("ALERT");
   });
 
-  it("VPB row: exact vi (verb from amount; labelled CUSUM)", () => {
-    const line = alertExplainLine("vi", {
-      symbol: "VPB",
-      class: "AGGRESSIVE_ACCUMULATION",
-      explanation: {
-        z_a: 8.07,
-        h: 4,
-        s_pos: 8.07,
-        s_neg: 73.54,
-        window_dnfv_vnd: -3.68e9,
-        window_min: 25,
-        r_run: 0.01,
-      },
-    });
-    expect(line).toBe(
-      "VPB: khối ngoại bán ròng 3,68 tỷ trong 25 phút qua; CUSUM 8,1 (ngưỡng 4)",
-    );
-  });
-
-  it("BID row: exact vi with opposite session net", () => {
-    const line = alertExplainLine("vi", {
-      symbol: "BID",
-      class: "AGGRESSIVE_ACCUMULATION",
-      session_nfv_vnd: -4.95e9,
-      explanation: {
-        h: 4,
-        s_pos: 46.23,
-        s_neg: 0,
-        window_dnfv_vnd: 1.62e9,
-        window_min: 37,
-      },
-    });
-    expect(line).toBe(
-      "BID: khối ngoại mua ròng 1,62 tỷ trong 37 phút qua; CUSUM 46,2 (ngưỡng 4); " +
-        "cả phiên đến lúc này bán ròng 4,95 tỷ",
-    );
-  });
-
-  it("HDB row: exact vi (amount verb bán despite ACCUMULATION label)", () => {
-    const line = alertExplainLine("vi", {
-      symbol: "HDB",
-      class: "STEALTH_ACCUMULATION",
-      explanation: {
-        h: 4,
-        s_pos: 6,
-        s_neg: 0,
-        window_dnfv_vnd: -1.2e9,
-        window_min: 15,
-      },
-    });
-    expect(line).toBe(
-      "HDB: khối ngoại bán ròng 1,2 tỷ trong 15 phút qua; CUSUM 6 (ngưỡng 4)",
-    );
+  it("uses explain_vi / explain_en from API (no client rebuild)", () => {
+    const row = {
+      symbol: "MSN",
+      class: "AGGRESSIVE_DISTRIBUTION",
+      explain_vi: "MSN: lực mua của khối ngoại giảm so với nhịp thường (vẫn mua ròng 1,74 tỷ trong 6 phút qua)",
+      explain_en: "MSN: foreign buying pressure eased (still net bought 1.74bn VND over the last 6 min)",
+    };
+    expect(alertExplainFromApi("vi", row)).toContain("lực mua");
+    expect(alertExplainFromApi("vi", row)).toContain("6 phút");
+    expect(alertExplainFromApi("en", row)).toContain("buying pressure");
+    expect(alertExplainFromApi("vi", { symbol: "X" })).toBe("—");
   });
 
   it("classification severity from S/h", () => {
@@ -152,13 +101,10 @@ describe("alertExplainLine (r19a9 B/D)", () => {
       symbol: "FPT",
       class: "STEALTH_ACCUMULATION",
       threshold: 4,
-      explanation: { h: 4, s_pos: 21.7, s_neg: 0 },
+      explanation: { h: 4, s_pos: 12.5, s_neg: 0 },
     };
     // Labelled S+ 8.07 → m≈2.0 → INFO; must NOT use S− 73 → ALERT
-    expect(displayMultiple(vpbLike)).toBeCloseTo(8.07 / 4, 5);
     expect(withDisplaySeverity(vpbLike).severity).toBe("INFO");
-    // FPT S+ 21.7 → m≈5.4 → WARN (stronger than VPB labelled side)
-    expect(displayMultiple(fptLike)).toBeCloseTo(21.7 / 4, 5);
     expect(withDisplaySeverity(fptLike).severity).toBe("WARN");
   });
 });

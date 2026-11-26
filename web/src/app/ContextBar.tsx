@@ -4,6 +4,7 @@ import { formatClockHm, formatMarketTs } from "../format/time";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { FIXED_SLOTS, snapSlot } from "../state/slot";
+import { SessionDatePicker } from "./SessionDatePicker";
 
 type ContextData = {
   session_date?: string;
@@ -23,14 +24,18 @@ function Chip({
   value,
   title,
   testId,
+  wideOnly,
 }: {
   label: string;
   value: string;
   title?: string;
   testId?: string;
+  wideOnly?: boolean;
 }) {
   return (
-    <span className="uc-context-chip" title={title || `${label}: ${value}`} data-testid={testId}>
+    <span
+      className={wideOnly ? "uc-context-chip uc-context-chip-wide" : "uc-context-chip"}
+      title={title || `${label}: ${value}`} data-testid={testId}>
       <span className="uc-context-chip-label">{label}</span>
       <span className="uc-context-chip-value">{value}</span>
     </span>
@@ -85,15 +90,7 @@ export function ContextBar({
 
   return (
     <div className="uc-context-bar" data-testid="context-bar">
-      <label>
-        {t(lang, "context.date")}{" "}
-        <input
-          value={date}
-          onChange={(e) => onDate(e.target.value)}
-          style={{ width: 110, fontFamily: "var(--font-mono)" }}
-          data-testid="context-date"
-        />
-      </label>
+      <SessionDatePicker lang={lang} value={date} onChange={onDate} disabled={pinned} />
       <label>
         {t(lang, "context.slot")}{" "}
         <select
@@ -123,6 +120,7 @@ export function ContextBar({
         value={hash}
         title={data?.engine_config_hash || undefined}
         testId="context-hash"
+        wideOnly
       />
       <Chip
         label={t(lang, "context.freshness")}

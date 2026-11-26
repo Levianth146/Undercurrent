@@ -1,4 +1,10 @@
-export type Quality = "OK" | "DEGRADED" | "STALE" | "NO_DATA";
+export type Quality =
+  | "OK"
+  | "DEGRADED"
+  | "STALE"
+  | "NO_DATA"
+  | "FAILED"
+  | "PENDING_RERUN";
 
 export type Envelope<T> = {
   data: T;

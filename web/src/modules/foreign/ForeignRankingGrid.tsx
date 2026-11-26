@@ -69,7 +69,13 @@ export function ForeignRankingGrid({
     return m;
   }, [rows]);
   const anyClass = useMemo(
-    () => rows.some((r) => r.class != null && String(r.class).trim() !== ""),
+    () =>
+      rows.some((r) => {
+        const c = r.class;
+        if (c == null) return false;
+        const s = String(c).trim();
+        return s !== "" && s !== "—" && s.toLowerCase() !== "null";
+      }),
     [rows],
   );
 
@@ -127,7 +133,12 @@ export function ForeignRankingGrid({
           cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
             const v = p.value as number | null;
             const text =
-              v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+              v == null || Number.isNaN(Number(v))
+                ? "—"
+                : Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 2,
+                  });
             return <InCellBar value={v} max={maxS} text={text} tone="up" />;
           },
         },
@@ -142,7 +153,12 @@ export function ForeignRankingGrid({
           cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
             const v = p.value as number | null;
             const text =
-              v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+              v == null || Number.isNaN(Number(v))
+                ? "—"
+                : Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 2,
+                  });
             return <InCellBar value={v} max={maxS} text={text} tone="down" />;
           },
         },
@@ -158,7 +174,12 @@ export function ForeignRankingGrid({
           cellRenderer: (p: ICellRendererParams<ForeignRankRow>) => {
             const v = p.value as number | null;
             const text =
-              v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(2);
+              v == null || Number.isNaN(Number(v))
+                ? "—"
+                : Number(v).toLocaleString(lang === "en" ? "en-US" : "vi-VN", {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 2,
+                  });
             return <InCellBar value={v} max={maxZ} text={text} tone="accent" />;
           },
         },
@@ -171,7 +192,10 @@ export function ForeignRankingGrid({
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%" }}>
       <div style={{ padding: "2px 8px", color: "var(--muted)", fontSize: 11 }}>
-        {t(lang, "foreign.ranking")}
+        <div>{t(lang, "foreign.ranking")}</div>
+        <div style={{ marginTop: 2 }} data-testid="foreign-ranking-hint">
+          {t(lang, "foreign.rankingHint")}
+        </div>
       </div>
       <div
         className="ag-theme-uc"

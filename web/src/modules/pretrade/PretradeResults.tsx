@@ -69,11 +69,12 @@ export function PretradeResults({
 
   const walkCols = useMemo<ColDef[]>(
     () => [
-      { field: "level", headerName: t(lang, "col.level"), width: 70, type: "rightAligned", cellClass: "uc-num" },
+      { field: "level", headerName: t(lang, "col.level"), flex: 0.6, minWidth: 48, type: "rightAligned", cellClass: "uc-num" },
       {
         field: "price",
         headerName: t(lang, "col.price"),
-        width: 110,
+        flex: 1,
+        minWidth: 84,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatPrice(p.value as string | number | null | undefined, lang),
@@ -81,7 +82,8 @@ export function PretradeResults({
       {
         field: "qty_visible",
         headerName: t(lang, "col.qtyVis"),
-        width: 90,
+        flex: 1,
+        minWidth: 70,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
@@ -89,7 +91,8 @@ export function PretradeResults({
       {
         field: "qty_taken",
         headerName: t(lang, "col.qtyTaken"),
-        width: 90,
+        flex: 1,
+        minWidth: 70,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
@@ -97,7 +100,8 @@ export function PretradeResults({
       {
         field: "cum_pct",
         headerName: t(lang, "col.cumPct"),
-        width: 90,
+        flex: 1,
+        minWidth: 74,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) =>

@@ -1,4 +1,4 @@
-"""E2E matrix: all modules in vi+Classic and en+Desk; screenshots under report/figures/web/."""
+"""E2E matrix: all modules in vi+Classic and en+Desk; screenshots in WEB_SCREENSHOT_DIR."""
 
 from __future__ import annotations
 

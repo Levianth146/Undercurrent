@@ -31,22 +31,15 @@ def _port_open(host: str, port: int) -> bool:
 
 @pytest.fixture(scope="session")
 def web_base_url() -> Iterator[str]:
-    """Build SPA if needed and boot uvicorn with current code on a free port.
+    """Build SPA if needed and boot a **fresh** uvicorn on an ephemeral port.
 
-    WEB_BASE_URL may override the URL *after* we start (or point at an
-    already-running server). Default base remains http://127.0.0.1:8000 when
-    that port is free; otherwise we pick an ephemeral port so we never reuse a
-    stale process.
+    Never reuse a running ``make api`` / ``make api-dev`` / other server
+    (stale code). ``WEB_BASE_URL`` is set by this fixture after boot for
+    child tooling; it is not an input that points at an external process.
     """
     host = "127.0.0.1"
-    preferred = 8000
-    port = preferred if not _port_open(host, preferred) else _free_port()
-
-    override = os.environ.get("WEB_BASE_URL")
-    if override and _port_open(host, preferred) and "8000" in override:
-        # Explicit reuse only when caller already has a live server on 8000
-        yield override.rstrip("/")
-        return
+    # Always ephemeral so we never collide with or attach to a developer API.
+    port = _free_port()
 
     index = DIST / "index.html"
     src_root = WEB / "src"
@@ -68,8 +61,9 @@ def web_base_url() -> Iterator[str]:
 
     env = os.environ.copy()
     env["UC_WEB_DIST"] = str(DIST)
-    # Loopback e2e SPA has no VITE_UC_API_KEY; clear server key so reads stay open.
-    env.pop("UC_API_KEY", None)
+    # Loopback e2e SPA has no VITE_UC_API_KEY; force empty so pydantic .env
+    # cannot re-enable require_api_key (env var wins over env_file).
+    env["UC_API_KEY"] = ""
     # DEVNULL: capturing stdout without a reader fills the OS pipe under heavy
     # e2e load (4 viewports) and deadlocks uvicorn mid-suite.
     proc = subprocess.Popen(
@@ -114,6 +108,8 @@ def web_base_url() -> Iterator[str]:
 
 @pytest.fixture(scope="session")
 def screenshot_dir() -> Path:
-    out = Path(os.environ.get("WEB_SCREENSHOT_DIR", str(ROOT / "report" / "figures" / "web")))
+    # Run output goes to a git-ignored dir; curated report figures are copied into
+    # report/figures/web/ deliberately (never overwritten by an e2e run).
+    out = Path(os.environ.get("WEB_SCREENSHOT_DIR", str(ROOT / "reports" / "e2e-screens")))
     out.mkdir(parents=True, exist_ok=True)
     return out

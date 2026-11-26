@@ -15,14 +15,14 @@ const VI: Record<string, (n: number) => string> = {
   AUCTION_CARRYOVER: (n) => `Carry-over từ phiên đấu giá — ${n}`,
   PIPELINE_STATS: (n) => `Thống kê pipeline — ${n}`,
   UNSUPPORTED_TOPIC: (n) => `Topic không hỗ trợ — ${n}`,
-  STALE_BOOK: (n) => `Sổ lệnh cũ (STALE_BOOK) — ${n}`,
+  STALE_BOOK: (n) => `Sổ lệnh cũ — ${n}`,
   NO_TRADE: (n) => `Không có khớp lệnh trong bar — ${n}`,
-  PARTIAL: (n) => `Bar thiếu dữ liệu (PARTIAL) — ${n}`,
+  PARTIAL: (n) => `Bar thiếu dữ liệu — ${n}`,
   NO_DATA: (n) => `Thiếu dữ liệu — ${n}`,
   CLOCK_SKEW: (n) => `Lệch đồng hồ — ${n}`,
   BAD_TICK: (n) => `Tick giá không hợp lệ — ${n}`,
   CROSS_BOOK: (n) => `Sổ lệnh chéo giá — ${n}`,
-  SIM_LEDGER: (n) => `Ledger mô phỏng — ${n}`,
+  SIM_LEDGER: (n) => `Sổ cái mô phỏng — ${n}`,
 };
 
 const EN: Record<string, (n: number) => string> = {

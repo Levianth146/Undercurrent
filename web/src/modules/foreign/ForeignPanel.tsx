@@ -3,13 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { connect } from "echarts";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
+import { SymbolCombobox } from "../../components/SymbolCombobox";
 import { PanelState } from "../../components/PanelState";
 import { QuickRead } from "../../components/QuickRead";
 import { ChartFrame } from "../../components/ChartFrame";
 import { t } from "../../i18n";
-import { classLabel } from "../../i18n/labels";
+import { classLabel, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
-import { FIXED_SLOTS, isValidSlot, snapSlot } from "../../state/slot";
+import { isValidSlot } from "../../state/slot";
 import { formatClock } from "../../format/time";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
 import type { QuickReadStat } from "../../components/QuickRead";
@@ -36,7 +37,7 @@ export function ForeignPanel({
   lang,
   date,
   slot,
-  onSlot,
+  onSlot: _onSlot,
   refreshKey,
   focusSymbol,
 }: {
@@ -47,6 +48,7 @@ export function ForeignPanel({
   refreshKey: number;
   focusSymbol?: string;
 }) {
+  void _onSlot;
   const [symbol, setSymbol] = useState<string | null>(null);
   useEffect(() => {
     if (focusSymbol) setSymbol(focusSymbol.toUpperCase());
@@ -226,23 +228,6 @@ export function ForeignPanel({
           return stats;
         })()}
       />
-      <div style={{ padding: "0 10px", display: "flex", gap: 8 }}>
-        <label>
-          {t(lang, "foreign.slot")}{" "}
-          <select
-            value={snapSlot(slot)}
-            onChange={(e) => onSlot(snapSlot(e.target.value))}
-            style={{ width: 72, fontFamily: "var(--font-mono)" }}
-            data-testid="foreign-slot"
-          >
-            {FIXED_SLOTS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
       {!isValidSlot(slot) ? <PanelState lang={lang} kind="error" detail="slot" /> : null}
       {ranking.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div
@@ -254,13 +239,31 @@ export function ForeignPanel({
       </div>
       {symbol ? (
         <div
-          className="uc-chart-row"
           data-uc-section="foreign-detail"
-          style={{ flex: "1 1 260px", minHeight: 260, width: "100%" }}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            flex: "1 1 260px",
+            minHeight: 260,
+            width: "100%",
+            gap: 0,
+          }}
         >
+          <div className="uc-symbol-row">
+            <label className="uc-symbol-pick">
+              {t(lang, "pretrade.symbol")}
+              <SymbolCombobox
+                lang={lang}
+                value={symbol}
+                onChange={setSymbol}
+                testId="foreign-symbol"
+                width={80}
+              />
+            </label>
+          </div>
           <div
             className="uc-chart-host"
-            style={{ flex: "1 1 60%", minWidth: 0 }}
+            style={{ flex: "1 1 220px", minHeight: 220, width: "100%" }}
             data-testid="foreign-detail-chart"
           >
             <ChartFrame
@@ -278,11 +281,10 @@ export function ForeignPanel({
           </div>
           <div
             style={{
-              flex: "0 0 280px",
-              borderLeft: "1px solid var(--grid)",
+              flex: "0 0 auto",
+              borderTop: "1px solid var(--grid)",
               padding: 8,
-              overflow: "auto",
-              minHeight: 0,
+              width: "100%",
             }}
             data-testid="foreign-alerts"
           >
@@ -295,7 +297,7 @@ export function ForeignPanel({
                   <li key={i} style={{ fontFamily: "var(--font-mono)" }}>
                     {formatClock(a.ts)} ·{" "}
                     <span title={a.alert_type}>{classLabel(lang, a.alert_type)}</span> ·{" "}
-                    {a.severity}
+                    {severityLabel(lang, a.severity, "alert")}
                   </li>
                 ))}
               </ul>

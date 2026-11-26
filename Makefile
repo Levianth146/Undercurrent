@@ -45,9 +45,18 @@ check:
 	uv run mypy src/undercurrent
 	HYPOTHESIS_PROFILE=ci uv run pytest -q -n $(PYTEST_WORKERS) --dist loadgroup \
 		-m "not slow and not e2e_web"
-	@changed=$$({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u); \
-	if echo "$$changed" | rg -q '^(web/|src/undercurrent/api/)'; then \
-		echo "=== e2e_web (web/api touched) ==="; \
+	@if tracked=$$(git diff --name-only HEAD) && untracked=$$(git ls-files --others --exclude-standard); then \
+		changed=$$(printf '%s\n%s\n' "$$tracked" "$$untracked"); \
+		if printf '%s\n' "$$changed" | grep -Eq '^(web/|src/undercurrent/api/)'; then \
+			run_e2e=1; why="web/api touched"; \
+		else \
+			run_e2e=0; \
+		fi; \
+	else \
+		run_e2e=1; why="change detection failed — running e2e rather than skipping"; \
+	fi; \
+	if [ "$$run_e2e" = 1 ]; then \
+		echo "=== e2e_web ($$why) ==="; \
 		HYPOTHESIS_PROFILE=ci uv run pytest -q -m "e2e_web"; \
 	else \
 		echo "e2e_web skipped (no web/api change)"; \

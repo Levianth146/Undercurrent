@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -6,6 +7,7 @@ import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
 import GithubSlugger from "github-slugger";
 import "katex/dist/katex.min.css";
+import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
@@ -14,6 +16,35 @@ import viMd from "../../../content/method.vi.md?raw";
 import enMd from "../../../content/method.en.md?raw";
 import { highlightForSection } from "./methodHighlights";
 import "./MethodPanel.css";
+
+type MethodExamples = {
+  foreign_accum?: {
+    symbol?: string;
+    session_date?: string;
+    hhmm?: string;
+    s_pos?: number;
+    s_neg?: number;
+    z_a?: number;
+    dnfv_vnd?: number;
+    h?: number;
+    window_min?: number;
+  } | null;
+  book_pull?: {
+    symbol?: string;
+    session_date?: string;
+    ts_hcm?: string;
+    side?: string;
+    px?: number;
+    net_cancel?: number;
+    wall_qty_t0?: number;
+  } | null;
+  tca_order?: {
+    order_id?: number;
+    symbol?: string;
+    IS_bps?: number;
+    impact_bps?: number[] | null;
+  } | null;
+};
 
 const DETAILS_RE =
   /<details>\s*<summary>([\s\S]*?)<\/summary>\s*([\s\S]*?)<\/details>/gi;
@@ -71,12 +102,81 @@ function MethodMarkdown({ text }: { text: string }) {
   );
 }
 
+function fmtTy(v: number | undefined | null, lang: Lang): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  const ty = Math.abs(v) / 1e9;
+  const loc = lang === "en" ? "en-US" : "vi-VN";
+  const n = ty.toLocaleString(loc, { maximumFractionDigits: 2 });
+  return lang === "en" ? `${n}bn VND` : `${n} tỷ`;
+}
+
+function MethodExamplesBlock({
+  lang,
+  data,
+}: {
+  lang: Lang;
+  data: MethodExamples | undefined;
+}) {
+  if (!data) return null;
+  const fa = data.foreign_accum;
+  const bp = data.book_pull;
+  const tc = data.tca_order;
+  const lines: string[] = [];
+  if (fa?.symbol) {
+    const sp = fa.s_pos != null ? Number(fa.s_pos).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 1 }) : "—";
+    const za = fa.z_a != null ? Number(fa.z_a).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 }) : "—";
+    lines.push(
+      lang === "en"
+        ? `A — ${fa.symbol} ${fa.session_date} ${fa.hhmm}: stealth accumulation, S+ ${sp}, zA ${za}, ΔNFV ${fmtTy(fa.dnfv_vnd, lang)} (threshold h=${fa.h ?? 4}).`
+        : `A — ${fa.symbol} ${fa.session_date} ${fa.hhmm}: tích lũy âm thầm, S+ ${sp}, zA ${za}, chênh ròng ${fmtTy(fa.dnfv_vnd, lang)} (ngưỡng h = ${fa.h ?? 4}).`,
+    );
+  }
+  if (bp?.symbol) {
+    const nc = bp.net_cancel != null ? Number(bp.net_cancel).toLocaleString(lang === "en" ? "en-US" : "vi-VN") : "—";
+    const wq = bp.wall_qty_t0 != null ? Number(bp.wall_qty_t0).toLocaleString(lang === "en" ? "en-US" : "vi-VN") : "—";
+    lines.push(
+      lang === "en"
+        ? `B — ${bp.symbol} ${bp.ts_hcm} ${bp.side} @ ${bp.px}: pull ${nc} sh on wall ${wq}.`
+        : `B — ${bp.symbol} ${bp.ts_hcm} ${t(lang, `lp.side.${bp.side}`)} giá ${Number(bp.px).toLocaleString("vi-VN")}: rút ${nc} cp trên tường ${wq}.`,
+    );
+  }
+  if (tc?.order_id != null) {
+    const isv = tc.IS_bps != null ? Number(tc.IS_bps).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 }) : "—";
+    const band =
+      Array.isArray(tc.impact_bps) && tc.impact_bps.length >= 2
+        ? `${Number(tc.impact_bps[0]).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 })}–${Number(tc.impact_bps[1]).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 2 })}`
+        : "—";
+    lines.push(
+      lang === "en"
+        ? `C — order #${tc.order_id} ${tc.symbol}: IS ${isv} bps vs forecast ${band} bps.`
+        : `C — lệnh #${tc.order_id} ${tc.symbol}: chi phí thực ${isv} bps so với dải dự báo ${band} bps.`,
+    );
+  }
+  if (lines.length === 0) return null;
+  return (
+    <section className="method-examples" data-testid="method-examples">
+      <h2 id="vi-du-tu-du-lieu">{lang === "en" ? "Worked examples (from database)" : "Ví dụ từ dữ liệu"}</h2>
+      <ul>
+        {lines.map((ln) => (
+          <li key={ln}>{ln}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function MethodPanel({ lang }: { lang: Lang }) {
   const articleRef = useRef<HTMLElement>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [wide, setWide] = useState(
     () => (typeof window !== "undefined" ? window.innerWidth >= 1600 : false),
   );
+
+  const examplesQ = useQuery({
+    queryKey: ["method-examples"],
+    queryFn: () => apiGet<MethodExamples>("/method/examples"),
+  });
+  const examples = examplesQ.data?.body.data;
 
   const filled = useMemo(() => {
     const raw = lang === "en" ? enMd : viMd;
@@ -151,6 +251,7 @@ export function MethodPanel({ lang }: { lang: Lang }) {
           </nav>
         ) : null}
         <article ref={articleRef} className="method-body">
+          <MethodExamplesBlock lang={lang} data={examples} />
           {segments.map((seg, i) =>
             seg.type === "markdown" ? (
               <MethodMarkdown key={`md-${i}`} text={seg.text} />

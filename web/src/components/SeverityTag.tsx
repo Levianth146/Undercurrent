@@ -1,4 +1,4 @@
-import { classLabel, severityLabel } from "../i18n/labels";
+import { alertTypeLabel, severityLabel } from "../i18n/labels";
 import type { Lang } from "../state/prefs";
 
 function toneFor(raw: string | null | undefined): string {
@@ -17,7 +17,8 @@ function toneFor(raw: string | null | undefined): string {
     u.includes("DEGRADED") ||
     u.includes("STEALTH_ACCUMULATION") ||
     u === "WALL" ||
-    u === "SWEEP"
+    u === "SWEEP" ||
+    u === "REPRICE"
   ) {
     return "warn";
   }
@@ -32,8 +33,11 @@ export function SeverityTag({
 }: {
   lang: Lang;
   value?: string | null;
-  kind?: "severity" | "class";
+  kind?: "severity" | "class" | "alert";
 }) {
-  const label = kind === "class" ? classLabel(lang, value) : severityLabel(lang, value);
+  const label =
+    kind === "class"
+      ? alertTypeLabel(lang, value)
+      : severityLabel(lang, value, kind === "alert" ? "alert" : "gate");
   return <span className={`uc-severity-tag ${toneFor(value)}`}>{label}</span>;
 }

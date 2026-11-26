@@ -29,6 +29,16 @@
 
 /* Keep default AG Grid ellipsis — e2e measures text vs cell width */
 
+/* Overview Diễn giải — wrap ≤2 lines (no ellipsis); full text in tooltip */
+.ag-theme-uc .ag-cell.uc-alert-explain {
+  white-space: normal !important;
+  line-height: 1.25;
+  max-height: calc(1.25em * 2);
+  overflow: hidden;
+  text-overflow: clip;
+  word-break: break-word;
+}
+
 .ag-theme-uc .ag-cell,
 .ag-theme-quartz .ag-cell,
 .ag-theme-alpine .ag-cell {

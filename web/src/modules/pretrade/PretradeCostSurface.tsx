@@ -34,15 +34,17 @@ export function PretradeCostSurface({
   side,
   asOf,
   currentNotional,
-  currentRho,
+  currentRho: _currentRho,
 }: {
   lang: Lang;
   symbol: string;
   side: string;
   asOf: string;
   currentNotional?: string | null;
+  /** Kept for call-site compat; surface Y is ToD, not ρ (§C3). */
   currentRho?: string | number | null;
 }) {
+  void _currentRho;
   const [view, setView] = useState<ViewMode>("2d");
   const [glOk, setGlOk] = useState(false);
   const chartRef = useRef<EChartsType | null>(null);
@@ -75,17 +77,18 @@ export function PretradeCostSurface({
 
   const markPoints = useMemo(() => {
     const nTarget = currentNotional ? Number(currentNotional) : NaN;
-    const rTarget = currentRho != null && currentRho !== "" ? Number(currentRho) : NaN;
-    if (!Number.isFinite(nTarget) || !Number.isFinite(rTarget)) return [];
-    const d = q.data?.body.data;
+    if (!Number.isFinite(nTarget)) return [];
+    const d = q.data?.body.data as
+      | { axes?: { notional_vnd?: string[]; tod?: string[] } }
+      | undefined;
     const notionals = (d?.axes?.notional_vnd || []).map((n) => Number(n));
-    const rhos = d?.axes?.rho || grid.yNumeric || [];
-    if (!notionals.length || !rhos.length) return [];
+    if (!notionals.length || !grid.yLabels.length) return [];
     const xi = nearestGridIndex(notionals, nTarget);
-    const yi = nearestGridIndex(rhos, rTarget);
-    if (xi < 0 || yi < 0) return [];
+    // Mark mid ToD row (impact is flat in Y)
+    const yi = Math.floor(grid.yLabels.length / 2);
+    if (xi < 0) return [];
     return [{ x: xi, y: yi, name: t(lang, "pretrade.currentOrder") }];
-  }, [currentNotional, currentRho, grid.yNumeric, lang, q.data]);
+  }, [currentNotional, grid.yLabels.length, lang, q.data]);
 
   const option = useMemo(() => {
     if (!grid.xLabels.length || !grid.yLabels.length) {
@@ -95,7 +98,7 @@ export function PretradeCostSurface({
       lang,
       colors,
       xName: t(lang, "pretrade.axisNotionalTy"),
-      yName: t(lang, "pretrade.rho"),
+      yName: t(lang, "pretrade.axisTod"),
       zName: t(lang, "pretrade.impactBps"),
       grid,
       zKind: "bps" as const,

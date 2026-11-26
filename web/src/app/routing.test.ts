@@ -28,6 +28,31 @@ describe("routing — focused order survives module switches", () => {
     });
   });
 
+  it("landing deep links carry session date and symbol", () => {
+    expect(parsePath("/app/front/book", "?symbol=ssi&date=2026-11-16")).toEqual({
+      kind: "console",
+      workspace: "front",
+      module: "book",
+      symbol: "SSI",
+      date: "2026-11-16",
+    });
+    expect(parsePath("/app/symbol/VNM", "?date=2026-11-16")).toEqual({
+      kind: "console",
+      workspace: "front",
+      module: "foreign",
+      symbol: "VNM",
+      date: "2026-11-16",
+    });
+  });
+
+  it("ignores malformed date query", () => {
+    expect(parsePath("/app/front/pretrade", "?date=16/11")).toEqual({
+      kind: "console",
+      workspace: "front",
+      module: "pretrade",
+    });
+  });
+
   it("no order → no query string", () => {
     expect(consolePath("ops", "pipeline")).toBe("/app/ops/pipeline");
     expect(parsePath("/app/ops/pipeline")).toEqual({

@@ -137,7 +137,7 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
       colors,
       xName: t(lang, "col.time"),
       yName: t(lang, "book.levelOffset"),
-      zName: t(lang, "col.qty"),
+      zName: t(lang, "book.terrainQty"),
       grid,
       zKind: "qty" as const,
       markPoints: marks,

@@ -11,8 +11,10 @@ describe("locale formatters", () => {
     expect(formatPrice(248100, "en")).toBe("248,100");
     expect(formatQty(50300, "vi")).toBe("50.300");
     expect(formatQty(50300, "en")).toBe("50,300");
-    expect(formatVnd(10_000_000_000, "vi")).toBe("10.000.000.000");
-    expect(formatVnd(10_000_000_000, "en")).toBe("10,000,000,000");
+    expect(formatVnd(10_000_000_000, "vi")).toBe("10,0 tỷ");
+    expect(formatVnd(10_000_000_000, "en")).toBe("10.0 bn");
+    expect(formatVnd(4_354_800_000_000, "vi")).toBe("4.354,8 tỷ");
+    expect(formatVnd(1_204_334, "vi")).toBe("1.204.334");
   });
 
   it("formats pct_vis fraction ×100", () => {
@@ -24,9 +26,9 @@ describe("locale formatters", () => {
     expect(formatMeasured("SELF_CROSS", false, "vi")).toBe("Không");
     expect(formatMeasured("SELF_CROSS", true, "en")).toBe("Yes");
     expect(formatThreshold("DATA_QUALITY", "none allowed", "vi")).toBe("không cho phép");
-    expect(formatMeasured("ORDER_NOTIONAL_MAX", 10_000_000_000, "vi")).toBe("10.000.000.000");
+    expect(formatMeasured("ORDER_NOTIONAL_MAX", 10_000_000_000, "vi")).toBe("10,0 tỷ");
     expect(formatThreshold("ORDER_NOTIONAL_MAX", { warn: 5e9, reject: 2e10 }, "vi")).toContain(
-      "5.000.000.000",
+      "5,0 tỷ",
     );
     expect(formatThreshold("POST_TRADE_WEIGHT", { warn: 0.2, reject: 0.3 }, "vi")).toMatch(
       /20[,.]00%/,

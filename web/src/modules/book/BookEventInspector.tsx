@@ -103,7 +103,21 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
   return (
     <div style={{ padding: 8, borderTop: "1px solid var(--grid)" }} data-testid="book-inspector">
       <strong>
-        {t(lang, "book.inspector")} · {d?.symbol} · {d?.kind} · {d?.side}
+        {t(lang, "book.inspector")} · {d?.symbol}
+        {d?.kind
+          ? ` · ${(() => {
+              const k = `alert.${String(d.kind).toUpperCase()}`;
+              const lab = t(lang, k);
+              return lab !== k ? lab : String(d.kind);
+            })()}`
+          : ""}
+        {d?.side
+          ? ` · ${(() => {
+              const k = `side.${String(d.side).toUpperCase()}`;
+              const lab = t(lang, k);
+              return lab !== k ? lab : String(d.side);
+            })()}`
+          : ""}
       </strong>
       <div
         style={{

@@ -104,14 +104,23 @@ export function buildOrderDetailModel(
   const refused =
     num(tca?.refused_qty) ??
     num(tca?.phantom_refused_qty) ??
-    num(tca?.refused_cancel_qty);
+    num(tca?.refused_cancel_qty) ??
+    num(tca?.rejected_qty);
   const feeFromTca = num(tca?.fee_vnd ?? tca?.Fee_vnd);
   const fee = sumFillFees(fills) ?? feeFromTca;
+  let refused_reason =
+    (tca?.refused_reason as string | null | undefined) ??
+    (tca?.refuse_reason as string | null | undefined) ??
+    null;
+  if (!refused_reason && refused != null && refused > 0) {
+    // Canonical code; UI maps via i18n key alert.PHANTOM_REFUSED
+    refused_reason = "PHANTOM_REFUSED";
+  }
   return {
     is_bps: isBps,
     fee_vnd: fee,
     refused_qty: refused,
-    refused_reason: (tca?.refused_reason as string | null | undefined) ?? null,
+    refused_reason,
     forecast_bps: resolveForecastBps(pretrade, tca),
     realized_bps: isBps,
     arrival_px: num(tca?.P_arr ?? tca?.p_arr),

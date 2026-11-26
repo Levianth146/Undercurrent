@@ -31,6 +31,7 @@ reports/foreign/
 reports/book/
 reports/pretrade/
 reports/tca/
+reports/e2e-screens/
 
 web/node_modules/
 web/dist/

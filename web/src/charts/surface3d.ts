@@ -115,9 +115,10 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
         max,
         calculable: true,
         orient: "vertical" as const,
-        right: 4,
+        right: 2,
         top: "middle",
-        itemHeight: 120,
+        itemWidth: 10,
+        itemHeight: 96,
         inRange: { color: visualMapColors(colors) },
         text: opts.zKind === "bps" ? ["bps", ""] : undefined,
         textStyle: { color: colors.muted, fontSize: 10 },
@@ -301,7 +302,7 @@ export function buildSurface3DOption(opts: Surface3DOpts): object {
   };
 }
 
-/** Pivot API cells into a 2D grid (y = rho, x = notional). */
+/** Pivot API cells into a 2D grid (y = time-of-day or rho, x = notional). */
 function compactNotionalAxisLabel(notionalVnd: string, lang: CompactLang): string {
   const ty = Number(notionalVnd) / 1e9;
   if (!Number.isFinite(ty)) return notionalVnd;
@@ -313,6 +314,7 @@ function compactNotionalAxisLabel(notionalVnd: string, lang: CompactLang): strin
 export function pivotCostSurfaceCells(
   cells: {
     notional_vnd?: string;
+    tod?: string;
     rho?: number;
     impact_bps_hi?: number;
     impact_bps_lo?: number;
@@ -323,27 +325,32 @@ export function pivotCostSurfaceCells(
   const notionals = [
     ...new Set(cells.map((c) => c.notional_vnd).filter((n): n is string => n != null && n !== "")),
   ].sort((a, b) => Number(a) - Number(b));
-  const rhos = [...new Set(cells.map((c) => c.rho).filter((r) => r != null))].sort(
-    (a, b) => Number(a) - Number(b),
-  ) as number[];
-  const key = (n: string, r: number) => `${n}|${r}`;
+  // Prefer time-of-day axis (FORMULAS §C3 UI); fall back to ρ for legacy payloads.
+  const tods = [
+    ...new Set(cells.map((c) => c.tod).filter((t): t is string => !!t)),
+  ];
+  const useTod = tods.length > 0;
+  const yKeys: (string | number)[] = useTod
+    ? tods
+    : ([
+        ...new Set(cells.map((c) => c.rho).filter((r) => r != null)),
+      ].sort((a, b) => Number(a) - Number(b)) as number[]);
+  const key = (n: string, y: string | number) => `${n}|${y}`;
   const map = new Map<string, number>();
   for (const c of cells) {
     const n = c.notional_vnd;
-    const r = c.rho;
-    if (n == null || r == null) continue;
+    const y = useTod ? c.tod : c.rho;
+    if (n == null || y == null) continue;
     const lo = c.impact_bps_lo ?? 0;
     const hi = c.impact_bps_hi ?? lo;
     const z = useMidImpact ? (lo + hi) / 2 : hi;
-    map.set(key(n, r), z);
+    map.set(key(n, y), z);
   }
   const xNumeric = notionals.map((n) => Math.log10(Math.max(Number(n), 1)));
   const xLabels = notionals.map((n) => compactNotionalAxisLabel(n, lang));
-  const yLabels = rhos.map((r) => String(r));
-  const yNumeric = [...rhos];
-  const values = rhos.map((r) =>
-    notionals.map((n) => map.get(key(n, r)) ?? NaN),
-  );
+  const yLabels = yKeys.map((y) => String(y));
+  const yNumeric = yKeys.map((_, i) => i);
+  const values = yKeys.map((y) => notionals.map((n) => map.get(key(n, y)) ?? NaN));
   return { xLabels, yLabels, values, xNumeric, yNumeric };
 }
 

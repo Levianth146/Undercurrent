@@ -61,7 +61,7 @@ export function OrderDetail({
   const fillsTitle = t(lang, "blotter.fillsTitle")
     .replace("{title}", legendFill)
     .replace("{n}", String(fills.length))
-    .replace("{qty}", formatQty(lastCumQty, lang));
+    .replace("{kl}", formatQty(lastCumQty, lang));
 
   const colorFill = colors.accent;
   const colorCum = colors.up;
@@ -240,19 +240,24 @@ export function OrderDetail({
           </div>
           <div>
             <div>{t(lang, "blotter.refusedQty")}</div>
-            <div style={{ fontFamily: "var(--font-mono)" }}>
-              {formatQty(model.refused_qty, lang)}
+            <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-phantom-qty">
+              {model.refused_qty != null && model.refused_qty > 0
+                ? lang === "en"
+                  ? `Phantom liquidity ${formatQty(model.refused_qty, lang)} sh`
+                  : `Thanh khoản ảo ${formatQty(model.refused_qty, lang)} cp`
+                : "—"}
             </div>
           </div>
           <div>
             <div>{t(lang, "blotter.refusedReason")}</div>
             <div>
-              {model.refused_reason ? String(model.refused_reason).replaceAll("_", " ") : "—"}
+              {model.refused_reason
+                ? model.refused_reason === "PHANTOM_REFUSED" ||
+                  String(model.refused_reason).toUpperCase().includes("PHANTOM")
+                  ? t(lang, "alert.PHANTOM_REFUSED")
+                  : String(model.refused_reason).replaceAll("_", " ")
+                : "—"}
             </div>
-          </div>
-          <div>
-            <div>{t(lang, "blotter.realized")}</div>
-            <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.realized_bps)}</div>
           </div>
         </div>
       </div>
@@ -269,8 +274,8 @@ export function OrderDetail({
           }}
         >
           {lang === "en"
-            ? "No fills yet. REPLAY: order fills when its decision session is re-run (cycle). LIVE: fills in-session."
-            : "Chưa có khớp. REPLAY: lệnh sẽ khớp khi chạy lại phiên quyết định (cycle). LIVE: khớp trong phiên."}
+            ? "No fills yet. On replay: fills when the decision session is re-run. Live: fills in-session."
+            : "Chưa có khớp. Khi chạy lại phiên: lệnh sẽ khớp khi chạy lại phiên quyết định. Trong phiên: khớp trong phiên."}
         </div>
       ) : (
         <div

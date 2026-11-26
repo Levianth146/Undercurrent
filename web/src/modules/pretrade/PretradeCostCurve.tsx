@@ -157,15 +157,27 @@ export function PretradeCostCurve({
       legend: chartLegend(colors, [loName, hiName, minName, curName]),
       xAxis: {
         type: "log" as const,
+        name: lang === "en" ? "bn VND" : "tỷ VND",
+        nameLocation: "middle" as const,
+        nameGap: 28,
+        nameTextStyle: { color: colors.muted, fontSize: 10 },
         axisLabel: categoryAxisLabel(colors),
         min: 1,
         max: 50,
       },
       yAxis: [
         valueAxis(colors, lang, "bps", {
+          name: "bps",
+          nameLocation: "middle",
+          nameGap: 40,
+          nameTextStyle: { color: colors.muted, fontSize: 10 },
           splitLine: { lineStyle: { color: colors.grid } },
         }),
         valueAxis(colors, lang, "count", {
+          name: t(lang, "pretrade.axisMinutes"),
+          nameLocation: "middle",
+          nameGap: 36,
+          nameTextStyle: { color: colors.muted, fontSize: 10 },
           splitLine: { show: false },
         }),
       ],

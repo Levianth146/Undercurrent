@@ -12,7 +12,7 @@ import {
   type LifecycleStep,
 } from "./LifecycleStrip";
 import { CommandPalette } from "./CommandPalette";
-import { LandingPlaceholder } from "./LandingPlaceholder";
+import { LandingPage } from "../landing/LandingPage";
 import type { ModuleId } from "./moduleRegistry";
 import { loadPrefs, savePrefs, type Lang } from "../state/prefs";
 import type { ThemeId } from "../theme/applyTheme";
@@ -92,6 +92,15 @@ export function App() {
     setOpen([route.module]);
     if (route.symbol) setFocusSymbol(route.symbol);
     setFocusOrderId(route.orderId ?? null);
+    const routeDate = route.date;
+    if (routeDate) {
+      setCtx((prev) => {
+        if (prev.date === routeDate) return prev;
+        const next = { ...prev, date: routeDate };
+        saveSharedContext(next);
+        return next;
+      });
+    }
   }, [route]);
 
   const lifecycle = useQuery({
@@ -328,7 +337,7 @@ export function App() {
   };
 
   if (route.kind === "landing") {
-    return <LandingPlaceholder lang={lang} />;
+    return <LandingPage lang={lang} onLang={onLang} />;
   }
 
   return (

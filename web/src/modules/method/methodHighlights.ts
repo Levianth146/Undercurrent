@@ -30,7 +30,7 @@ export const METHOD_HIGHLIGHTS: MethodHighlight[] = [
         en: "Order 42 VIC 10bn: IS 14.01 vs 16.18–30.35 bps",
       },
       {
-        vi: "IS dưới mid band — open-loop replay",
+        vi: "Chi phí thực dưới giữa dải dự báo — phát lại vòng hở",
         en: "IS below mid band — open-loop replay",
       },
     ],
@@ -56,7 +56,7 @@ const FALLBACK: MethodHighlight = {
   title: { vi: "Điểm nhấn", en: "Highlights" },
   bullets: [
     {
-      vi: "A / B / C + TCA trên cùng bronze NEO; SSI chỉ bar ngày",
+      vi: "A / B / C + chi phí trên cùng tầng lưu thô NEO; SSI chỉ nến ngày",
       en: "A / B / C + TCA on NEO bronze; SSI daily bars only",
     },
   ],

@@ -160,6 +160,9 @@ export function RiskOverviewPanel({
         headerName: t(lang, "risk.rejectReason"),
         flex: 1,
         minWidth: 140,
+        wrapText: true,
+        autoHeight: true,
+        cellClass: "uc-cell-wrap",
         valueFormatter: (p) =>
           ((p.value as string[]) || []).map((c) => reasonLabel(lang, c)).join("; ") || "—",
         tooltipValueGetter: (p) =>

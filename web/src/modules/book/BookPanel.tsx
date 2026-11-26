@@ -5,6 +5,7 @@ import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { connect } from "echarts";
 import { apiGet } from "../../api/client";
 import { PanelTitleStrip } from "../../components/PanelTitleStrip";
+import { SymbolCombobox } from "../../components/SymbolCombobox";
 import { PanelState } from "../../components/PanelState";
 import { QuickRead } from "../../components/QuickRead";
 import { ChartFrame } from "../../components/ChartFrame";
@@ -61,7 +62,7 @@ export function BookPanel({
   useEffect(() => {
     if (focusSymbol) setSymbol(focusSymbol.toUpperCase());
   }, [focusSymbol]);
-  const [wholeDay, setWholeDay] = useState(false);
+  const [wholeDay, setWholeDay] = useState(true); // day events by default; slot filter optional
   /** Default PULL+REPRICE; optional SWEEP / STALE toggles. */
   const [showSweep, setShowSweep] = useState(false);
   const [showStale, setShowStale] = useState(false);
@@ -92,6 +93,8 @@ export function BookPanel({
         day_pulls?: Record<string, unknown>[];
         events_from?: string;
         STALE_BOOK_totals?: number;
+        day_pull_count?: number;
+        day_reprice_count?: number;
         bars?: { ts?: string; vol?: number }[];
         quick_read?: { vi?: string; en?: string };
       }>(
@@ -118,6 +121,8 @@ export function BookPanel({
   const data = day.data?.body.data;
   const ranking = (data?.ranking || []) as RankRow[];
   const events = (data?.events || []) as Record<string, unknown>[];
+  const eventRows = Math.min(10, Math.max(3, events.length));
+  const eventsGridH = 24 + eventRows * 22;
   const eventsFromDay = data?.events_from === "day";
   const tl = timeline.data?.body.data;
 
@@ -156,7 +161,18 @@ export function BookPanel({
         flex: 0.8,
         pinned: "left",
       },
-      { field: "side", headerName: t(lang, "col.side"), minWidth: 64, flex: 0.6 },
+      {
+        field: "side",
+        headerName: t(lang, "col.side"),
+        minWidth: 64,
+        flex: 0.6,
+        valueFormatter: (p) => {
+          const u = String(p.value || "").toUpperCase();
+          const key = `side.${u}`;
+          const lab = t(lang, key);
+          return lab !== key ? lab : u || "—";
+        },
+      },
       {
         field: "severity",
         headerName: t(lang, "col.severity"),
@@ -212,7 +228,18 @@ export function BookPanel({
           <SeverityTag lang={lang} value={p.value as string | null} kind="class" />
         ),
       },
-      { field: "side", headerName: t(lang, "col.side"), minWidth: 64, flex: 0.5 },
+      {
+        field: "side",
+        headerName: t(lang, "col.side"),
+        minWidth: 64,
+        flex: 0.5,
+        valueFormatter: (p) => {
+          const u = String(p.value || "").toUpperCase();
+          const key = `side.${u}`;
+          const lab = t(lang, key);
+          return lab !== key ? lab : u || "—";
+        },
+      },
       {
         colId: "detail",
         headerName: t(lang, "col.detail"),
@@ -349,10 +376,21 @@ export function BookPanel({
           padding: "0 10px",
           color: "var(--muted)",
           display: "flex",
+          alignItems: "center",
           gap: 12,
           fontFamily: "var(--font-ui)",
         }}
       >
+        <label className="uc-symbol-pick">
+          {t(lang, "pretrade.symbol")}
+          <SymbolCombobox
+            lang={lang}
+            value={symbol || ""}
+            onChange={setSymbol}
+            testId="book-symbol"
+            width={80}
+          />
+        </label>
         <span>
           {t(lang, "book.staleTotal")}:{" "}
           <span style={{ fontFamily: "var(--font-mono)" }}>{data?.STALE_BOOK_totals ?? "—"}</span>
@@ -405,15 +443,19 @@ export function BookPanel({
         }}
       >
         <strong>{t(lang, "book.events")}</strong>
-        <span style={{ color: "var(--muted)" }}>PULL + REPRICE</span>
+        <span style={{ color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
+          {data?.day_pull_count != null || data?.day_reprice_count != null
+            ? `${data?.day_pull_count ?? "—"} ${t(lang, "book.pullCount")} · ${data?.day_reprice_count ?? "—"} ${t(lang, "book.repriceCount")}`
+            : `${t(lang, "book.pullCount")} · ${t(lang, "book.repriceCount")}`}
+        </span>
         {eventsFromDay ? (
           <span
             data-testid="book-day-pulls-note"
             style={{ color: "var(--warn)", marginLeft: 8 }}
           >
             {lang === "en"
-              ? "No events in this slot — showing day’s PULL/REPRICE"
-              : "Không có sự kiện trong slot — hiện PULL/REPRICE cả ngày"}
+              ? "No events in this slot — showing day’s pulls/reprices"
+              : "Không có sự kiện trong khung — hiện rút lệnh/dời giá cả ngày"}
           </span>
         ) : null}
         <label>
@@ -423,7 +465,7 @@ export function BookPanel({
             onChange={(e) => setShowSweep(e.target.checked)}
             data-testid="book-filter-sweep"
           />{" "}
-          SWEEP
+          {t(lang, "book.filterSweep")}
         </label>
         <label>
           <input
@@ -432,20 +474,19 @@ export function BookPanel({
             onChange={(e) => setShowStale(e.target.checked)}
             data-testid="book-filter-stale"
           />{" "}
-          STALE
+          {t(lang, "book.filterStale")}
         </label>
       </div>
       <div
         className="ag-theme-uc uc-panel-grow"
         style={{
           flex: "0 0 auto",
-          height: 24 + 8 * 22,
-          minHeight: 24 + 8 * 22,
+          height: eventsGridH,
+          minHeight: eventsGridH,
           width: "100%",
         }}
         data-testid="book-events"
         data-uc-section="book-events"
-        data-uc-grid-min="8"
       >
         <AgGridReact
           theme={theme}

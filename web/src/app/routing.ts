@@ -15,6 +15,7 @@ export type AppRoute =
       module: ModuleId;
       orderId?: string;
       symbol?: string;
+      date?: string;
     };
 
 const WS_IDS = new Set(WORKSPACES.map((w) => w.id));
@@ -31,16 +32,26 @@ function isModule(s: string): s is ModuleId {
 /**
  * Parse browser pathname (+ search) into landing or /app console route.
  * The focused order rides along as `?order=:id` on any workspace/module;
- * `/app/order/:id` is a deep-link alias for Back → blotter.
+ * `/app/order/:id` is a deep-link alias for Back → blotter. Landing examples
+ * add `?date=YYYY-MM-DD` and `?symbol=XXX`.
  */
 export function parsePath(pathname: string, search = ""): AppRoute {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "landing" };
   if (!path.startsWith("/app")) return { kind: "landing" };
 
-  const qOrder = new URLSearchParams(search).get("order") || undefined;
-  const withOrder = (r: Extract<AppRoute, { kind: "console" }>): AppRoute =>
-    qOrder && !r.orderId ? { ...r, orderId: qOrder } : r;
+  const qs = new URLSearchParams(search);
+  const qOrder = qs.get("order") || undefined;
+  const qSymbol = qs.get("symbol")?.toUpperCase() || undefined;
+  const rawDate = qs.get("date") || "";
+  const qDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+  const withOrder = (r: Extract<AppRoute, { kind: "console" }>): AppRoute => {
+    const out = { ...r };
+    if (qOrder && !out.orderId) out.orderId = qOrder;
+    if (qSymbol && !out.symbol) out.symbol = qSymbol;
+    if (qDate) out.date = qDate;
+    return out;
+  };
 
   const parts = path.split("/").filter(Boolean); // ["app", ...]
   if (parts.length === 1) {

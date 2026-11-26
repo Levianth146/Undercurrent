@@ -563,8 +563,11 @@ export function BlotterPanel({
             {t(lang, "blotter.avgIs")}:{" "}
             {summary.avgIs == null ? "—" : formatBps(summary.avgIs, lang)}
           </span>
-          <span>
-            {t(lang, "blotter.forecastBand")}:{" "}
+          <span data-testid="blotter-summary-band">
+            {id
+              ? t(lang, "blotter.forecastBandOrder").replace("{id}", id)
+              : t(lang, "blotter.forecastBand")}
+            :{" "}
             {orderBand.bandLo == null || orderBand.bandHi == null
               ? "—"
               : `${formatBps(orderBand.bandLo, lang)} … ${formatBps(orderBand.bandHi, lang)}`}

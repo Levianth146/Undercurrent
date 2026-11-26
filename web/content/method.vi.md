@@ -8,7 +8,7 @@ tổng hợp trên bảng giá thường.
 > Cùng một màn hình, bạn thấy dòng nước ngoài tích lũy âm thầm, tường thanh khoản biến
 > mất, và chi phí thực của một lệnh lớn trước khi bấm gửi.
 
-Dữ liệu demo hiện có:
+Dữ liệu thử nghiệm (demo) hiện có:
 
 - **6 phiên giao dịch** liên tiếp **2026-11-16 … 2026-11-23** (nghỉ cuối tuần;
   **24/11** là ngày nghỉ lễ, không có phiên).
@@ -16,7 +16,7 @@ Dữ liệu demo hiện có:
 - **32 mã** HOSE/HNX cộng hợp đồng chỉ số (có sổ, không kích hoạt bẫy thanh khoản).
 
 Mọi số phân tích, cảnh báo, rủi ro và thực thi lấy từ **NEO** (nguồn chính); **SSI**
-(nguồn phụ) chỉ bổ sung bar ngày và đối soát — không thay thế dữ liệu trong ngày khi thiếu feed.
+(nguồn phụ) chỉ bổ sung nến (bar) ngày và đối soát — không thay thế dữ liệu trong ngày khi thiếu luồng dữ liệu.
 
 ## 2. Vấn đề
 
@@ -38,7 +38,7 @@ thực tế khi phát lại phiên.
 
 ## 3. Ba câu hỏi → ba mô-đun (+ Mô phỏng)
 
-**A — Radar dòng ngoại** — Dòng nước ngoài có đang **tích lũy hoặc phân phối âm thầm**
+**A — Theo dõi dòng ngoại** — Dòng nước ngoài có đang **tích lũy hoặc phân phối âm thầm**
 không? Xếp hạng theo phút với chênh mua–bán ròng, điểm z vững và bộ đếm hai chiều.
 
 **B — Toàn vẹn sổ** — Sổ ba mức có phải **bẫy thanh khoản** (tường lớn rồi kéo) không?
@@ -51,14 +51,14 @@ có vượt hạn mức không?
 **Mô phỏng** — Lệnh chỉ chạy trong hệ thống; không gọi cổng đặt/hủy thật. So chi phí thực
 với dải dự báo trước giao dịch.
 
-## 4. Từ tick đến nhận định
+## 4. Từ lệnh khớp (tick) đến nhận định
 
 ```
  0  Nguồn chính (thời gian thực)  +  nguồn phụ (T+1)
          |
- 1  bronze — nguyên bản, có mã kiểm chứng
+ 1  tầng lưu thô (bronze) — nguyên bản, có mã kiểm chứng
          |
- 2  silver — đơn vị chuẩn, cờ chất lượng
+ 2  tầng chuẩn hóa (silver) — đơn vị chuẩn, cờ chất lượng
          |
  3  tính toán — mô-đun A / B / C trên đồng hồ sự kiện
          |
@@ -66,31 +66,31 @@ với dải dự báo trước giao dịch.
          |
  5  API — kèm trạng thái chất lượng
          |
- 6  console — Radar ngoại, địa hình sổ, trước lệnh, báo cáo chi phí
+ 6  bảng điều khiển (console) — theo dõi dòng ngoại, địa hình sổ, trước lệnh, báo cáo chi phí
 ```
 
-**0 — Nguồn:** NEO là sự thật trong ngày; SSI chỉ bar ngày và tham chiếu —
+**0 — Nguồn:** NEO là sự thật trong ngày; SSI chỉ nến ngày và tham chiếu —
 không lấp chỗ trống một cách im lặng.
 
-**1 — Bronze:** Lưu bản ghi thô để **phát lại tái lập**; cùng bản ghi + cùng cấu hình → cùng
+**1 — Tầng lưu thô:** Lưu bản ghi thô để **phát lại tái lập**; cùng bản ghi + cùng cấu hình → cùng
 kết quả.
 
-**2 — Silver:** Chuẩn hóa đơn vị đồng/cổ, ngày phiên theo giờ Việt Nam; gắn cờ chất lượng.
+**2 — Tầng chuẩn hóa:** Chuẩn hóa đơn vị đồng/cổ, ngày phiên theo giờ Việt Nam; gắn cờ chất lượng.
 
 **3 — Tính toán:** Không lấy giờ tường; mọi chỉ số tại thời điểm $t$ chỉ dùng dữ liệu
-$\le t$; chuẩn chỉ từ phiên **trước**.
+$\le t$; nền so sánh (baseline) chỉ từ phiên **trước**.
 
 **4 — Mô phỏng:** Khớp trên luồng đã chấp nhận; từ chối thanh khoản ảo; báo chi phí,
 độ trễ, phí.
 
 **5 — API:** Mỗi phản hồi kèm trạng thái đủ / suy giảm / không dữ liệu / lỗi.
 
-**6 — Console:** Hiển thị giải thích cảnh báo — không tính lại công thức phía trình duyệt.
+**6 — Bảng điều khiển:** Hiển thị giải thích cảnh báo — không tính lại công thức phía trình duyệt.
 
 > **Đảm bảo:** đồng hồ sự kiện, không nhìn trước, không đặt lệnh thật — chỉ đọc thị
 > trường và mô phỏng.
 
-## 5. Mô-đun A — Radar dòng ngoại
+## 5. Mô-đun A — Theo dõi dòng ngoại
 
 **Câu hỏi:** Có dấu hiệu nước ngoài **mua chậm, liên tục** thay vì một cục mạnh không?
 
@@ -100,25 +100,25 @@ kéo dài làm bộ đếm $S^+$ vượt ngưỡng $h$ (ví dụ $h = 4$ là **n
 
 **Cách hoạt động (tóm tắt):**
 
-1. Tính chênh ròng và điểm z vững so với chuẩn phiên trước.
-2. Làm mượt và cập nhật bộ đếm $S^+$, $S^-$ (reset đầu phiên).
+1. Tính chênh ròng và điểm z vững so với nền so sánh phiên trước.
+2. Làm mượt và cập nhật bộ đếm $S^+$, $S^-$ (đặt lại đầu phiên).
 3. Phân loại tích lũy/phân phối âm thầm hay mạnh; chỉ khi **một phía chiếm ưu thế**;
    tín hiệu hai chiều không mở cảnh báo hướng.
 
 **CUSUM so với chuẩn riêng của mã:** $S^+$ / $S^-$ đo độ lệch so với nhịp dòng ngoại
-*của chính mã đó* (baseline phiên trước), không phải dấu của ΣΔNFV tuyệt đối trong
+*của chính mã đó* (nền so sánh phiên trước), không phải dấu của ΣΔNFV tuyệt đối trong
 cửa sổ. Vì vậy nhãn «Tích lũy» vẫn có thể xuất hiện khi phiên vẫn bán ròng — nghĩa là
 lực bán đang *nhẹ hơn* nhịp thường (CUSUM dương), chứ không phải khối ngoại đã chuyển
 sang mua. Khi nhãn và dấu cửa sổ trái chiều, UI ghi rõ: «lực bán/mua giảm so với nhịp
 thường (vẫn bán/mua ròng …)».
 
-**Ví dụ thực** — số liệu lấy từ cơ sở dữ liệu phiên demo (xem khối “Ví dụ từ dữ liệu”
+**Ví dụ thực** — số liệu lấy từ cơ sở dữ liệu phiên thử nghiệm (xem khối “Ví dụ từ dữ liệu”
 trên trang; không dùng mã đang có tín hiệu hai chiều làm ví dụ tích lũy).
 
-**Đọc trên Radar:** Hàng mã lên nhóm tích lũy âm thầm; biểu đồ chênh ròng dương liên tiếp;
+**Đọc trên màn hình Theo dõi dòng ngoại:** Hàng mã lên nhóm tích lũy âm thầm; biểu đồ chênh ròng dương liên tiếp;
 so điểm z với đường chuẩn. Cảnh báo có thể leo từ âm thầm lên mạnh cùng hướng.
 
-**Giới hạn:** Thiếu phiên sạch → làm nóng cùng phiên; khoảng trống feed bỏ qua phút trong
+**Giới hạn:** Thiếu phiên sạch → làm nóng cùng phiên; khoảng trống luồng dữ liệu bỏ qua phút trong
 bộ đếm; đột biến chỉ theo điểm z (không có chạy bộ đếm) là cảnh báo thông tin.
 
 <details>
@@ -167,7 +167,7 @@ sang mức tốt hơn → **rút lệnh**.
 
 **Ví dụ thực** — số liệu rút/dời giá lấy từ cơ sở dữ liệu (khối “Ví dụ từ dữ liệu”).
 
-**Đọc trên console:** Rút = rủi ro bẫy thanh khoản; dời giá = dịch chuyển tích cực.
+**Đọc trên bảng điều khiển:** Rút = rủi ro bẫy thanh khoản; dời giá = dịch chuyển tích cực.
 Rút gần lúc tính trước lệnh → độ sâu sổ không đáng tin.
 
 **Giới hạn:** Chỉ **ba mức** nhìn thấy; không thấy lệnh ẩn; đa mức rút đang thử nghiệm
@@ -208,7 +208,7 @@ giá trị khớp trung bình và biến động ngày cho dải dự báo; cổ
 **Ví dụ thực** — lệnh mô phỏng VIC 10 tỷ và chi phí thực lấy từ cơ sở dữ liệu
 (khối “Ví dụ từ dữ liệu”).
 
-**Đọc trên console:** Dải trước lệnh và cờ hạn mức; sau mô phỏng, bảng chi phí: điểm
+**Đọc trên bảng điều khiển:** Dải trước lệnh và cờ hạn mức; sau mô phỏng, bảng chi phí: điểm
 thực hiện, độ trễ, phí; so với dải dự báo.
 
 **Cơ chế mô phỏng (4 bước):**
@@ -252,19 +252,19 @@ thấp hơn dự báo tác động lâu dài.
 > **Tái lập:** cùng bản ghi thô + cùng cấu hình → cùng mã băm kết quả — giá trị khóa trong
 > bộ khóa dự án.
 
-- **Chất lượng trong ngày:** sổ chéo/khóa, lệch tick, reset cộng dồn, trùng khung, khoảng trống feed.
+- **Chất lượng trong ngày:** sổ chéo/khóa, lệch bước giá, đặt lại cộng dồn, trùng khung, khoảng trống luồng dữ liệu.
 - **Trạng thái API:**
-  - **Đủ** — feed đủ cho chỉ số yêu cầu.
+  - **Đủ** — luồng dữ liệu đủ cho chỉ số yêu cầu.
   - **Suy giảm** — vẫn hiển thị nhưng có cờ (làm nóng, sổ mỏng, phiên thiếu, …).
   - **Không dữ liệu** — không có bản ghi cho thời điểm chọn.
   - **Lỗi** — đường ống chặn tin cậy số (không suy diễn im lặng).
 
-Console luôn hiện mã chạy và trạng thái chất lượng — không ẩn khi xấu.
+Bảng điều khiển luôn hiện mã chạy và trạng thái chất lượng — không ẩn khi xấu.
 
 ## 9. Giới hạn trung thực
 
 1. **Sổ ba mức** — ảnh chụp, không từng lệnh; không thấy lệnh ẩn hay khối ngoài cửa sổ.
-2. **Lịch sử trong ngày** demo từ **16/11/2026**; chuẩn dài phụ thuộc bar ngày nguồn phụ.
+2. **Lịch sử trong ngày** của dữ liệu thử nghiệm từ **16/11/2026**; nền so sánh dài hạn phụ thuộc nến ngày nguồn phụ.
 3. **Sổ cũ / nhiễu** — bộ lọc giảm cảnh báo giả nhưng không triệt hết.
 4. **Rút đa mức** — thử nghiệm, **tắt** mặc định; không nuôi bẫy.
 5. **Mô phỏng vòng hở** — chi phí thực thường thấp hơn dự báo.
@@ -285,7 +285,7 @@ Console luôn hiện mã chạy và trạng thái chất lượng — không ẩ
 | **Tỷ lệ tham gia** | Phần khối lượng kỳ vọng dùng để khớp |
 | **Trung bình khớp** | Trung bình giá trị khớp nhiều phiên (nguồn phụ) |
 | **Biến động ngày** | Độ lệch lợi suất log ngày (nguồn phụ) |
-| **Bronze / silver** | Tầng lưu thô / chuẩn hóa trước bước tính toán |
+| **Tầng lưu thô / chuẩn hóa** | Bản ghi gốc / bản ghi đã chuẩn hóa đơn vị, trước bước tính toán |
 
-**Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.** Kết quả phụ thuộc feed,
+**Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.** Kết quả phụ thuộc luồng dữ liệu,
 giả định mô hình và ngưỡng tại thời điểm chạy. Không có lệnh thật trên thị trường.

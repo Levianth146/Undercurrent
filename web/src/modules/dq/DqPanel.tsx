@@ -158,73 +158,95 @@ export function DqPanel({
     };
   }, [d]);
 
+  const showMedianLag = useMemo(() => {
+    const rows = d?.per_symbol || [];
+    return rows.some(
+      (r) => r.median_latency_ms != null && Number(r.median_latency_ms) > 0,
+    );
+  }, [d?.per_symbol]);
+
   const symCols = useMemo<ColDef<SymRow>[]>(
-    () => [
-      {
-        field: "symbol",
-        headerName: t(lang, "col.symbol"),
-        minWidth: 72,
-        flex: 1,
-        pinned: "left",
-        valueFormatter: (p) => displaySymbol(p.value as string),
-      },
-      {
-        field: "frames",
-        headerName: t(lang, "dq.frames"),
-        minWidth: 88,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-      },
-      {
-        field: "share_pct",
-        headerName: t(lang, "dq.sharePct"),
-        minWidth: 80,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueFormatter: (p) =>
-          p.value == null ? "—" : `${Number(p.value).toFixed(1)}%`,
-      },
-      {
-        field: "stale_regress",
-        headerName: t(lang, "dq.staleRegress"),
-        minWidth: 110,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-      },
-      {
-        field: "first_frame_ts",
-        headerName: t(lang, "dq.firstFrame"),
-        minWidth: 88,
-        flex: 1,
-        valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
-      },
-      {
-        field: "last_frame_ts",
-        headerName: t(lang, "dq.lastFrame"),
-        minWidth: 88,
-        flex: 1,
-        valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
-      },
-      {
-        field: "first_foreign_ts",
-        headerName: t(lang, "dq.firstForeign"),
-        minWidth: 96,
-        flex: 1,
-        valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
-      },
-      {
-        field: "median_latency_ms",
-        headerName: t(lang, "dq.medianLatency"),
-        minWidth: 96,
-        flex: 1,
-        type: "rightAligned",
-        cellClass: "uc-num",
-        valueFormatter: (p) => fmtMs(p.value as number | null, lang),
-      },
-      {
+    () => {
+      const cols: ColDef<SymRow>[] = [
+        {
+          field: "symbol",
+          headerName: t(lang, "col.symbol"),
+          minWidth: 72,
+          flex: 1,
+          pinned: "left",
+          valueFormatter: (p) => displaySymbol(p.value as string),
+        },
+        {
+          field: "frames",
+          headerName: t(lang, "dq.frames"),
+          minWidth: 88,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          valueFormatter: (p) =>
+            p.value == null
+              ? "—"
+              : Number(p.value).toLocaleString(lang === "en" ? "en-US" : "vi-VN"),
+        },
+        {
+          field: "share_pct",
+          headerName: t(lang, "dq.sharePct"),
+          minWidth: 80,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          valueFormatter: (p) =>
+            p.value == null
+              ? "—"
+              : `${Number(p.value).toLocaleString(lang === "en" ? "en-US" : "vi-VN", { maximumFractionDigits: 1 })}%`,
+        },
+        {
+          field: "stale_regress",
+          headerName: t(lang, "dq.staleRegress"),
+          minWidth: 110,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+        },
+        {
+          field: "first_frame_ts",
+          headerName: t(lang, "dq.firstFrame"),
+          minWidth: 88,
+          flex: 1,
+          valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
+        },
+        {
+          field: "last_frame_ts",
+          headerName: t(lang, "dq.lastFrame"),
+          minWidth: 88,
+          flex: 1,
+          valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
+        },
+        {
+          field: "first_foreign_ts",
+          headerName: t(lang, "dq.firstForeign"),
+          headerTooltip: (() => {
+            const full = t(lang, "dq.firstForeign.full");
+            return full !== "dq.firstForeign.full" ? full : t(lang, "dq.firstForeign");
+          })(),
+          minWidth: 72,
+          width: 80,
+          flex: 0,
+          valueFormatter: (p) => (p.value ? formatClock(String(p.value)) : "—"),
+        },
+      ];
+      if (showMedianLag) {
+        cols.push({
+          field: "median_latency_ms",
+          headerName: t(lang, "dq.medianLatency"),
+          minWidth: 96,
+          flex: 1,
+          type: "rightAligned",
+          cellClass: "uc-num",
+          valueFormatter: (p) => fmtMs(p.value as number | null, lang),
+        });
+      }
+      cols.push({
         field: "fpm",
         headerName: t(lang, "dq.fpmSpark"),
         minWidth: 140,
@@ -232,9 +254,10 @@ export function DqPanel({
         cellRenderer: SparkCell,
         sortable: false,
         filter: false,
-      },
-    ],
-    [lang],
+      });
+      return cols;
+    },
+    [lang, showMedianLag],
   );
 
   const trendOpt = useMemo(() => {
@@ -295,7 +318,13 @@ export function DqPanel({
   }, [trend.data, colors, lang]);
 
   const histOpt = useMemo(() => {
-    const rows = d?.latency_histogram || [];
+    const p99 = Number(kpi.p99_ms ?? 0);
+    const xMax = p99 > 0 ? p99 * 1.3 : undefined;
+    const rows = (d?.latency_histogram || []).filter((r) => {
+      if (xMax == null) return true;
+      const hi = Number(r.hi_ms ?? r.lo_ms ?? 0);
+      return hi <= xMax;
+    });
     return {
       backgroundColor: "transparent",
       animation: false,
@@ -305,6 +334,7 @@ export function DqPanel({
         type: "category" as const,
         data: rows.map((r) => `${r.lo_ms ?? 0}`),
         axisLabel: categoryAxisLabel(colors),
+        max: rows.length > 0 ? rows.length - 1 : undefined,
       },
       yAxis: valueAxis(colors, lang, "count", {
         splitLine: { lineStyle: { color: colors.grid } },
@@ -318,7 +348,7 @@ export function DqPanel({
         },
       ],
     };
-  }, [d?.latency_histogram, colors, lang]);
+  }, [d?.latency_histogram, colors, lang, kpi.p99_ms]);
 
   const fpmOpt = useMemo(() => {
     const rows = d?.frames_per_minute || [];
@@ -398,24 +428,11 @@ export function DqPanel({
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div className="uc-dq-top-row" data-uc-section="dq-issues-kpi">
-        <div className="uc-dq-issues" data-testid="dq-issues">
+        <div className="uc-dq-issues uc-dq-issues--panel" data-testid="dq-issues">
           <strong className="uc-dq-block-title">{t(lang, "dq.issues")}</strong>
           <div className="uc-dq-issues-body">
-            <ul>
-              {main.map((i) => {
-                const n = i.count ?? i.n ?? 0;
-                const code = i.issue_type || "—";
-                return (
-                  <li key={code} title={code}>
-                    {dqIssueSentence(lang, code, n)}
-                  </li>
-                );
-              })}
-              {main.length === 0 ? (
-                <li style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</li>
-              ) : null}
-            </ul>
-            <table className="uc-dq-by-type" data-testid="dq-by-type">
+            {/* Issues once: table only (no duplicate bullets). */}
+            <table className="uc-dq-by-type" data-testid="dq-by-type" style={{ width: "100%" }}>
               <thead>
                 <tr>
                   <th>{t(lang, "dq.byType")}</th>
@@ -423,16 +440,25 @@ export function DqPanel({
                 </tr>
               </thead>
               <tbody>
-                {[...main, ...tech].map((i) => {
+                {[...main, ...(techOpen ? tech : [])].map((i) => {
                   const n = i.count ?? i.n ?? 0;
                   const code = i.issue_type || "—";
                   return (
                     <tr key={`t-${code}`}>
-                      <td title={code}>{code}</td>
-                      <td className="uc-num">{n}</td>
+                      <td title={code}>{dqIssueSentence(lang, code, n)}</td>
+                      <td className="uc-num">
+                        {n.toLocaleString(lang === "en" ? "en-US" : "vi-VN")}
+                      </td>
                     </tr>
                   );
                 })}
+                {main.length === 0 ? (
+                  <tr>
+                    <td colSpan={2} style={{ color: "var(--muted)" }}>
+                      {t(lang, "state.noData")}
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </div>

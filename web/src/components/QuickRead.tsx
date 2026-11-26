@@ -103,7 +103,21 @@ export function QuickRead({
         {conclusion ? (
           <div className="uc-qr-line uc-qr-conclusion">
             <span className="uc-qr-label">{t(lang, "quickRead.conclusion")}</span>
-            <span className="uc-qr-body">{renderQuickParts(conclusion)}</span>
+            {conclusion.includes("\n") || conclusion.includes("•") ? (
+              <ul className="uc-qr-bullets" data-testid="quick-read-bullets">
+                {conclusion
+                  .split("\n")
+                  .map((ln) => ln.replace(/^[•\-\*]\s*/, "").trim())
+                  .filter(Boolean)
+                  .map((ln, i) => (
+                    <li key={i} className="uc-qr-bullet">
+                      {renderQuickParts(ln)}
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <span className="uc-qr-body">{renderQuickParts(conclusion)}</span>
+            )}
           </div>
         ) : null}
         {evidence ? (
@@ -130,7 +144,7 @@ export function QuickRead({
       <div className="uc-quick-read-main">{body}</div>
       {stats && stats.length ? (
         <div className="uc-quick-read-stats" data-testid="quick-read-stats">
-          {stats.map((s) => {
+          {stats.map((s, i) => {
             const max = s.barMax && s.barMax > 0 ? s.barMax : 0;
             const pct =
               max > 0 && s.bar != null && Number.isFinite(s.bar)
@@ -140,7 +154,7 @@ export function QuickRead({
             const barColor =
               tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--accent)";
             return (
-              <div key={s.label} className="uc-qr-stat">
+              <div key={`${s.label}-${s.value}-${i}`} className="uc-qr-stat">
                 <span className="uc-qr-stat-label">{s.label}</span>
                 <span className="uc-qr-stat-value-wrap">
                   {max > 0 ? (

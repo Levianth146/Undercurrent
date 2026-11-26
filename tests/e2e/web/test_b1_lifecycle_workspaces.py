@@ -170,8 +170,8 @@ def test_workspace_screenshots_1146(web_base_url: str, screenshot_dir: Path) -> 
             page.screenshot(path=str(path), full_page=False)
             paths.append(path)
         page.get_by_test_id("wordmark").click()
-        page.wait_for_selector('[data-testid="landing-placeholder"]', timeout=10_000)
-        page.get_by_test_id("landing-enter-app").click()
+        page.wait_for_selector('[data-testid="landing"]', timeout=10_000)
+        page.get_by_test_id("lp-header-console").click()
         page.wait_for_selector('[data-testid="menu-bar"]', timeout=10_000)
         browser.close()
     missing = [p for p in paths if not p.is_file() or p.stat().st_size < 1000]
@@ -184,7 +184,7 @@ def test_deep_links(web_base_url: str) -> None:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1146, "height": 600})
         page.goto(app_url(web_base_url, "/"), wait_until="load", timeout=60_000)
-        page.wait_for_selector('[data-testid="landing-placeholder"]', timeout=15_000)
+        page.wait_for_selector('[data-testid="landing"]', timeout=15_000)
         goto_app(page, web_base_url, "/app/front/foreign")
         assert page.get_by_test_id("nav-foreign").get_attribute("data-active") == "1"
         goto_app(page, web_base_url, "/app/risk/riskOverview?order=42")

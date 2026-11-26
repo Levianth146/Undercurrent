@@ -9,11 +9,21 @@ const colors: Record<string, string> = {
   PENDING_RERUN: "var(--accent)",
 };
 
-/** Human label; PENDING_RERUN → "cần chạy lại" (vi) / "needs re-run" (en). */
+/** Human label for envelope quality (never show raw DEGRADED / underscores in vi). */
 export function qualityLabel(quality: string, lang: "vi" | "en" = "vi"): string {
-  if (quality === "PENDING_RERUN") {
-    return lang === "en" ? "needs re-run" : "cần chạy lại";
+  const u = String(quality || "").toUpperCase();
+  if (lang === "en") {
+    if (u === "PENDING_RERUN") return "needs re-run";
+    if (u === "DEGRADED") return "degraded";
+    if (u === "NO_DATA") return "no data";
+    return quality;
   }
+  if (u === "PENDING_RERUN") return "cần chạy lại";
+  if (u === "DEGRADED") return "chất lượng suy giảm";
+  if (u === "STALE") return "dữ liệu cũ";
+  if (u === "NO_DATA") return "không có dữ liệu";
+  if (u === "FAILED") return "lỗi";
+  if (u === "OK") return "OK";
   return quality;
 }
 

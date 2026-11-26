@@ -203,7 +203,17 @@ export function PortfolioPanel({
       {
         field: "kind",
         headerName: t(lang, "col.type"),
-        width: 130,
+        width: 100,
+        minWidth: 92,
+        headerTooltip: t(lang, "col.type"),
+        tooltipValueGetter: (p) => {
+          const k = String(p.value || "");
+          if (k === "T+2_pending") {
+            const full = t(lang, "portfolio.ledger.t2.full");
+            return full !== "portfolio.ledger.t2.full" ? full : t(lang, "portfolio.ledger.t2");
+          }
+          return undefined;
+        },
         valueFormatter: (p) => {
           const k = String(p.value || "");
           if (k === "buy" || k === "BUY") return t(lang, "portfolio.ledger.buy");
@@ -214,14 +224,25 @@ export function PortfolioPanel({
           return k || "—";
         },
       },
-      { field: "session_date", headerName: t(lang, "col.date"), width: 110, minWidth: 100, cellClass: "uc-num" },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80, minWidth: 72 },
-      { field: "side", headerName: t(lang, "col.side"), width: 70, minWidth: 60 },
+      { field: "session_date", headerName: t(lang, "col.date"), width: 100, minWidth: 92, cellClass: "uc-num" },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 72, minWidth: 64 },
+      {
+        field: "side",
+        headerName: t(lang, "col.side"),
+        width: 64,
+        minWidth: 56,
+        valueFormatter: (p) => {
+          const s = String(p.value || "").toUpperCase();
+          if (s === "BUY") return t(lang, "order.side.BUY");
+          if (s === "SELL") return t(lang, "order.side.SELL");
+          return s || "—";
+        },
+      },
       {
         field: "cash_vnd",
         headerName: t(lang, "portfolio.cash"),
-        minWidth: 110,
-        width: 130,
+        minWidth: 100,
+        width: 110,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
@@ -234,7 +255,12 @@ export function PortfolioPanel({
       {
         field: "settle_on",
         headerName: t(lang, "portfolio.settleDate"),
-        width: 110,
+        headerTooltip: (() => {
+          const full = t(lang, "portfolio.settleDate.full");
+          return full !== "portfolio.settleDate.full" ? full : t(lang, "portfolio.settleDate");
+        })(),
+        width: 100,
+        minWidth: 92,
         cellClass: "uc-num",
       },
     ],
@@ -243,12 +269,17 @@ export function PortfolioPanel({
 
   const cols = useMemo<ColDef<Holding>[]>(
     () => {
+      const tip = (shortKey: string, fullKey: string) => {
+        const full = t(lang, fullKey);
+        return full !== fullKey ? full : t(lang, shortKey);
+      };
       const out: ColDef<Holding>[] = [
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 90, minWidth: 80, pinned: "left", flex: 0 },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 72, minWidth: 64, pinned: "left", flex: 0 },
       {
         field: "qty",
         headerName: t(lang, "col.qty"),
         width: 100,
+        minWidth: 92,
         flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
@@ -257,7 +288,9 @@ export function PortfolioPanel({
       {
         field: "last_px",
         headerName: t(lang, "portfolio.lastPx"),
-        width: 110,
+        headerTooltip: tip("portfolio.lastPx", "portfolio.lastPx.full"),
+        width: 96,
+        minWidth: 88,
         flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
@@ -266,7 +299,9 @@ export function PortfolioPanel({
       {
         field: "mtm_vnd",
         headerName: t(lang, "portfolio.mtm"),
-        width: 130,
+        headerTooltip: tip("portfolio.mtm", "portfolio.mtm.full"),
+        width: 110,
+        minWidth: 100,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
@@ -274,8 +309,8 @@ export function PortfolioPanel({
       {
         field: "weight",
         headerName: t(lang, "portfolio.weight"),
-        width: 140,
-        minWidth: 120,
+        width: 120,
+        minWidth: 100,
         type: "rightAligned",
         cellClass: "uc-num",
         cellRenderer: (p: ICellRendererParams<Holding>) => {
@@ -290,7 +325,9 @@ export function PortfolioPanel({
       {
         field: "qty_settled",
         headerName: t(lang, "portfolio.settled"),
-        width: 110,
+        headerTooltip: tip("portfolio.settled", "portfolio.settled.full"),
+        width: 88,
+        minWidth: 80,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
@@ -298,15 +335,19 @@ export function PortfolioPanel({
       {
         field: "unsettled_qty",
         headerName: t(lang, "portfolio.unsettled"),
-        width: 150,
-        minWidth: 140,
+        headerTooltip: tip("portfolio.unsettled", "portfolio.unsettled.full"),
+        width: 120,
+        minWidth: 100,
         type: "rightAligned",
         cellClass: "uc-num",
         valueFormatter: (p) => formatQty(p.value as number | null | undefined, lang),
       },
     ];
       if (narrow) {
-        return out.filter((c) => c.field !== "last_px");
+        // Below 1400: hide price + unsettled; keep symbol/qty/MTM/settled (+ weight if space)
+        return out.filter(
+          (c) => c.field !== "last_px" && c.field !== "unsettled_qty" && c.field !== "weight",
+        );
       }
       return out;
     },
@@ -315,9 +356,30 @@ export function PortfolioPanel({
 
   const calCols = useMemo<ColDef<SettleLot>[]>(
     () => [
-      { field: "settle_on", headerName: t(lang, "portfolio.settleDate"), width: 110, cellClass: "uc-num" },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 80 },
-      { field: "side", headerName: t(lang, "col.side"), width: 70 },
+      {
+        field: "settle_on",
+        headerName: t(lang, "portfolio.settleDate"),
+        headerTooltip: (() => {
+          const full = t(lang, "portfolio.settleDate.full");
+          return full !== "portfolio.settleDate.full" ? full : t(lang, "portfolio.settleDate");
+        })(),
+        width: 100,
+        minWidth: 92,
+        cellClass: "uc-num",
+      },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 72, minWidth: 64 },
+      {
+        field: "side",
+        headerName: t(lang, "col.side"),
+        width: 64,
+        minWidth: 56,
+        valueFormatter: (p) => {
+          const s = String(p.value || "").toUpperCase();
+          if (s === "BUY") return t(lang, "order.side.BUY");
+          if (s === "SELL") return t(lang, "order.side.SELL");
+          return s || "—";
+        },
+      },
       {
         field: "qty",
         headerName: t(lang, "col.qty"),
@@ -389,7 +451,7 @@ export function PortfolioPanel({
       >
         <div
           className="ag-theme-uc"
-          style={{ flex: "1 1 60%", minWidth: 0, height: holdingsH }}
+          style={{ flex: "3 1 60%", minWidth: "60%", height: holdingsH }}
           data-testid="portfolio-holdings"
           data-uc-grid-min
         >
@@ -408,8 +470,9 @@ export function PortfolioPanel({
         </div>
         <div
           style={{
-            flex: "1 1 40%",
-            minWidth: 180,
+            flex: "1 1 30%",
+            minWidth: 140,
+            maxWidth: "40%",
             border: "1px solid var(--grid)",
             background: "var(--panel)",
             padding: "8px 10px",
