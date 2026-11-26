@@ -28,15 +28,23 @@ function isModule(s: string): s is ModuleId {
   return MOD_IDS.has(s as ModuleId);
 }
 
-/** Parse browser pathname into landing or /app console route. */
-export function parsePath(pathname: string): AppRoute {
+/**
+ * Parse browser pathname (+ search) into landing or /app console route.
+ * The focused order rides along as `?order=:id` on any workspace/module;
+ * `/app/order/:id` is a deep-link alias for Back → blotter.
+ */
+export function parsePath(pathname: string, search = ""): AppRoute {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "landing" };
   if (!path.startsWith("/app")) return { kind: "landing" };
 
+  const qOrder = new URLSearchParams(search).get("order") || undefined;
+  const withOrder = (r: Extract<AppRoute, { kind: "console" }>): AppRoute =>
+    qOrder && !r.orderId ? { ...r, orderId: qOrder } : r;
+
   const parts = path.split("/").filter(Boolean); // ["app", ...]
   if (parts.length === 1) {
-    return { kind: "console", workspace: "front", module: "overview" };
+    return withOrder({ kind: "console", workspace: "front", module: "overview" });
   }
   if (parts[1] === "order" && parts[2]) {
     return {
@@ -48,37 +56,37 @@ export function parsePath(pathname: string): AppRoute {
   }
   if (parts[1] === "symbol" && parts[2]) {
     const sym = parts[2].toUpperCase();
-    return {
+    return withOrder({
       kind: "console",
       workspace: "front",
       module: "foreign",
       symbol: sym,
-    };
+    });
   }
   const ws = parts[1];
   const mid = parts[2];
   if (isWorkspace(ws) && mid && isModule(mid) && workspaceHasModule(ws, mid)) {
-    return { kind: "console", workspace: ws, module: mid };
+    return withOrder({ kind: "console", workspace: ws, module: mid });
   }
   if (isWorkspace(ws)) {
     const first = WORKSPACES.find((w) => w.id === ws)?.modules[0] ?? "overview";
-    return { kind: "console", workspace: ws, module: first };
+    return withOrder({ kind: "console", workspace: ws, module: first });
   }
   if (isModule(ws)) {
     const workspace = DEFAULT_WORKSPACE[ws];
-    return { kind: "console", workspace, module: ws };
+    return withOrder({ kind: "console", workspace, module: ws });
   }
-  return { kind: "console", workspace: "front", module: "overview" };
+  return withOrder({ kind: "console", workspace: "front", module: "overview" });
 }
 
 export function consolePath(
   workspace: WorkspaceId,
   module: ModuleId,
-  extra?: { orderId?: string; symbol?: string },
+  extra?: { orderId?: string | null; symbol?: string },
 ): string {
-  if (extra?.orderId) return `/app/order/${extra.orderId}`;
-  if (extra?.symbol) return `/app/symbol/${encodeURIComponent(extra.symbol)}`;
-  return `/app/${workspace}/${module}`;
+  const qs = extra?.orderId ? `?order=${encodeURIComponent(extra.orderId)}` : "";
+  if (extra?.symbol) return `/app/symbol/${encodeURIComponent(extra.symbol)}${qs}`;
+  return `/app/${workspace}/${module}${qs}`;
 }
 
 export function navigate(to: string, replace = false): void {

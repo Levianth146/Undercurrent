@@ -71,6 +71,15 @@ function tcaRefusedQty(t: TcaBlob | null | undefined): number | null {
   return v == null ? null : Number(v);
 }
 
+type OrderState = "PENDING" | "PARTIAL" | "FILLED" | "CANCELLED" | "REJECTED";
+
+function orderState(r: OrderRow | undefined): OrderState {
+  const st = String(r?.status || "").toUpperCase();
+  if (st === "CANCELLED" || st === "REJECTED" || st === "FILLED") return st;
+  const filled = Number(r?.filled_qty ?? 0);
+  return filled > 0 ? "PARTIAL" : "PENDING";
+}
+
 export function BlotterPanel({
   lang,
   refreshKey,
@@ -144,9 +153,8 @@ export function BlotterPanel({
       const oid = String(best.order_id);
       setId(oid);
       setAutoPicked(true);
-      onSelectOrder?.(oid);
     }
-  }, [rows, autoPicked, onSelectOrder]);
+  }, [rows, autoPicked]);
 
   const d = detail.data?.body.data;
   const fills = fillsQ.data || [];
@@ -180,12 +188,8 @@ export function BlotterPanel({
         headerName: t(lang, "col.status"),
         width: 110,
         minWidth: 96,
-        valueFormatter: (p) => {
-          const u = String(p.value || "").toUpperCase();
-          const key = `order.status.${u}`;
-          const lab = t(lang, key);
-          return lab !== key ? lab : u || "—";
-        },
+        valueGetter: (p) => orderState(p.data),
+        valueFormatter: (p) => t(lang, `order.state.${String(p.value)}`),
       },
       {
         field: "gate_overall",
@@ -289,7 +293,6 @@ export function BlotterPanel({
           (c) =>
             c.colId !== "fee_bps" &&
             c.colId !== "refused_qty" &&
-            c.field !== "status" &&
             c.field !== "gate_overall" &&
             c.field !== "notes" &&
             c.field !== "avg_px",

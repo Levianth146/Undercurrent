@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
         pipeline,
         portfolio,
         pretrade,
+        risk_overview,
         sessions,
         sim_orders,
     )
@@ -69,6 +70,7 @@ def create_app() -> FastAPI:
         sim_orders,
         orders_lifecycle,
         portfolio,
+        risk_overview,
         batch_eval,
         method_examples,
         pipeline,

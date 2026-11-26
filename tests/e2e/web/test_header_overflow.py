@@ -23,7 +23,7 @@ def test_headers_buttons_no_overflow_1146(web_base_url: str) -> None:
         page.get_by_test_id("context-slot").select_option("14:25")
 
         bad: list[dict] = []
-        for mid in sorted(FILL_MODULES | {"batch"}):
+        for mid in sorted(FILL_MODULES | {"batch", "pipeline", "riskOverview"}):
             _prepare_module(page, mid)
             page.wait_for_timeout(500)
             overs = page.evaluate(

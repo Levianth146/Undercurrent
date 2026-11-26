@@ -1,9 +1,7 @@
-"""GET /v1/pipeline — stage_run + lock fingerprints (Ops workspace, read-only)."""
+"""GET /v1/pipeline — stage_run + lock match status (Ops workspace, read-only)."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -13,20 +11,9 @@ from sqlalchemy.engine import Connection
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
 from undercurrent.execution.integrity import active_engine_config_hash
+from undercurrent.ops.lock_status import load_lock, lock_status_rows
 
 router = APIRouter(tags=["pipeline"])
-
-
-def _load_hashes_lock() -> dict[str, Any] | None:
-    root = Path.cwd()
-    path = root / "docs" / "locks" / "hashes_lock.json"
-    if not path.is_file():
-        return None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    return raw if isinstance(raw, dict) else None
 
 
 @router.get("/pipeline")
@@ -65,7 +52,8 @@ def get_pipeline(
         eng_hash = active_engine_config_hash()
     except Exception:  # noqa: BLE001
         eng_hash = None
-    locks = _load_hashes_lock()
+    lock = load_lock()
+    locks = lock_status_rows(conn, lock, engine_config_hash=eng_hash) if lock else []
     payload = {
         "stage_runs": items,
         "last_ingest": dict(last_ingest) if last_ingest else None,

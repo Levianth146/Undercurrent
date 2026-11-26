@@ -22,6 +22,7 @@ MODULES = [
     "batch",
     "method",
     "pipeline",
+    "riskOverview",
 ]
 
 FILL_MODULES = {

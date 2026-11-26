@@ -23,8 +23,8 @@ export const WORKSPACES: {
   {
     id: "risk",
     navKey: "ws.risk",
-    // Same components: portfolio weights/limits/HHI; A/B alerts as risk view.
-    modules: ["portfolio", "foreign", "book"],
+    // Risk overview (limits, pre-trade rejects, A/B on holdings, cash/T+2) + A/B detail.
+    modules: ["riskOverview", "foreign", "book"],
   },
   {
     id: "ops",
@@ -42,6 +42,7 @@ export const DEFAULT_WORKSPACE: Record<ModuleId, WorkspaceId> = {
   blotter: "back",
   portfolio: "back",
   batch: "back",
+  riskOverview: "risk",
   dq: "ops",
   pipeline: "ops",
   method: "ops",

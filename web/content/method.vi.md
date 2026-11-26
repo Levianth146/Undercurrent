@@ -33,10 +33,10 @@ Bảng giá bán lẻ cho bạn **giá, khối lượng và ba mức sổ** — 
 3. **Chi phí thực thi** — giá trị hàng chục tỷ cần ước lượng tác động giá, lịch tham gia
    khớp, và kiểm tra hạn mức — không có trên bảng giá.
 
-Undercurrent gom ba vấn đề đó thành ba module cộng **mô phỏng** để so sánh dự báo với
+Undercurrent gom ba vấn đề đó thành ba mô-đun cộng **mô phỏng** để so sánh dự báo với
 thực tế khi phát lại phiên.
 
-## 3. Ba câu hỏi → ba module (+ Mô phỏng)
+## 3. Ba câu hỏi → ba mô-đun (+ Mô phỏng)
 
 **A — Radar dòng ngoại** — Dòng nước ngoài có đang **tích lũy hoặc phân phối âm thầm**
 không? Xếp hạng theo phút với chênh mua–bán ròng, điểm z vững và bộ đếm hai chiều.
@@ -60,7 +60,7 @@ với dải dự báo trước giao dịch.
          |
  2  silver — đơn vị chuẩn, cờ chất lượng
          |
- 3  engine — module A / B / C trên đồng hồ sự kiện
+ 3  tính toán — mô-đun A / B / C trên đồng hồ sự kiện
          |
  4  mô phỏng khớp + đo chi phí (phát lại vòng hở)
          |
@@ -77,7 +77,7 @@ kết quả.
 
 **2 — Silver:** Chuẩn hóa đơn vị đồng/cổ, ngày phiên theo giờ Việt Nam; gắn cờ chất lượng.
 
-**3 — Engine:** Không lấy giờ tường; mọi chỉ số tại thời điểm $t$ chỉ dùng dữ liệu
+**3 — Tính toán:** Không lấy giờ tường; mọi chỉ số tại thời điểm $t$ chỉ dùng dữ liệu
 $\le t$; chuẩn chỉ từ phiên **trước**.
 
 **4 — Mô phỏng:** Khớp trên luồng đã chấp nhận; từ chối thanh khoản ảo; báo chi phí,
@@ -90,7 +90,7 @@ $\le t$; chuẩn chỉ từ phiên **trước**.
 > **Đảm bảo:** đồng hồ sự kiện, không nhìn trước, không đặt lệnh thật — chỉ đọc thị
 > trường và mô phỏng.
 
-## 5. Module A — Radar dòng ngoại
+## 5. Mô-đun A — Radar dòng ngoại
 
 **Câu hỏi:** Có dấu hiệu nước ngoài **mua chậm, liên tục** thay vì một cục mạnh không?
 
@@ -150,7 +150,7 @@ foreign share $\ge {{analytics.foreign_flow.fshare_min_pct}}$. Cooldown
 
 </details>
 
-## 6. Module B — Toàn vẹn sổ
+## 6. Mô-đun B — Toàn vẹn sổ
 
 **Câu hỏi:** Mức giá đang nhìn có phải **tường thật** hay **ảnh** sắp bị kéo?
 
@@ -190,7 +190,7 @@ censored {{analytics.book.resilience_censor_sec}} s.
 
 </details>
 
-## 7. Module C — Tác động trước lệnh & cổng hạn mức
+## 7. Mô-đun C — Tác động trước lệnh & cổng hạn mức
 
 **Câu hỏi:** Nếu đặt **một khoản lớn** ngay bây giờ, tác động bao nhiêu điểm cơ bản, lịch
 khớp bao lâu, và cổng hạn mức có từ chối không?
@@ -285,7 +285,7 @@ Console luôn hiện mã chạy và trạng thái chất lượng — không ẩ
 | **Tỷ lệ tham gia** | Phần khối lượng kỳ vọng dùng để khớp |
 | **Trung bình khớp** | Trung bình giá trị khớp nhiều phiên (nguồn phụ) |
 | **Biến động ngày** | Độ lệch lợi suất log ngày (nguồn phụ) |
-| **Bronze / silver** | Tầng lưu thô / chuẩn hóa trước engine |
+| **Bronze / silver** | Tầng lưu thô / chuẩn hóa trước bước tính toán |
 
 **Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.** Kết quả phụ thuộc feed,
 giả định mô hình và ngưỡng tại thời điểm chạy. Không có lệnh thật trên thị trường.

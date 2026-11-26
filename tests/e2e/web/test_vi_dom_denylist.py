@@ -15,7 +15,9 @@ DENY = re.compile(
     r"\b(?:PULL|REPRICE|BID|ASK|FILLED|CANCELLED|BUY|SELL|warmup|DEGRADED|"
     r"qty|pretrade|blotter|fills|impact|Wall|placed|"
     r"INFO|WARN|ALERT|REJECT|PASS|no_trade|ROOM_TIGHT|"
-    r"Heatmap|REPLAY|LIVE|TCA|seed|Bias|coverage|Histogram|batch_accuracy)\b",
+    r"Heatmap|REPLAY|LIVE|TCA|seed|Bias|coverage|Histogram|batch_accuracy|"
+    r"Front|Back|Risk|Ops|Slot|cfg|Ingest|batch|Module|Classic|Desk|Engine|"
+    r"Pipeline|Stage|Fingerprint|Lock|Hash|config_hash|MODULE_LOGIC\w*|bars_hash)\b",
     re.I,
 )
 
@@ -72,5 +74,17 @@ def test_vi_full_dom_denylist(web_base_url: str) -> None:
                     i = m.start()
                     snippet = txt[max(0, i - 40) : i + 60].replace("\n", " ")
                     hits.append(f"{date} {slot} {mid}: {m.group(0)!r} …{snippet}…")
+        for oid in ("42", "47"):
+            goto_app(page, web_base_url, f"/app/order/{oid}")
+            page.wait_for_selector(
+                '[data-testid="lifecycle-step-order"][data-status="ok"]', timeout=20_000
+            )
+            page.wait_for_timeout(800)
+            txt = _scrub(_dom_text(page))
+            m = DENY.search(txt)
+            if m:
+                i = m.start()
+                snippet = txt[max(0, i - 40) : i + 60].replace("\n", " ")
+                hits.append(f"order {oid}: {m.group(0)!r} …{snippet}…")
         browser.close()
     assert hits == [], "DOM denylist hits:\n" + "\n".join(hits[:30])

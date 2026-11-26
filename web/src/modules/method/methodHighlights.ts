@@ -8,22 +8,22 @@ export type MethodHighlight = {
 
 export const METHOD_HIGHLIGHTS: MethodHighlight[] = [
   {
-    match: /module\s*b|book\s*integrity|sổ lệnh/i,
-    title: { vi: "Module B — ví dụ", en: "Module B — case" },
+    match: /(?:module|mô-đun)\s*b|book\s*integrity|sổ lệnh/i,
+    title: { vi: "Mô-đun B — ví dụ", en: "Module B — case" },
     bullets: [
       {
-        vi: "VHM ASK 60 600 · PULL 201 900 cp (wall 228 200)",
-        en: "VHM ASK 60,600 · PULL 201,900 sh (wall 228,200)",
+        vi: "VHM bán 60 600 · rút 201 900 cp (tường 228 200)",
+        en: "VHM ask 60,600 · pull 201,900 sh (wall 228,200)",
       },
       {
-        vi: "2026-11-23 11:17:30 — net_cancel ~88% gross drop",
-        en: "2026-11-23 11:17:30 — net_cancel ~88% gross drop",
+        vi: "2026-11-23 11:17:30 — rút ròng ~88% so với tường",
+        en: "2026-11-23 11:17:30 — net pull ~88% of wall",
       },
     ],
   },
   {
-    match: /module\s*c|pre-?trade|impact|tca|limit\s*gate/i,
-    title: { vi: "Module C / TCA — ví dụ", en: "Module C / TCA — case" },
+    match: /(?:module|mô-đun)\s*c|pre-?trade|impact|tca|limit\s*gate/i,
+    title: { vi: "Mô-đun C / chi phí — ví dụ", en: "Module C / TCA — case" },
     bullets: [
       {
         vi: "Lệnh 42 VIC 10 tỷ: IS 14,01 vs 16,18–30,35 bps",
@@ -36,16 +36,16 @@ export const METHOD_HIGHLIGHTS: MethodHighlight[] = [
     ],
   },
   {
-    match: /module\s*a|foreign|radar|nước ngoài/i,
-    title: { vi: "Module A — điểm nhấn", en: "Module A — highlight" },
+    match: /(?:module|mô-đun)\s*a|foreign|radar|nước ngoài/i,
+    title: { vi: "Mô-đun A — điểm nhấn", en: "Module A — highlight" },
     bullets: [
       {
-        vi: "CUSUM S± / zA trên ΔNFV — STEALTH vs AGGRESSIVE",
-        en: "CUSUM S± / zA on ΔNFV — STEALTH vs AGGRESSIVE",
+        vi: "CUSUM S± / zA trên ΔNFV — âm thầm vs mạnh",
+        en: "CUSUM S± / zA on ΔNFV — stealth vs aggressive",
       },
       {
-        vi: "Ranking theo tier + |zA|; warm-up → INFO",
-        en: "Rank by tier + |zA|; warm-up → INFO",
+        vi: "Hạng theo tầng + |zA|; khởi động → chỉ Thông tin",
+        en: "Rank by tier + |zA|; warm-up capped at info",
       },
     ],
   },

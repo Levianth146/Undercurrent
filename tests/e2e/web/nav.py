@@ -10,6 +10,7 @@ MODULE_WORKSPACE: dict[str, str] = {
     "blotter": "back",
     "portfolio": "back",
     "batch": "back",
+    "riskOverview": "risk",
     "dq": "ops",
     "pipeline": "ops",
     "method": "ops",

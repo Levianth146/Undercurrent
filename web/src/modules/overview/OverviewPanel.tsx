@@ -184,7 +184,7 @@ export function OverviewPanel({
       {
         field: "ingest",
         headerName: t(lang, "col.ingest"),
-        minWidth: 80,
+        minWidth: 96,
         flex: 0.8,
         valueFormatter: (p) => stageLabel(lang, p.value as string),
       },

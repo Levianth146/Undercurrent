@@ -1106,7 +1106,7 @@ def portfolio_snapshot(
         snapshot_label_vi = (
             f"Đầu phiên {on_date.isoformat()}"
             if opening
-            else f"Tại slot {at}"
+            else f"Tại mốc giờ {at}"
         )
         snapshot_label_en = (
             f"Session open {on_date.isoformat()}" if opening else f"At slot {at}"

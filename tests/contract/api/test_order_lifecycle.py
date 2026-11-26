@@ -41,6 +41,12 @@ async def test_order_42_lifecycle_six_steps(api_client) -> None:
         if s["status"] == "missing":
             assert s.get("summary") in (None, {})
             assert "chưa có" in (s.get("label_vi") or "").lower() or s.get("empty")
+    # Position = this order's own fills, never the pre-existing holding
+    pos = by_id["position"]
+    assert pos["status"] == "ok"
+    assert pos["summary"]["delta_qty"] == by_id["fill"]["summary"]["filled_qty"]
+    assert "qty" not in pos["summary"]
+    assert by_id["risk"]["module"] == "riskOverview"
 
 
 @pytest.mark.asyncio
@@ -55,6 +61,26 @@ async def test_order_43_lifecycle_tca_hash(api_client) -> None:
     assert steps["tca"]["status"] == "ok"
     th = (steps["tca"]["summary"] or {}).get("tca_hash") or ""
     assert th.startswith("3c932304")
+
+
+@pytest.mark.asyncio
+async def test_order_47_cancelled_downstream_not_applicable(api_client) -> None:
+    meta = await api_client.get("/v1/sim/orders/47")
+    if meta.status_code == 404:
+        pytest.skip("order 47 not in DB")
+    if str((meta.json().get("data") or {}).get("status") or "").upper() != "CANCELLED":
+        pytest.skip("order 47 not cancelled in this DB")
+
+    r = await api_client.get("/v1/orders/47/lifecycle")
+    assert r.status_code == 200, r.text
+    data = r.json().get("data") or {}
+    assert data.get("session_date") == "2026-11-19"
+    steps = {s["id"]: s for s in data.get("steps") or []}
+    assert steps["order"]["status"] == "ok"
+    for sid in ("fill", "tca", "position", "risk"):
+        assert steps[sid]["status"] == "na", sid
+        assert steps[sid].get("summary") in (None, {})
+        assert "Không áp dụng (lệnh đã hủy)" in steps[sid]["label_vi"]
 
 
 @pytest.mark.asyncio

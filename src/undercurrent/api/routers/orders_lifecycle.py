@@ -2,7 +2,8 @@
 
 Assembles existing pretrade / sim_order / sim_fill / TCA / position / post-trade
 risk rows filtered by the fixed engine config_hash. Missing steps are
-status=missing with no fabricated values.
+status=missing with no fabricated values. For CANCELLED/REJECTED orders with
+no fills, downstream steps are status=na ("không áp dụng").
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
@@ -30,13 +30,13 @@ _STEP_MODULE = {
     "fill": "blotter",
     "tca": "blotter",
     "position": "portfolio",
-    "risk": "portfolio",
+    "risk": "riskOverview",
 }
 _LABEL_VI = {
     "pretrade": "Trước giao dịch",
     "order": "Lệnh",
     "fill": "Khớp",
-    "tca": "TCA",
+    "tca": "Chi phí TH",
     "position": "Vị thế",
     "risk": "Rủi ro",
 }
@@ -76,6 +76,28 @@ def _missing(step_id: str) -> dict[str, Any]:
     }
 
 
+_NA_VI = {
+    "CANCELLED": "Không áp dụng (lệnh đã hủy)",
+    "REJECTED": "Không áp dụng (lệnh bị từ chối)",
+}
+_NA_EN = {
+    "CANCELLED": "Not applicable (order cancelled)",
+    "REJECTED": "Not applicable (order rejected)",
+}
+
+
+def _na(step_id: str, order_status: str) -> dict[str, Any]:
+    return {
+        "id": step_id,
+        "status": "na",
+        "empty": True,
+        "label_vi": f"{_LABEL_VI[step_id]} — {_NA_VI[order_status]}",
+        "label_en": f"{_LABEL_EN[step_id]} — {_NA_EN[order_status]}",
+        "module": _STEP_MODULE[step_id],
+        "summary": None,
+    }
+
+
 def _ok(step_id: str, summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": step_id,
@@ -104,8 +126,6 @@ def get_order_lifecycle(
     order_id: int,
     conn: Annotated[Connection, Depends(db_conn)],
 ) -> dict[str, Any]:
-    from undercurrent.api.json_fmt import normalize_tree
-
     row = q.get_sim_order(conn, order_id=order_id)
     if not row:
         raise HTTPException(status_code=404, detail="Unknown order_id")
@@ -117,7 +137,8 @@ def get_order_lifecycle(
     filled_qty = sum(int(f.get("qty") or 0) for f in fills)
     session_d = _session_date_of(row)
     symbol = str(row.get("symbol") or "")
-    portfolio_id = row.get("portfolio_id")
+    order_status = str(row.get("status") or "").upper()
+    not_applicable = order_status in _NA_VI and filled_qty == 0
 
     steps: list[dict[str, Any]] = []
 
@@ -162,6 +183,10 @@ def get_order_lifecycle(
         )
     )
 
+    if not_applicable:
+        steps.extend(_na(sid, order_status) for sid in ("fill", "tca", "position", "risk"))
+        return _respond(row, order_id, symbol, session_d, chash, steps)
+
     # 3 Fill (scoped to fixed config_hash)
     if fills:
         steps.append(
@@ -205,28 +230,17 @@ def get_order_lifecycle(
     else:
         steps.append(_missing("tca"))
 
-    # 5 Position — existing risk.position row only (no invented qty)
-    pos = None
-    if portfolio_id is not None and symbol:
-        pos = conn.execute(
-            text(
-                """
-                SELECT portfolio_id, symbol, qty, qty_settled, avg_px
-                FROM risk.position
-                WHERE portfolio_id = :p AND symbol = :s
-                """
-            ),
-            {"p": int(portfolio_id), "s": symbol},
-        ).mappings().first()
-    if pos and int(pos.get("qty") or 0) != 0:
+    # 5 Position change caused by this order's own fills — never the account's
+    # pre-existing holding.
+    if filled_qty > 0:
+        sign = -1 if str(row.get("side") or "").upper() == "SELL" else 1
         steps.append(
             _ok(
                 "position",
                 {
-                    "symbol": pos["symbol"],
-                    "qty": int(pos["qty"]),
-                    "qty_settled": int(pos["qty_settled"] or 0),
-                    "avg_px": str(pos["avg_px"]) if pos.get("avg_px") is not None else None,
+                    "symbol": symbol,
+                    "side": row.get("side"),
+                    "delta_qty": sign * filled_qty,
                     "session_date": session_d.isoformat() if session_d else None,
                 },
             )
@@ -267,6 +281,19 @@ def get_order_lifecycle(
         )
     else:
         steps.append(_missing("risk"))
+
+    return _respond(row, order_id, symbol, session_d, chash, steps)
+
+
+def _respond(
+    row: dict[str, Any],
+    order_id: int,
+    symbol: str,
+    session_d: date | None,
+    chash: str,
+    steps: list[dict[str, Any]],
+) -> dict[str, Any]:
+    from undercurrent.api.json_fmt import normalize_tree
 
     assert [s["id"] for s in steps] == list(_STEP_IDS)
 

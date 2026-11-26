@@ -8,6 +8,7 @@ import type { Lang } from "../state/prefs";
 import type { ThemeId } from "../theme/applyTheme";
 import { applyTheme } from "../theme/applyTheme";
 import type { ModuleId } from "./moduleRegistry";
+import { WORKSPACES, type WorkspaceId } from "./workspaces";
 
 type SessionRow = { session_date?: string; complete?: boolean; quality?: string };
 
@@ -116,13 +117,6 @@ function MenuDrop({
   );
 }
 
-function promptSymbol(lang: Lang): string | null {
-  const raw = window.prompt(t(lang, "col.symbol"));
-  if (!raw) return null;
-  const sym = raw.trim().toUpperCase();
-  return sym.length ? sym : null;
-}
-
 export function MenuBar({
   lang,
   theme,
@@ -132,9 +126,10 @@ export function MenuBar({
   refreshKey,
   date,
   activeModule,
+  workspace,
+  onWorkspace,
   onSelectDate,
   onOpenModule,
-  onOpenSymbol,
   onHome,
   onCommandPalette,
 }: {
@@ -146,9 +141,10 @@ export function MenuBar({
   refreshKey: number;
   date: string;
   activeModule: ModuleId;
+  workspace: WorkspaceId;
+  onWorkspace: (ws: WorkspaceId) => void;
   onSelectDate: (d: string) => void;
   onOpenModule: (id: ModuleId) => void;
-  onOpenSymbol: (module: "foreign" | "book", symbol: string) => void;
   onHome?: () => void;
   onCommandPalette?: () => void;
 }) {
@@ -193,6 +189,27 @@ export function MenuBar({
       >
         {t(lang, "app.title")}
       </button>
+      <div
+        className="uc-workspace-tabs"
+        data-testid="workspace-switcher"
+        role="tablist"
+        aria-label={t(lang, "ws.label")}
+      >
+        {WORKSPACES.map((w) => (
+          <button
+            key={w.id}
+            type="button"
+            role="tab"
+            aria-selected={workspace === w.id}
+            data-testid={`ws-${w.id}`}
+            data-active={workspace === w.id ? "1" : "0"}
+            onClick={() => onWorkspace(w.id)}
+            title={t(lang, `${w.navKey}.full`)}
+          >
+            {t(lang, w.navKey)}
+          </button>
+        ))}
+      </div>
       <MenuDrop
         lang={lang}
         labelKey="menu.session"
@@ -214,76 +231,9 @@ export function MenuBar({
           },
         ]}
       />
-      <MenuDrop
-        lang={lang}
-        labelKey="menu.market"
-        items={[
-          {
-            id: "sym-foreign",
-            label: t(lang, "menu.openSymbolForeign"),
-            onSelect: () => {
-              const sym = promptSymbol(lang);
-              if (sym) onOpenSymbol("foreign", sym);
-            },
-          },
-          {
-            id: "sym-book",
-            label: t(lang, "menu.openSymbolBook"),
-            onSelect: () => {
-              const sym = promptSymbol(lang);
-              if (sym) onOpenSymbol("book", sym);
-            },
-          },
-        ]}
-      />
-      <MenuDrop
-        lang={lang}
-        labelKey="menu.trade"
-        items={[
-          {
-            id: "pretrade",
-            label: t(lang, "menu.newPretrade"),
-            onSelect: () => onOpenModule("pretrade"),
-          },
-          {
-            id: "blotter",
-            label: t(lang, "menu.openBlotter"),
-            onSelect: () => onOpenModule("blotter"),
-          },
-        ]}
-      />
-      <MenuDrop
-        lang={lang}
-        labelKey="menu.risk"
-        items={[
-          {
-            id: "portfolio",
-            label: t(lang, "menu.openPortfolio"),
-            onSelect: () => onOpenModule("portfolio"),
-          },
-          {
-            id: "limits",
-            label: t(lang, "menu.openLimits"),
-            onSelect: () => onOpenModule("pretrade"),
-          },
-        ]}
-      />
-      <MenuDrop
-        lang={lang}
-        labelKey="menu.report"
-        items={[
-          {
-            id: "export-png",
-            label: t(lang, "menu.exportChart"),
-            onSelect: exportActiveChart,
-          },
-          {
-            id: "method",
-            label: t(lang, "menu.openMethod"),
-            onSelect: () => onOpenModule("method"),
-          },
-        ]}
-      />
+      <button type="button" onClick={exportActiveChart} data-testid="menu-export">
+        {t(lang, "menu.exportChart")}
+      </button>
       <span style={{ flex: 1 }} />
       <button
         type="button"

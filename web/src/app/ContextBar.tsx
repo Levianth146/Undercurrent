@@ -1,19 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
-import { formatClock, formatMarketTs } from "../format/time";
+import { formatClockHm, formatMarketTs } from "../format/time";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { FIXED_SLOTS, snapSlot } from "../state/slot";
 
 type ContextData = {
   session_date?: string;
-  market?: {
-    code?: string;
-    is_trading_day?: boolean;
-    phase?: string | null;
-    label_vi?: string;
-    label_en?: string;
-  };
+  today?: { date?: string; code?: string };
+  slot_phase?: { at?: string | null; code?: string | null };
   engine_config_hash?: string | null;
   freshness?: {
     last_ingest_session?: string | null;
@@ -62,20 +57,30 @@ export function ContextBar({
   onTogglePin: () => void;
   refreshKey: number;
 }) {
+  const snapped = snapSlot(slot);
   const q = useQuery({
-    queryKey: ["context-bar", date, refreshKey],
-    queryFn: () => apiGet<ContextData>(`/context?session_date=${encodeURIComponent(date)}`),
+    queryKey: ["context-bar", date, snapped, refreshKey],
+    queryFn: () =>
+      apiGet<ContextData>(
+        `/context?session_date=${encodeURIComponent(date)}&at=${encodeURIComponent(snapped)}`,
+      ),
   });
   const data = q.data?.body.data;
-  const market = data?.market;
-  const marketLabel =
-    lang === "en"
-      ? market?.label_en || market?.code || "—"
-      : market?.label_vi || market?.code || "—";
+  const todayIso = data?.today?.date || "";
+  const todayDm = todayIso ? `${todayIso.slice(8, 10)}/${todayIso.slice(5, 7)}` : "—";
+  const todayLabel = t(lang, "context.today").replace("{d}", todayDm);
+  const todayValue = data?.today?.code ? t(lang, `context.today.${data.today.code}`) : "—";
+  const phaseCode = data?.slot_phase?.code;
+  const phaseValue = q.isLoading
+    ? "—"
+    : phaseCode
+      ? t(lang, `phase.${phaseCode}`)
+      : t(lang, "phase.none");
   const hash = (data?.engine_config_hash || "").slice(0, 8) || "—";
-  const freshSession = data?.freshness?.last_ingest_session || "—";
+  const freshIso = data?.freshness?.last_ingest_session || "";
+  const freshSession = freshIso ? `${freshIso.slice(8, 10)}/${freshIso.slice(5, 7)}` : "—";
   const freshAt = data?.freshness?.last_ingest_at
-    ? formatClock(data.freshness.last_ingest_at)
+    ? formatClockHm(data.freshness.last_ingest_at)
     : "—";
 
   return (
@@ -92,7 +97,7 @@ export function ContextBar({
       <label>
         {t(lang, "context.slot")}{" "}
         <select
-          value={snapSlot(slot)}
+          value={snapped}
           onChange={(e) => onSlot(e.target.value)}
           style={{ width: 72, fontFamily: "var(--font-mono)" }}
           data-testid="context-slot"
@@ -108,11 +113,11 @@ export function ContextBar({
         {pinned ? t(lang, "pin.unpin") : t(lang, "pin.pin")}
       </button>
       <Chip
-        label={t(lang, "context.market")}
-        value={marketLabel}
-        title={`${t(lang, "context.market")}: ${market?.code || "—"}`}
-        testId="context-market"
+        label={t(lang, "context.slotPhase")}
+        value={phaseValue}
+        testId="context-slot-phase"
       />
+      <Chip label={`${todayLabel}:`} value={todayValue} testId="context-market" />
       <Chip
         label={t(lang, "context.hash")}
         value={hash}
@@ -121,7 +126,7 @@ export function ContextBar({
       />
       <Chip
         label={t(lang, "context.freshness")}
-        value={`${freshSession} · ${freshAt}`}
+        value={`${freshSession} ${freshAt}`}
         title={`${t(lang, "context.freshness.tip")}: ${formatMarketTs(data?.freshness?.last_ingest_at || null)}`}
         testId="context-freshness"
       />

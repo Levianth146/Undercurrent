@@ -1,8 +1,8 @@
-"""GET /v1/context — global context bar (session, market calendar, hash, freshness)."""
+"""GET /v1/context — global context bar (today's market, slot phase, hash, freshness)."""
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
@@ -14,60 +14,54 @@ from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.market_rules import is_trading_day, session_phase_at
+from undercurrent.market_rules.rules import is_continuous_phase
 
 router = APIRouter(tags=["context"])
 _HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
-def _market_status(session_date: date, *, now: datetime) -> dict[str, Any]:
-    trading = is_trading_day(session_date)
-    today = now.astimezone(_HCM).date()
-    if not trading:
-        # Weekday but not trading → holiday in market_rules calendar
-        kind = "HOLIDAY" if session_date.weekday() < 5 else "WEEKEND"
-        return {
-            "code": kind,
-            "is_trading_day": False,
-            "phase": None,
-            "label_vi": "Nghỉ lễ" if kind == "HOLIDAY" else "Cuối tuần",
-            "label_en": "Holiday" if kind == "HOLIDAY" else "Weekend",
-        }
-    if session_date != today:
-        return {
-            "code": "CLOSED",
-            "is_trading_day": True,
-            "phase": None,
-            "label_vi": "Phiên đã đóng",
-            "label_en": "Session closed",
-        }
-    phase = session_phase_at("HOSE", now) or "CLOSED"
-    labels = {
-        "ATO": ("ATO", "ATO"),
-        "CONT": ("Liên tục", "Continuous"),
-        "ATC": ("ATC", "ATC"),
-        "BREAK": ("Nghỉ giữa phiên", "Break"),
-        "CLOSED": ("Đóng cửa", "Closed"),
-    }
-    vi, en = labels.get(str(phase).upper(), (str(phase), str(phase)))
-    return {
-        "code": str(phase).upper(),
-        "is_trading_day": True,
-        "phase": str(phase).upper(),
-        "label_vi": vi,
-        "label_en": en,
-    }
+def _phase_code(ts: datetime) -> str | None:
+    """HOSE clock phase with CONT_AM/CONT_PM folded into CONT; None on non-trading days."""
+    if not is_trading_day(ts.date()):
+        return None
+    phase = session_phase_at("HOSE", ts)
+    if phase is None:
+        return None
+    return "CONT" if is_continuous_phase(phase) else str(phase).upper()
+
+
+def _today_status(now: datetime) -> dict[str, Any]:
+    """Wall-clock market status for today — independent of the selected session."""
+    today = now.date()
+    if not is_trading_day(today):
+        code = "HOLIDAY" if today.weekday() < 5 else "WEEKEND"
+    else:
+        phase = _phase_code(now)
+        code = "BREAK" if phase == "BREAK" else "CLOSED" if phase in (None, "CLOSED") else "OPEN"
+    return {"date": today.isoformat(), "code": code}
+
+
+def _slot_phase(d: date, at: str | None) -> dict[str, Any]:
+    if not at:
+        return {"at": None, "code": None}
+    try:
+        hh, mm = (int(x) for x in at.split(":")[:2])
+        ts = datetime.combine(d, time(hh, mm), tzinfo=_HCM)
+    except ValueError:
+        return {"at": at, "code": None}
+    return {"at": f"{hh:02d}:{mm:02d}", "code": _phase_code(ts)}
 
 
 @router.get("/context")
 def get_context(
     conn: Annotated[Connection, Depends(db_conn)],
     session_date: Annotated[date | None, Query()] = None,
+    at: Annotated[str | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
 ) -> dict[str, Any]:
     from undercurrent.api.json_fmt import normalize_tree
 
     now = datetime.now(_HCM)
     d = session_date or now.date()
-    market = _market_status(d, now=now)
     eng_hash = None
     try:
         eng_hash = active_engine_config_hash()
@@ -98,7 +92,8 @@ def get_context(
     ).mappings().first()
     payload = {
         "session_date": d.isoformat(),
-        "market": market,
+        "today": _today_status(now),
+        "slot_phase": _slot_phase(d, at),
         "engine_config_hash": eng_hash,
         "freshness": {
             "last_ingest_session": (

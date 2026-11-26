@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { MODULES, type ModuleId } from "./moduleRegistry";
-import { modulesFor, WORKSPACES, type WorkspaceId } from "./workspaces";
+import { modulesFor, type WorkspaceId } from "./workspaces";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { apiGet } from "../api/client";
@@ -16,7 +16,6 @@ export function WorkspaceNav({
   lang,
   workspace,
   active,
-  onWorkspace,
   onOpen,
   date,
   refreshKey,
@@ -24,7 +23,6 @@ export function WorkspaceNav({
   lang: Lang;
   workspace: WorkspaceId;
   active: ModuleId;
-  onWorkspace: (ws: WorkspaceId) => void;
   onOpen: (id: ModuleId) => void;
   date: string;
   refreshKey: number;
@@ -90,22 +88,6 @@ export function WorkspaceNav({
 
   return (
     <nav className="uc-module-tree" data-testid="module-tree" data-workspace={workspace}>
-      <div className="uc-workspace-switcher" data-testid="workspace-switcher" role="tablist">
-        {WORKSPACES.map((w) => (
-          <button
-            key={w.id}
-            type="button"
-            role="tab"
-            aria-selected={workspace === w.id}
-            data-testid={`ws-${w.id}`}
-            data-active={workspace === w.id ? "1" : "0"}
-            onClick={() => onWorkspace(w.id)}
-            title={t(lang, `${w.navKey}.full`) !== `${w.navKey}.full` ? t(lang, `${w.navKey}.full`) : t(lang, w.navKey)}
-          >
-            {t(lang, w.navKey)}
-          </button>
-        ))}
-      </div>
       <div className="uc-module-tree-body">
         <ul>
           {mods.map((id) => {

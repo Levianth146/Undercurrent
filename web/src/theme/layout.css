@@ -56,30 +56,39 @@ body,
   text-decoration: underline;
 }
 
-.uc-workspace-switcher {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 4px;
-  border-bottom: 1px solid var(--grid);
+/* Top-bar workspace tabs — the only workspace navigation */
+.uc-workspace-tabs {
+  display: flex;
+  align-self: stretch;
+  gap: 0;
   flex: 0 0 auto;
 }
 
-.uc-workspace-switcher button {
-  font-size: 11px;
-  padding: 3px 4px;
-  border: 1px solid var(--grid);
-  background: var(--bg);
+.uc-workspace-tabs button {
+  font-size: 12px;
+  padding: 0 10px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
   color: var(--muted);
   cursor: pointer;
   font-family: var(--font-ui);
+  white-space: nowrap;
 }
 
-.uc-workspace-switcher button[data-active="1"] {
-  background: var(--panel);
+.uc-workspace-tabs button:hover {
   color: var(--text);
-  border-color: var(--accent, var(--text));
+}
+
+.uc-workspace-tabs button[data-active="1"] {
+  color: var(--text);
+  border-bottom-color: var(--accent, var(--text));
   font-weight: 600;
+}
+
+.uc-workspace-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .uc-context-bar {
@@ -177,9 +186,39 @@ body,
   max-width: 120px;
 }
 
-.uc-lifecycle-step[data-status="missing"] {
+.uc-lifecycle-step[data-status="missing"],
+.uc-lifecycle-step[data-status="na"] {
   opacity: 0.75;
   border-style: dashed;
+}
+
+.uc-lifecycle-step[data-current="1"] {
+  border-color: var(--accent, var(--text));
+  font-weight: 600;
+}
+
+.uc-lifecycle-note {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.uc-lifecycle-clear {
+  margin-left: auto;
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.uc-lifecycle-clear:hover {
+  color: var(--text);
 }
 
 .uc-lifecycle-step-label {
@@ -310,6 +349,92 @@ body,
   grid-template-rows: 1.4fr 1fr;
   gap: 8px;
   min-height: 0;
+}
+
+.uc-copy-btn {
+  border: 1px solid var(--grid);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0 4px;
+  margin-left: 6px;
+  line-height: 16px;
+  font-family: var(--font-ui);
+}
+
+.uc-copy-btn:hover {
+  color: var(--text);
+}
+
+/* Risk overview — 2×2 read-only sections */
+.uc-risk-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 8px;
+  padding: 4px 8px 8px;
+  min-height: 0;
+}
+
+.uc-risk-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--grid);
+}
+
+.uc-risk-section-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 6px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--grid);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.uc-risk-section-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.uc-risk-grid {
+  flex: 1;
+  min-height: 80px;
+}
+
+.uc-risk-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.uc-risk-kv dt {
+  color: var(--muted);
+}
+
+.uc-risk-kv dd {
+  margin: 0;
+  text-align: right;
+}
+
+.uc-sev-reject {
+  color: var(--down);
+  font-weight: 600;
+}
+
+.uc-sev-warn {
+  color: var(--warn);
 }
 
 .uc-panel-split {

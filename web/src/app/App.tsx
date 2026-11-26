@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiGet } from "../api/client";
 import { MenuBar } from "./MenuBar";
 import { WorkspaceNav } from "./WorkspaceNav";
 import { DockHost } from "./DockHost";
 import { StatusBar } from "./StatusBar";
 import { ContextBar } from "./ContextBar";
-import { LifecycleStrip, type LifecycleStep } from "./LifecycleStrip";
+import {
+  LifecycleStrip,
+  type LifecycleData,
+  type LifecycleStep,
+} from "./LifecycleStrip";
 import { CommandPalette } from "./CommandPalette";
 import { LandingPlaceholder } from "./LandingPlaceholder";
 import type { ModuleId } from "./moduleRegistry";
@@ -36,11 +41,15 @@ import { BatchEvalPanel } from "../modules/batchEval/BatchEvalPanel";
 import { MethodPanel } from "../modules/method/MethodPanel";
 import { DqPanel } from "../modules/dq/DqPanel";
 import { PipelinePanel } from "../modules/pipeline/PipelinePanel";
+import { RiskOverviewPanel } from "../modules/riskOverview/RiskOverviewPanel";
 
 function useRoute(): AppRoute {
-  const [route, setRoute] = useState(() => parsePath(window.location.pathname));
+  const [route, setRoute] = useState(() =>
+    parsePath(window.location.pathname, window.location.search),
+  );
   useEffect(() => {
-    const onPop = () => setRoute(parsePath(window.location.pathname));
+    const onPop = () =>
+      setRoute(parsePath(window.location.pathname, window.location.search));
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -75,14 +84,33 @@ export function App() {
   const eff = effectiveContext(ctx, pins[active]);
 
   // Sync route → state when URL changes (back/forward / deep link).
+  // The URL is the source of truth for the focused order (?order=:id).
   useEffect(() => {
     if (route.kind !== "console") return;
     setWorkspace(route.workspace);
     setActive(route.module);
     setOpen([route.module]);
     if (route.symbol) setFocusSymbol(route.symbol);
-    if (route.orderId) setFocusOrderId(route.orderId);
+    setFocusOrderId(route.orderId ?? null);
   }, [route]);
+
+  const lifecycle = useQuery({
+    queryKey: ["order-lifecycle", focusOrderId, refreshKey],
+    queryFn: () => apiGet<LifecycleData>(`/orders/${focusOrderId}/lifecycle`),
+    enabled: !!focusOrderId,
+  });
+  const orderSession = lifecycle.data?.body.data?.session_date;
+
+  // Opening an order moves the shared context to that order's session.
+  useEffect(() => {
+    if (!orderSession) return;
+    setCtx((prev) => {
+      if (prev.date === orderSession) return prev;
+      const next = { ...prev, date: orderSession };
+      saveSharedContext(next);
+      return next;
+    });
+  }, [orderSession, focusOrderId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -99,7 +127,7 @@ export function App() {
     (
       ws: WorkspaceId,
       mid: ModuleId,
-      extra?: { orderId?: string; symbol?: string },
+      extra?: { orderId?: string | null; symbol?: string },
     ) => {
       navigate(consolePath(ws, mid, extra));
     },
@@ -173,12 +201,7 @@ export function App() {
     setWorkspace(targetWs);
     setActive(id);
     setOpen([id]);
-    // Keep /app/order/:id URL only while blotter is focused on that order.
-    if (id === "blotter" && focusOrderId) {
-      pushConsole(targetWs, id, { orderId: focusOrderId });
-    } else {
-      pushConsole(targetWs, id);
-    }
+    pushConsole(targetWs, id, { orderId: focusOrderId });
   };
 
   const onWorkspace = (ws: WorkspaceId) => {
@@ -187,7 +210,7 @@ export function App() {
     setWorkspace(ws);
     setActive(mid);
     setOpen([mid]);
-    pushConsole(ws, mid);
+    pushConsole(ws, mid, { orderId: focusOrderId });
   };
 
   const onOpenSymbol = (module: "foreign" | "book", symbol: string) => {
@@ -199,25 +222,20 @@ export function App() {
     setWorkspace(ws);
     setActive(module);
     setOpen([module]);
-    pushConsole(ws, module, { symbol });
+    pushConsole(ws, module, { symbol, orderId: focusOrderId });
   };
 
   const openOrder = (orderId: string) => {
-    setFocusOrderId(orderId);
-    setWorkspace("back");
-    setActive("blotter");
-    setOpen(["blotter"]);
     pushConsole("back", "blotter", { orderId });
+  };
+
+  const clearOrder = () => {
+    pushConsole(workspace, active);
   };
 
   const onLifecycleStep = (step: LifecycleStep) => {
     const mid = (step.module || "blotter") as ModuleId;
-    const ws = DEFAULT_WORKSPACE[mid];
-    setActive(mid);
-    setOpen([mid]);
-    setWorkspace(ws);
-    if (focusOrderId) pushConsole(ws, mid, { orderId: focusOrderId });
-    else pushConsole(ws, mid);
+    pushConsole(DEFAULT_WORKSPACE[mid], mid, { orderId: focusOrderId });
   };
 
   const closeModule = (id: ModuleId) => {
@@ -276,7 +294,7 @@ export function App() {
             lang={lang}
             refreshKey={refreshKey}
             focusOrderId={focusOrderId}
-            onSelectOrder={(oid) => setFocusOrderId(oid)}
+            onSelectOrder={(oid) => pushConsole(workspace, "blotter", { orderId: oid })}
           />
         );
       case "portfolio":
@@ -294,6 +312,16 @@ export function App() {
         return <MethodPanel lang={lang} />;
       case "pipeline":
         return <PipelinePanel lang={lang} refreshKey={refreshKey} />;
+      case "riskOverview":
+        return (
+          <RiskOverviewPanel
+            lang={lang}
+            date={panelCtx.date}
+            slot={panelCtx.slot}
+            refreshKey={refreshKey}
+            onOpenSymbol={onOpenSymbol}
+          />
+        );
       default:
         return null;
     }
@@ -314,9 +342,10 @@ export function App() {
         refreshKey={refreshKey}
         date={eff.date}
         activeModule={active}
+        workspace={workspace}
+        onWorkspace={onWorkspace}
         onSelectDate={setDate}
         onOpenModule={openModule}
-        onOpenSymbol={onOpenSymbol}
         onHome={() => navigate("/")}
         onCommandPalette={() => setCmdk(true)}
       />
@@ -325,7 +354,6 @@ export function App() {
           lang={lang}
           workspace={workspace}
           active={active}
-          onWorkspace={onWorkspace}
           onOpen={openModule}
           date={eff.date}
           refreshKey={refreshKey}
@@ -341,12 +369,17 @@ export function App() {
             onTogglePin={togglePin}
             refreshKey={refreshKey}
           />
-          <LifecycleStrip
-            lang={lang}
-            orderId={focusOrderId}
-            refreshKey={refreshKey}
-            onStep={onLifecycleStep}
-          />
+          {focusOrderId ? (
+            <LifecycleStrip
+              lang={lang}
+              orderId={focusOrderId}
+              data={lifecycle.data?.body.data}
+              loading={lifecycle.isLoading}
+              activeModule={active}
+              onStep={onLifecycleStep}
+              onClear={clearOrder}
+            />
+          ) : null}
           <DockHost
             lang={lang}
             open={open}
