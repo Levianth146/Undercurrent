@@ -22,6 +22,7 @@ def _is_undercurrent_v1_route(path: Path, line: str) -> bool:
         or "/sim/orders" in line
         or "/orders/" in line  # read-only lifecycle under /v1 (B1)
         or "/portfolio/" in line
+        or line.strip() == '@router.get("/portfolios")'  # read-only sim portfolio list (B2)
         or 'prefix="/v1"' in line
         or "prefix='/v1'" in line
     )

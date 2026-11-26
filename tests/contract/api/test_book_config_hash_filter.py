@@ -5,24 +5,29 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, text
 
 from undercurrent.analytics.book_report import _load_from_db
+from undercurrent.common.settings import get_settings
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.store.repositories import replace_book_events_for_config
 
 
+def _engine():
+    return create_engine(str(get_settings().database_url))
+
+
 @pytest.mark.asyncio
-async def test_book_day_only_current_config_hash(db_engine: Engine, api_client) -> None:
+async def test_book_day_only_current_config_hash(api_client) -> None:
     """Two config_hash runs for one day → only current engine hash is listed."""
     d = date(2099, 6, 1)
     current = active_engine_config_hash()
     stale = "stale_book_cfg_hash_v2_zzzz"
     assert current != stale
+    eng = _engine()
 
     ts = datetime(2099, 6, 1, 3, 0, tzinfo=UTC)
-    with db_engine.begin() as conn:
+    with eng.begin() as conn:
         conn.execute(
             text("DELETE FROM analytics.book_event WHERE session_date = :d"),
             {"d": d},
@@ -60,7 +65,7 @@ async def test_book_day_only_current_config_hash(db_engine: Engine, api_client) 
     assert 222 in qtys
     assert 111 not in qtys
 
-    with db_engine.connect() as conn:
+    with eng.connect() as conn:
         stale_id = conn.execute(
             text(
                 "SELECT event_id FROM analytics.book_event "
@@ -81,21 +86,21 @@ async def test_book_day_only_current_config_hash(db_engine: Engine, api_client) 
     r200 = await api_client.get(f"/v1/book/events/{cur_id}")
     assert r200.status_code == 200
 
-    with db_engine.begin() as conn:
+    with eng.begin() as conn:
         conn.execute(
             text("DELETE FROM analytics.book_event WHERE session_date = :d"),
             {"d": d},
         )
 
 
-@pytest.mark.integration
-def test_book_report_load_filters_config_hash(db_engine: Engine) -> None:
+def test_book_report_load_filters_config_hash() -> None:
     """book_report._load_from_db ignores non-current config_hash rows."""
     d = date(2099, 6, 2)
     current = active_engine_config_hash()
     stale = "stale_book_cfg_hash_v3_yyyy"
     ts = datetime(2099, 6, 2, 3, 0, tzinfo=UTC)
-    with db_engine.begin() as conn:
+    eng = _engine()
+    with eng.begin() as conn:
         conn.execute(
             text("DELETE FROM analytics.book_event WHERE session_date = :d"),
             {"d": d},
@@ -127,7 +132,7 @@ def test_book_report_load_filters_config_hash(db_engine: Engine) -> None:
     qtys = {int(e["qty"]) for e in loaded["events"]}
     assert qtys == {22}
 
-    with db_engine.begin() as conn:
+    with eng.begin() as conn:
         conn.execute(
             text("DELETE FROM analytics.book_event WHERE session_date = :d"),
             {"d": d},

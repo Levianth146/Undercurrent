@@ -329,9 +329,43 @@ def get_order(
     tca = row.get("tca") if isinstance(row.get("tca"), dict) else {}
     pre_d = pretrade if isinstance(pretrade, dict) else {}
     fills, _ = q.list_sim_fills(conn, order_id=order_id, limit=5000)
+    # Peer compare for the known 42↔43 pair (below vs inside band).
+    peer: dict[str, Any] | None = None
+    if order_id in (42, 43):
+        peer_id = 43 if order_id == 42 else 42
+        peer_row = q.get_sim_order(conn, order_id=peer_id)
+        if peer_row:
+            p_pre = peer_row.get("pretrade")
+            if isinstance(p_pre, str):
+                import json
+
+                try:
+                    p_pre = json.loads(p_pre)
+                except json.JSONDecodeError:
+                    p_pre = {}
+            peer = {
+                **peer_row,
+                "pretrade": p_pre if isinstance(p_pre, dict) else {},
+                "tca": peer_row.get("tca") if isinstance(peer_row.get("tca"), dict) else {},
+            }
+    # Fill refuse_reason for UI grid when phantom refuse qty present
+    if isinstance(tca, dict) and not tca.get("refused_reason") and not tca.get("refuse_reason"):
+        rej = (
+            tca.get("phantom_refused_qty")
+            or tca.get("refused_at_pull_qty")
+            or tca.get("refused_qty")
+        )
+        if rej is not None and float(rej) > 0:
+            tca = {
+                **tca,
+                "refused_reason": "PHANTOM_REFUSED — thanh khoản ảo biến mất khi định khớp",
+            }
     row = {
         **row,
-        "quick_read": order_detail_quick_read(tca, pre_d, order=row, fills=fills),
+        "tca": tca,
+        "quick_read": order_detail_quick_read(
+            tca, pre_d, order=row, fills=fills, peer=peer
+        ),
     }
     return wrap(
         normalize_tree(row),

@@ -46,12 +46,14 @@ def create_app() -> FastAPI:
         dq,
         foreign,
         health,
+        landing,
         market,
         method_examples,
         orders_lifecycle,
         pipeline,
         portfolio,
         pretrade,
+        reference,
         risk_overview,
         sessions,
         sim_orders,
@@ -74,6 +76,8 @@ def create_app() -> FastAPI:
         batch_eval,
         method_examples,
         pipeline,
+        reference,
+        landing,
     ):
         app.include_router(mod.router, prefix="/v1", dependencies=deps)
 

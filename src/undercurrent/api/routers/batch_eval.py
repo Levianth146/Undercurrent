@@ -53,18 +53,20 @@ def _list_runs(root: Path) -> list[dict[str, Any]]:
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             payload = {}
         mtime = path.stat().st_mtime
-        out.append(
-            {
-                "run_id": path.stem,
-                "path": str(path),
-                "dates": meta["dates"],
-                "date_from": meta["dates"][0] if meta["dates"] else None,
-                "date_to": meta["dates"][-1] if meta["dates"] else None,
-                "seed": meta["seed"],
-                "n_orders": n_orders,
-                "mtime": mtime,
-            }
-        )
+        from undercurrent.api.insight.batch import human_run_label
+
+        entry = {
+            "run_id": path.stem,
+            "path": str(path),
+            "dates": meta["dates"],
+            "date_from": meta["dates"][0] if meta["dates"] else None,
+            "date_to": meta["dates"][-1] if meta["dates"] else None,
+            "seed": meta["seed"],
+            "n_orders": n_orders,
+            "mtime": mtime,
+        }
+        entry["label"] = human_run_label(entry)
+        out.append(entry)
     out.sort(key=lambda r: float(r["mtime"]), reverse=True)
     return out
 
@@ -153,11 +155,16 @@ def get_batch_eval(run_id: str) -> dict[str, Any]:
         r_pct = _wavg("mean_refused_cancel_share_pct")
         refused = (r_pct / 100.0) if r_pct is not None else None
 
-    data = {
-        "buckets": [
+    from undercurrent.api.insight.batch import batch_conclusion, bucket_label, human_run_label
+
+    named_buckets = []
+    for b in buckets:
+        raw_name = str(b.get("bucket") or b.get("name") or "")
+        named_buckets.append(
             {
-                "name": b.get("bucket") or b.get("name"),
-                "bucket": b.get("bucket") or b.get("name"),
+                "name": bucket_label(raw_name, lang="vi"),
+                "bucket": bucket_label(raw_name, lang="vi"),
+                "name_en": bucket_label(raw_name, lang="en"),
                 "n": b.get("n"),
                 "bias_bps": b.get("bias"),
                 "bias": b.get("bias"),
@@ -168,8 +175,25 @@ def get_batch_eval(run_id: str) -> dict[str, Any]:
                     else None
                 ),
             }
-            for b in buckets
-        ],
+        )
+    run_meta = {
+        "run_id": path.stem,
+        "dates": payload.get("dates"),
+        "date_from": (payload.get("dates") or [None])[0],
+        "date_to": (payload.get("dates") or [None])[-1],
+        "seed": payload.get("seed"),
+        "n_orders": payload.get("n"),
+    }
+    try:
+        bias_f = float(bias) if bias is not None else None
+    except (TypeError, ValueError):
+        bias_f = None
+    try:
+        cov_f = float(coverage) if coverage is not None else None
+    except (TypeError, ValueError):
+        cov_f = None
+    data = {
+        "buckets": named_buckets,
         "bias": bias,
         "coverage": coverage,
         "refused_share": refused,
@@ -178,6 +202,21 @@ def get_batch_eval(run_id: str) -> dict[str, Any]:
         "n": payload.get("n"),
         "path": str(path),
         "run_id": path.stem,
+        "label": human_run_label(run_meta),
+        "conclusion_vi": batch_conclusion(
+            bias=bias_f,
+            coverage=cov_f,
+            buckets=named_buckets,
+            lang="vi",
+            refused_share=float(refused) if refused is not None else None,
+        ),
+        "conclusion_en": batch_conclusion(
+            bias=bias_f,
+            coverage=cov_f,
+            buckets=named_buckets,
+            lang="en",
+            refused_share=float(refused) if refused is not None else None,
+        ),
     }
     return wrap(
         data,

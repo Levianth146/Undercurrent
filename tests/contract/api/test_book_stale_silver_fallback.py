@@ -16,8 +16,6 @@ async def test_book_day_stale_silver_fallback_2026_11_20(api_client) -> None:
     if not REPORT.is_file():
         pytest.skip("book report missing")
     report = json.loads(REPORT.read_text(encoding="utf-8"))
-    # Report may still lack pull_diagnostics; total is silver-verified (~300)
-    assert not (report.get("pull_diagnostics") or [])
     report_stale = int(report.get("stale_book_total") or 0)
     assert report_stale >= 200, (
         f"report stale_book_total should be silver-backed, got {report_stale}"

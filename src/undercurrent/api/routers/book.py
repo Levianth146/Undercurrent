@@ -91,8 +91,10 @@ def book_day(
         whole_day=whole_day,
         kinds=kind_set or None,
     )
+    from undercurrent.api.insight.direction import enrich_book_payload_explains
     from undercurrent.api.quick_read import book_quick_read
 
+    payload = enrich_book_payload_explains(dict(payload))
     events = payload.get("events") or []
     last_ts = events[-1]["ts"] if events else None
     payload["quick_read"] = book_quick_read(

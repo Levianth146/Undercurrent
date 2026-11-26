@@ -138,7 +138,7 @@ def test_book_day_pulls_and_stale() -> None:
     assert "2 lần dời giá" in out["conclusion_vi"] or "dời giá" in out["evidence_vi"]
     assert "**VIC**" in out["evidence_vi"] and "10:05" in out["evidence_vi"]
     assert "Đã lọc" in out["evidence_vi"]
-    assert "khung feed gửi lại trạng thái cũ" in out["evidence_vi"]
+    assert "khung dữ liệu gửi lại trạng thái cũ" in out["evidence_vi"]
     assert (
         "257" in out["evidence_vi"]
         or "261" in out["evidence_vi"]

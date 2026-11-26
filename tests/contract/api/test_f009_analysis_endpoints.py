@@ -60,12 +60,14 @@ async def test_pretrade_cost_surface_shape(api_client) -> None:
     r = await api_client.get("/v1/pretrade/cost-surface", params=params)
     assert r.status_code == 200, r.text
     data = r.json().get("data") or {}
-    assert data.get("axes", {}).get("rho") == [0.05, 0.10, 0.15, 0.20, 0.25, 0.30]
+    # FORMULAS §C3 UI: Y = time-of-day (impact is ρ-independent)
+    tod = data.get("axes", {}).get("tod") or []
+    assert len(tod) >= 2, f"expected ToD axis, got {data.get('axes')}"
     cells = data.get("cells") or []
     assert cells, "expected non-empty cells when cost-curve has points"
-    assert "rho" in cells[0]
+    assert "tod" in cells[0]
     assert "impact_bps_lo" in cells[0]
-    assert len({c["rho"] for c in cells}) >= 2
+    assert len({c["tod"] for c in cells}) >= 2
 
 
 @pytest.mark.asyncio

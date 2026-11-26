@@ -9,7 +9,10 @@ from undercurrent.store.db import make_engine
 
 
 def _pull_id(session_date: str, symbol: str, net_cancel: int) -> int | None:
+    from undercurrent.execution.integrity import active_engine_config_hash
+
     eng = make_engine()
+    chash = active_engine_config_hash()
     with eng.connect() as conn:
         row = conn.execute(
             text(
@@ -18,12 +21,13 @@ def _pull_id(session_date: str, symbol: str, net_cancel: int) -> int | None:
                 FROM analytics.book_event
                 WHERE session_date = CAST(:d AS date)
                   AND kind = 'PULL' AND symbol = :s
+                  AND config_hash = :h
                   AND (details->>'net_cancel')::bigint = :nc
                 ORDER BY event_id
                 LIMIT 1
                 """
             ),
-            {"d": session_date, "s": symbol, "nc": net_cancel},
+            {"d": session_date, "s": symbol, "nc": net_cancel, "h": chash},
         ).first()
     return int(row[0]) if row else None
 

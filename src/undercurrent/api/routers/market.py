@@ -402,20 +402,26 @@ def market_strip(
         if oi_row and oi_row.get("open_interest") is not None:
             oi_val = int(oi_row["open_interest"])
 
-    phase_row = conn.execute(
-        text(
-            f"""
-            SELECT phase
-            FROM mkt.quote_snapshot
-            WHERE session_date = :d
-              {extras_at}
-            ORDER BY exchange_ts DESC
-            LIMIT 1
-            """
-        ),
-        extras_params,
-    ).mappings().first()
-    session_phase = phase_row["phase"] if phase_row else None
+    # Phase follows the selected slot clock (FORMULAS §0.2), not last quote phase.
+    from undercurrent.market_rules import session_phase_at
+
+    if at_ts is not None:
+        session_phase = session_phase_at("HOSE", at_ts)
+    else:
+        phase_row = conn.execute(
+            text(
+                f"""
+                SELECT phase
+                FROM mkt.quote_snapshot
+                WHERE session_date = :d
+                  {extras_at}
+                ORDER BY exchange_ts DESC
+                LIMIT 1
+                """
+            ),
+            extras_params,
+        ).mappings().first()
+        session_phase = phase_row["phase"] if phase_row else None
 
     adv20_row = conn.execute(
         text(

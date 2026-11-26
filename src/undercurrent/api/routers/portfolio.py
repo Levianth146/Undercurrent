@@ -164,7 +164,10 @@ def portfolio_analysis(
     t2_seen: set[tuple[str, str, str, int]] = set()
 
     for d in dates:
-        snap = q.portfolio_snapshot(conn, code=code, on_date=d)
+        # When `at` is set, mark the requested day at that clock so symbol P&L
+        # uses MTM≤slot with fills≤slot (not EOD MTM + partial buys → fake +P&L).
+        snap_at = at if (at and d == date_) else None
+        snap = q.portfolio_snapshot(conn, code=code, on_date=d, at=snap_at)
         if not snap:
             continue
         nav = snap.get("nav_vnd")

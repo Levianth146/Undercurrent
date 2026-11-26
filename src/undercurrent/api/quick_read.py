@@ -10,7 +10,7 @@ Structured fields: conclusion_*, evidence_*, caveat_*; legacy vi/en = conclusion
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 # Markers for UI: ⟨n⟩ → mono; caveat returned separately (amber only there).
 _CLASS_VI = {
@@ -42,6 +42,7 @@ _WARN_VI = {
     "SELLABLE": "thiếu KL bán được",
     "DATA_QUALITY": "chất lượng dữ liệu",
     "RESTRICTED": "mã hạn chế",
+    "VISIBLE_DEPTH_UNRELIABLE": "độ sâu sổ hiển thị không đáng tin",
 }
 _WARN_EN = {
     "ADV_SHARE": "ADV share",
@@ -58,6 +59,7 @@ _WARN_EN = {
     "SELLABLE": "insufficient sellable qty",
     "DATA_QUALITY": "data quality",
     "RESTRICTED": "restricted symbol",
+    "VISIBLE_DEPTH_UNRELIABLE": "visible book depth unreliable",
 }
 
 
@@ -197,72 +199,12 @@ def foreign_quick_read(
     quality: str | None = None,
     dq_flags: list[str] | None = None,
 ) -> dict[str, str]:
-    """Top net foreign sellers/buyers + |zA| evidence vs baseline."""
-    if not ranking:
-        return _pack(
-            conclusion_vi="**Không có xếp hạng dòng ngoại tại slot này.**",
-            conclusion_en="**No foreign flow ranking at this slot.**",
-        )
+    """Top classed symbols — conclusion ⊆ evidence ⊆ table (insight layer)."""
+    from undercurrent.api.insight import foreign_insight
 
-    sellers = _top_flow_symbols(ranking, sell=True)
-    buyers = _top_flow_symbols(ranking, sell=False)
-
-    parts_vi: list[str] = []
-    parts_en: list[str] = []
-    if sellers:
-        syms_vi = ", ".join(_bold(s) for s in sellers)
-        syms_en = ", ".join(_bold(s) for s in sellers)
-        parts_vi.append(f"Khối ngoại bán ròng rõ nhất ở {syms_vi}")
-        parts_en.append(f"Foreign net selling strongest in {syms_en}")
-    if buyers:
-        syms_vi = ", ".join(_bold(s) for s in buyers)
-        syms_en = ", ".join(_bold(s) for s in buyers)
-        parts_vi.append(f"mua mạnh ở {syms_vi}")
-        parts_en.append(f"strong buying in {syms_en}")
-    if not parts_vi:
-        parts_vi.append("Không có phân hạng dòng ngoại rõ ở slot này")
-        parts_en.append("No clear foreign flow ranking at this slot")
-    elif len(parts_vi) == 2:
-        conclusion_vi = f"**{parts_vi[0]}; {parts_vi[1]}.**"
-        conclusion_en = f"**{parts_en[0]}; {parts_en[1]}.**"
-    else:
-        conclusion_vi = f"**{parts_vi[0]}.**"
-        conclusion_en = f"**{parts_en[0]}.**"
-
-    by_abs = sorted(
-        ranking,
-        key=lambda r: abs(float(r.get("abs_z") or r.get("z_a") or 0)),
-        reverse=True,
-    )
-    top = by_abs[0]
-    sym = str(top.get("symbol") or "—")
-    cls = str(top.get("class") or "—")
-    cls_vi, cls_en = _class_label(cls)
-    z = abs(float(top.get("abs_z") or top.get("z_a") or 0))
-    s_pos = float(top.get("s_pos") or 0)
-    s_neg = float(top.get("s_neg") or 0)
-    warmup = bool(top.get("warmup"))
-    cav = _caveat(quality, dq_flags or top.get("quality_flags"), warmup)
-    pos_vi, pos_en = _s_leg("pos", s_pos)
-    neg_vi, neg_en = _s_leg("neg", s_neg)
-    n_alerts = sum(1 for r in ranking if r.get("open_alerts"))
-
-    evidence_vi = (
-        f"{_bold(sym)} |zA| {_mono(_f(z))} ({cls_vi}; {pos_vi}, {neg_vi}). "
-        f"Có {_mono(str(n_alerts))} mã đang mở cảnh báo trong xếp hạng."
-    )
-    evidence_en = (
-        f"{_bold(sym)} |zA| {_mono(_f(z))} ({cls_en}; {pos_en}, {neg_en}). "
-        f"{_mono(str(n_alerts))} symbols carry open alerts in the ranking."
-    )
-
-    return _pack(
-        conclusion_vi=conclusion_vi,
-        conclusion_en=conclusion_en,
-        evidence_vi=evidence_vi,
-        evidence_en=evidence_en,
-        caveat_vi=cav["vi"],
-        caveat_en=cav["en"],
+    return cast(
+        dict[str, str],
+        dict(foreign_insight(ranking, quality=quality, dq_flags=dq_flags)),
     )
 
 
@@ -357,13 +299,21 @@ def _pull_phrase(e: Mapping[str, Any]) -> tuple[str, str]:
             px_s = _i(int(float(new_px))) if new_px is not None else "—"
         except (TypeError, ValueError):
             px_s = "—"
+        side = str(e.get("side") or det.get("side") or "").upper()
+        # ASK moving down / BID moving up = constructive reprice
+        if side == "ASK":
+            verb_vi, verb_en = "dời xuống", "moved down to"
+        elif side == "BID":
+            verb_vi, verb_en = "dời lên", "moved up to"
+        else:
+            verb_vi, verb_en = "dời giá", "repriced to"
         vi = (
-            f"{_bold(sym)} {_mono(hhmm)} dời giá tích cực {_mono(_i(moved))} cp"
-            f" → {_mono(px_s)}"
+            f"{_bold(sym)} {_mono(hhmm)} {verb_vi} {_mono(px_s)}"
+            f" ({_mono(_i(moved))} cp)"
         )
         en = (
-            f"{_bold(sym)} {_mono(hhmm)} reprice {_mono(_i(moved))} sh"
-            f" → {_mono(px_s)}"
+            f"{_bold(sym)} {_mono(hhmm)} {verb_en} {_mono(px_s)}"
+            f" ({_mono(_i(moved))} sh)"
         )
         return vi, en
     qty = _pull_qty(e)
@@ -387,89 +337,41 @@ def _pull_side_phrase(day_pulls: list[Mapping[str, Any]]) -> tuple[str, str]:
     return "", ""
 
 
+def _group_pulls_by_minute(
+    pulls: list[Mapping[str, Any]],
+) -> list[tuple[str, str, int, float]]:
+    """Group PULL events by (symbol, HH:MM) → (sym, hhmm, count, sum_vnd)."""
+    from collections import defaultdict
+
+    buckets: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    for e in pulls:
+        sym = str(e.get("symbol") or "—")
+        hhmm = _clock_hhmm(e.get("ts"))
+        buckets[(sym, hhmm)].append(e)
+    out: list[tuple[str, str, int, float]] = []
+    for (sym, hhmm), items in buckets.items():
+        out.append((sym, hhmm, len(items), sum(_vnd(x) for x in items)))
+    out.sort(key=lambda t: t[3], reverse=True)
+    return out
+
+
 def book_quick_read(
     payload: Mapping[str, Any],
     *,
     quality: str | None = None,
     dq_flags: list[str] | None = None,
 ) -> dict[str, str]:
-    """Day summary conclusion + pull evidence; STALE only in caveat."""
-    events = list(payload.get("events") or [])
-    slot_pulls = [e for e in events if str(e.get("kind") or "").upper() == "PULL"]
-    day_pulls = list(payload.get("day_pulls") or [])
-    if not day_pulls and payload.get("whole_day"):
-        day_pulls = slot_pulls
-    day_n = int(payload.get("day_pull_count") or len(day_pulls) or 0)
-    if day_n == 0 and day_pulls:
-        day_n = len(day_pulls)
+    """Day summary via insight layer — no ⟨⟩ glyphs; LIQUIDITY_TRAP lead."""
+    from undercurrent.api.insight import book_insight
 
-    stale_n = int(payload.get("STALE_BOOK_totals") or 0)
-    stale_syms = payload.get("STALE_BOOK_symbols")
-    universe_n = int(payload.get("universe_n") or 0) or 30
-    if stale_syms is not None:
-        try:
-            stale_pct = 100.0 * float(stale_syms) / max(universe_n, 1)
-        except (TypeError, ValueError):
-            stale_pct = 0.0
-    else:
-        ranking = list(payload.get("ranking") or [])
-        n_sym = max(len(ranking), 1)
-        stale_pct = 100.0 * stale_n / n_sym if ranking else 0.0
-
-    at = str(payload.get("at") or "")
-    cav = _caveat(quality, dq_flags, False)
-
-    if day_n <= 0 and not day_pulls:
-        conclusion_vi = "**Không có rút lệnh lớn trong phiên.**"
-        conclusion_en = "**No large order pulls this session.**"
-    else:
-        side_vi, side_en = _pull_side_phrase(day_pulls)
-        if side_vi:
-            conclusion_vi = f"**{_mono(str(day_n))} lần rút lệnh lớn trong phiên, {side_vi}.**"
-            conclusion_en = f"**{_mono(str(day_n))} large order pulls this session, {side_en}.**"
-        else:
-            conclusion_vi = f"**{_mono(str(day_n))} lần rút lệnh lớn trong phiên.**"
-            conclusion_en = f"**{_mono(str(day_n))} large order pulls this session.**"
-
-    ev_parts_vi: list[str] = []
-    ev_parts_en: list[str] = []
-    if day_pulls:
-        ranked = sorted(day_pulls, key=_vnd, reverse=True)[:3]
-        for e in ranked:
-            a, b = _pull_phrase(e)
-            ev_parts_vi.append(a)
-            ev_parts_en.append(b)
-    ev_parts_vi.append(
-        f"STALE_BOOK {_mono(_i(stale_n))} ({_mono(_f(stale_pct, 1))}% mã trong universe)."
-    )
-    ev_parts_en.append(
-        f"STALE_BOOK {_mono(_i(stale_n))} ({_mono(_f(stale_pct, 1))}% of universe symbols)."
-    )
-
-    if not payload.get("whole_day"):
-        if not slot_pulls:
-            ev_parts_vi.append(f"Slot {_mono(at or '—')}: không có PULL trong cửa sổ.")
-            ev_parts_en.append(f"Slot {_mono(at or '—')}: no PULL in window.")
-        else:
-            top = max(slot_pulls, key=_vnd)
-            a, b = _pull_phrase(top)
-            ev_parts_vi.append(
-                f"Slot {_mono(at or '—')}: {_mono(str(len(slot_pulls)))} PULL, lớn nhất {a}."
-            )
-            ev_parts_en.append(
-                f"Slot {_mono(at or '—')}: {_mono(str(len(slot_pulls)))} PULL, largest {b}."
-            )
-
-    evidence_vi = " ".join(ev_parts_vi)
-    evidence_en = " ".join(ev_parts_en)
-
-    return _pack(
-        conclusion_vi=conclusion_vi,
-        conclusion_en=conclusion_en,
-        evidence_vi=evidence_vi,
-        evidence_en=evidence_en,
-        caveat_vi=cav["vi"],
-        caveat_en=cav["en"],
+    day_all = list(payload.get("day_pulls") or [])
+    if not day_all and payload.get("whole_day"):
+        day_all = list(payload.get("events") or [])
+    payload = dict(payload)
+    payload["day_pulls"] = day_all
+    return cast(
+        dict[str, str],
+        dict(book_insight(payload, quality=quality, dq_flags=dq_flags)),
     )
 
 
@@ -482,6 +384,22 @@ def _humanize_warn(code: str) -> tuple[str, str]:
     return vi, en
 
 
+def _fmt_measured_list(v: Any) -> tuple[str, str]:
+    """Humanize list/array measured values (e.g. VISIBLE_DEPTH_UNRELIABLE flags)."""
+    if not isinstance(v, (list, tuple)):
+        return "", ""
+    parts_vi: list[str] = []
+    parts_en: list[str] = []
+    for item in v:
+        s = str(item).strip()
+        if not s:
+            continue
+        a, b = _humanize_warn(s)
+        parts_vi.append(a)
+        parts_en.append(b)
+    return "; ".join(parts_vi), "; ".join(parts_en)
+
+
 def _check_phrase(check: Mapping[str, Any]) -> tuple[str, str]:
     """Translated check name with measured vs threshold — never raw codes alone."""
     name = str(check.get("name") or check.get("code") or check.get("id") or "")
@@ -489,9 +407,34 @@ def _check_phrase(check: Mapping[str, Any]) -> tuple[str, str]:
     measured = check.get("measured")
     threshold = check.get("threshold")
 
+    # DATA_QUALITY with flag list → full human sentence
+    if name.upper() == "DATA_QUALITY" and isinstance(measured, (list, tuple)):
+        m_vi, m_en = _fmt_measured_list(measured)
+        thr = str(threshold or "").strip().lower()
+        if thr in {"none allowed", "none_allowed", ""}:
+            if m_vi:
+                return (
+                    f"Chất lượng dữ liệu: {m_vi} (không được phép).",
+                    f"Data quality: {m_en} (none allowed).",
+                )
+        t_vi = (
+            "không cho phép"
+            if thr in {"none allowed", "none_allowed"}
+            else str(threshold)
+        )
+        t_en = str(threshold) if threshold is not None else "—"
+        if m_vi:
+            return (
+                f"Chất lượng dữ liệu: {m_vi} — ngưỡng {t_vi}.",
+                f"Data quality: {m_en} — threshold {t_en}.",
+            )
+
     def _fmt(v: Any, *, vi: bool) -> str:
         if v is None:
             return ""
+        if isinstance(v, (list, tuple)):
+            a, b = _fmt_measured_list(v)
+            return a if vi else b
         if isinstance(v, Mapping):
             # warn/reject pair — prefer warn for display
             w = v.get("warn")
@@ -510,6 +453,12 @@ def _check_phrase(check: Mapping[str, Any]) -> tuple[str, str]:
                 except (TypeError, ValueError):
                     pass
             return str(w if w is not None else r)
+        if isinstance(v, str):
+            s = v.strip()
+            if s.lower() in {"none allowed", "none_allowed"}:
+                return "không cho phép" if vi else "none allowed"
+            a, b = _humanize_warn(s)
+            return a if vi else b
         try:
             f = float(v)
         except (TypeError, ValueError):
@@ -532,64 +481,10 @@ def _check_phrase(check: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def pretrade_quick_read(result: Mapping[str, Any]) -> dict[str, str]:
-    """Visible book share, minutes, warnings."""
-    pct = result.get("pct_vis")
-    try:
-        pct_disp = (
-            _f(float(pct) * 100, 1, vi=True)
-            if pct is not None and float(pct) <= 1
-            else _f(pct, 1, vi=True)
-        )
-        pct_disp_en = (
-            f"{float(pct) * 100:.1f}" if pct is not None and float(pct) <= 1 else _f(pct, 1)
-        )
-    except (TypeError, ValueError):
-        pct_disp = pct_disp_en = "—"
-    minutes = result.get("minutes")
-    days = result.get("days")
-    overall = str(result.get("overall") or "—")
-    checks = result.get("checks") or []
-    warn_checks = [
-        c
-        for c in checks
-        if isinstance(c, Mapping)
-        and str(c.get("severity") or c.get("status") or "").upper() in {"WARN", "REJECT"}
-    ]
+    """Gate-led conclusion via insight layer (FORMULAS §C)."""
+    from undercurrent.api.insight import pretrade_insight
 
-    conclusion_vi = (
-        f"**Lệnh chiếm {pct_disp}% sổ hiển thị; cổng tổng thể {overall}.**"
-    )
-    conclusion_en = (
-        f"**Order is {pct_disp_en}% of visible book; overall gate {overall}.**"
-    )
-
-    time_vi = (
-        f"~{_mono(_f(minutes, 0))} phút"
-        if minutes is not None
-        else (f"~{_mono(_f(days, 1))} ngày" if days is not None else "—")
-    )
-    time_en = (
-        f"~{_mono(_f(minutes, 0))} min"
-        if minutes is not None
-        else (f"~{_mono(_f(days, 1))} days" if days is not None else "—")
-    )
-    evidence_vi = f"Phần còn lại dự kiến khớp trong {time_vi}."
-    evidence_en = f"Remainder expected to fill in {time_en}."
-
-    cav_vi = cav_en = ""
-    if warn_checks:
-        phrases = [_check_phrase(c) for c in warn_checks]
-        cav_vi = "; ".join(p[0] for p in phrases) + "."
-        cav_en = "; ".join(p[1] for p in phrases) + "."
-
-    return _pack(
-        conclusion_vi=conclusion_vi,
-        conclusion_en=conclusion_en,
-        evidence_vi=evidence_vi,
-        evidence_en=evidence_en,
-        caveat_vi=cav_vi,
-        caveat_en=cav_en,
-    )
+    return cast(dict[str, str], dict(pretrade_insight(result)))
 
 
 def order_detail_quick_read(
@@ -598,119 +493,42 @@ def order_detail_quick_read(
     *,
     order: Mapping[str, Any] | None = None,
     fills: Sequence[Mapping[str, Any]] | None = None,
+    peer: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
-    """Realized IS vs forecast band + fill evidence + open-loop note."""
-    tca = dict(tca or {})
-    pretrade = pretrade or {}
-    order = order or {}
-    fills_list: list[Mapping[str, Any]] = list(fills or [])
+    """Realized IS vs band + refused liquidity via insight layer."""
+    from undercurrent.api.insight import order_detail_insight
 
-    # Enrich TCA from order / fills when fields missing
-    if tca.get("target_qty") is None and order.get("qty") is not None:
-        tca["target_qty"] = order.get("qty")
-    if tca.get("filled_qty") is None and order.get("filled_qty") is not None:
-        tca["filled_qty"] = order.get("filled_qty")
-    if tca.get("rejected_qty") is None:
+    tca_d = dict(tca or {})
+    order_d = dict(order or {})
+    fills_list: list[Mapping[str, Any]] = list(fills or [])
+    if tca_d.get("target_qty") is None and order_d.get("qty") is not None:
+        tca_d["target_qty"] = order_d.get("qty")
+    if tca_d.get("filled_qty") is None and order_d.get("filled_qty") is not None:
+        tca_d["filled_qty"] = order_d.get("filled_qty")
+    if tca_d.get("rejected_qty") is None:
         rej = (
-            tca.get("phantom_refused_qty")
-            or tca.get("refused_at_pull_qty")
-            or tca.get("refused_qty")
+            tca_d.get("phantom_refused_qty")
+            or tca_d.get("refused_at_pull_qty")
+            or tca_d.get("refused_qty")
         )
         if rej is not None:
-            tca["rejected_qty"] = rej
-    if tca.get("fee_vnd") is None and fills_list:
+            tca_d["rejected_qty"] = rej
+    if tca_d.get("fee_vnd") is None and fills_list:
         try:
-            tca["fee_vnd"] = sum(float(f.get("fee_vnd") or 0) for f in fills_list)
+            tca_d["fee_vnd"] = sum(float(f.get("fee_vnd") or 0) for f in fills_list)
         except (TypeError, ValueError):
             pass
-    if tca.get("duration_min") is None and len(fills_list) >= 2:
-        try:
-            from datetime import datetime
-
-            ts = sorted(
-                datetime.fromisoformat(str(f["ts"]).replace("Z", "+00:00"))
-                for f in fills_list
-                if f.get("ts")
+    return cast(
+        dict[str, str],
+        dict(
+            order_detail_insight(
+                tca_d,
+                pretrade,
+                order=order_d,
+                fills=fills_list,
+                peer=peer,
             )
-            if len(ts) >= 2:
-                tca["duration_min"] = (ts[-1] - ts[0]).total_seconds() / 60.0
-        except (TypeError, ValueError):
-            pass
-    if tca.get("rejected_pct") is None and tca.get("rejected_qty") is not None:
-        filled = float(tca.get("filled_qty") or 0)
-        rej = float(tca["rejected_qty"])
-        denom = filled + rej
-        if denom > 0:
-            tca["rejected_pct"] = 100.0 * rej / denom
-
-    is_bps = tca.get("IS_bps") if tca.get("IS_bps") is not None else tca.get("is_bps")
-    band = pretrade.get("impact_bps") or tca.get("forecast_impact_bps")
-    lo = hi = None
-    if isinstance(band, (list, tuple)) and len(band) >= 2:
-        try:
-            lo, hi = float(band[0]), float(band[1])
-        except (TypeError, ValueError):
-            lo = hi = None
-    if lo == 0 and hi == 0:
-        lo = hi = None
-
-    note_vi = (
-        "mô phỏng open-loop không có tác động vĩnh viễn nên kết quả thường lạc quan."
-    )
-    note_en = (
-        "open-loop simulation has no permanent impact so results are usually optimistic."
-    )
-    has_note = bool(tca.get("open_loop_bias_note"))
-    cav_vi = cav_en = ""
-
-    if is_bps is None:
-        conclusion_vi = "**Chưa có TCA thực hiện.**"
-        conclusion_en = "**No realized TCA yet.**"
-        evidence_vi = evidence_en = ""
-    elif lo is None or hi is None:
-        conclusion_vi = (
-            f"**Chi phí thực hiện {_bold(_f(is_bps, vi=True))} bps — "
-            "chưa gắn dải forecast pretrade.**"
-        )
-        conclusion_en = (
-            f"**Realized cost {_bold(_f(is_bps))} bps — no attached pretrade forecast band.**"
-        )
-        evidence_vi, evidence_en = _order_fill_evidence(tca)
-    else:
-        val = float(is_bps)
-        band_vi = f"{_f(lo, vi=True)}–{_f(hi, vi=True)}"
-        band_en = f"{_f(lo)}–{_f(hi)}"
-        if lo <= val <= hi:
-            rel_vi, rel_en = "trong", "inside"
-        elif val < lo:
-            rel_vi, rel_en = "thấp hơn", "below"
-        else:
-            rel_vi, rel_en = "cao hơn", "above"
-        conclusion_vi = (
-            f"**Chi phí thực hiện {_bold(_f(is_bps, vi=True))} bps — "
-            f"{rel_vi} dải dự báo {_bold(band_vi)} bps.**"
-        )
-        conclusion_en = (
-            f"**Realized cost {_bold(_f(is_bps))} bps — "
-            f"{rel_en} forecast band {_bold(band_en)} bps.**"
-        )
-        if rel_vi != "trong":
-            cav_vi = f"IS {rel_vi} dải dự báo."
-            cav_en = f"IS {rel_en} forecast band."
-        evidence_vi, evidence_en = _order_fill_evidence(tca)
-
-    if has_note:
-        # Prefer open-loop caveat; drop the short outside-band line when note present
-        cav_vi = note_vi
-        cav_en = note_en
-
-    return _pack(
-        conclusion_vi=conclusion_vi,
-        conclusion_en=conclusion_en,
-        evidence_vi=evidence_vi,
-        evidence_en=evidence_en,
-        caveat_vi=cav_vi,
-        caveat_en=cav_en,
+        ),
     )
 
 
