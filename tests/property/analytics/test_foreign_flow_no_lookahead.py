@@ -14,7 +14,7 @@ from undercurrent.analytics.foreign_flow import (
 
 def _run(n_bars: int) -> tuple[list[float], list[str]]:
     st = CusumSessionState()
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=3)
     t0 = datetime(2026, 11, 16, 3, 0, tzinfo=UTC)
     spos: list[float] = []
     actions: list[str] = []

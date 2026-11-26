@@ -44,7 +44,7 @@ T0 = datetime(2026, 11, 16, 3, 0, tzinfo=UTC)
 
 
 def test_edge_enter_and_no_repeat() -> None:
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=1)
     e1 = life.on_bar_class(
         cls=STEALTH_ACCUMULATION, ts=T0, explanation=_exp(), severity="WARN"
     )
@@ -61,27 +61,35 @@ def test_edge_enter_and_no_repeat() -> None:
 
 
 def test_end_and_reopen_within_cooldown() -> None:
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=1)
     life.on_bar_class(cls=STEALTH_ACCUMULATION, ts=T0, explanation=_exp(), severity="WARN")
     end = life.on_bar_class(
         cls=None, ts=T0 + timedelta(minutes=2), explanation=_exp(), severity="WARN"
     )
     assert end and end[0].action == "end"
     assert end[0].alert.ended_at is not None
+    gap_as_of = T0 + timedelta(minutes=2, seconds=30)
+    # Closed gap must not look open (same row, ended_at set)
+    a = life.export()[0]
+    assert a.ended_at is not None and a.ended_at <= gap_as_of
+    reopen_ts = T0 + timedelta(minutes=3)
     reopen = life.on_bar_class(
         cls=STEALTH_ACCUMULATION,
-        ts=T0 + timedelta(minutes=3),
+        ts=reopen_ts,
         explanation=_exp(),
         severity="WARN",
     )
     assert reopen and reopen[0].action == "reopen"
     assert reopen[0].alert.ended_at is None
+    # Reopen moves ts so gap as-of no longer matches open-window query
+    assert reopen[0].alert.ts == reopen_ts
+    assert not (a.ts <= gap_as_of and (a.ended_at is None or a.ended_at > gap_as_of))
     # still one object
     assert len(life.export()) == 1
 
 
 def test_escalation_parent() -> None:
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=1)
     life.on_bar_class(cls=STEALTH_ACCUMULATION, ts=T0, explanation=_exp(), severity="WARN")
     ev = life.on_bar_class(
         cls=AGGRESSIVE_ACCUMULATION,
@@ -97,14 +105,14 @@ def test_escalation_parent() -> None:
 
 
 def test_spike_suppressed_when_class_open() -> None:
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=1)
     life.on_bar_class(cls=STEALTH_ACCUMULATION, ts=T0, explanation=_exp(), severity="WARN")
     sp = life.on_spike(ts=T0 + timedelta(minutes=1), dnfv=1e9, explanation=_exp())
     assert sp == []
 
 
 def test_spike_point_alert() -> None:
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=1)
     sp = life.on_spike(ts=T0, dnfv=-1e6, explanation=_exp())
     assert len(sp) == 1
     assert sp[0].alert.alert_type == FLOW_SPIKE
@@ -137,7 +145,7 @@ def test_severity_warmup_cap() -> None:
 
 
 def test_block_insufficient() -> None:
-    life = AlertLifecycle(cooldown_min=10)
+    life = AlertLifecycle(cooldown_min=10, min_hold_bars=1)
     life.on_bar_class(cls=STEALTH_ACCUMULATION, ts=T0, explanation=_exp(), severity="WARN")
     ev = life.on_bar_class(
         cls=STEALTH_ACCUMULATION,
