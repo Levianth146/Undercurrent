@@ -1,4 +1,9 @@
-"""REPLAY recompute: FILLED order gets new TCA without reset/resubmit; hash stable."""
+"""REPLAY of a FILLED order: legacy result rewritten once, then immutable.
+
+Identical re-runs write nothing (fill ids + TCA byte-identical); a different result under
+the same MODULE_LOGIC["sim"] raises SimResultDrift and leaves the DB untouched; only a
+sim logic bump may rewrite (2026-11-26, order 42 TCA silently rewritten).
+"""
 
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ from undercurrent.execution.replay_semantics import (
     prepare_sim_orders_for_engine,
     replace_sim_fills_for_config,
 )
+from undercurrent.execution.sim_immutability import SimResultDrift, result_key
 from undercurrent.execution.simulator import FillSlice, SimOrderState
 from undercurrent.execution.tca import build_tca, tca_to_dict
 from undercurrent.store import repositories as repos
@@ -79,7 +85,7 @@ def _seed_filled_order(conn: object, *, pid: int) -> int:
 
 
 @pytest.mark.usefixtures("test_database")
-def test_replay_recomputes_filled_order_tca_idempotent(
+def test_replay_filled_order_result_is_immutable(
     db_engine: Engine, test_database: str
 ) -> None:
     assert database_name(test_database).startswith("undercurrent_test")
@@ -106,7 +112,32 @@ def test_replay_recomputes_filled_order_tca_idempotent(
     decision = datetime(2026, 11, 16, 13, 4, 3, 386000, tzinfo=HCM)
     mid = Decimal("248000")
 
-    def _run_once(*, fill_px: Decimal) -> str:
+    def _key(sim_logic: str = "sim-execution-v2") -> dict[str, str]:
+        return result_key(
+            sim_logic=sim_logic,
+            config_hash=CFG_A,
+            pretrade_result_hash="",
+            bronze_neo_fp="sha256:fixture",
+        )
+
+    def _db_state() -> tuple[str, list[int]]:
+        with db_engine.connect() as conn:
+            raw = conn.execute(
+                text("SELECT tca::text FROM exec.sim_order WHERE order_id = :o"), {"o": oid}
+            ).scalar()
+            ids = [
+                int(r[0])
+                for r in conn.execute(
+                    text(
+                        "SELECT fill_id FROM exec.sim_fill WHERE order_id = :o "
+                        "AND config_hash = :h ORDER BY fill_id"
+                    ),
+                    {"o": oid, "h": CFG_A},
+                )
+            ]
+        return str(raw), ids
+
+    def _run_once(*, fill_px: Decimal, key: dict[str, str] | None = None) -> str:
         with db_engine.begin() as conn:
             states = prepare_sim_orders_for_engine(
                 conn,
@@ -169,30 +200,38 @@ def test_replay_recomputes_filled_order_tca_idempotent(
         sim.tca_by_order[oid] = tca_to_dict(tca)
 
         with db_engine.begin() as conn:
-            persist_sim_results(conn, sim, config_hash_s=CFG_A)
+            persist_sim_results(conn, sim, config_hash_s=CFG_A, result_key=key or _key())
 
         with db_engine.connect() as conn:
             row = repos.load_sim_order(conn, oid)
             assert row is not None
             tca_db = row["tca"] if isinstance(row["tca"], dict) else json.loads(row["tca"])
-            fills = [
-                f
-                for f in repos.load_sim_fills(conn, oid)
-                if str(f.get("config_hash") or "") == CFG_A
-            ]
+            fills = list(repos.load_sim_fills(conn, oid, config_hash=CFG_A))
             assert len(fills) == 1
             assert Decimal(str(fills[0]["px"])) == fill_px
             assert tca_db.get("tca_hash") != "old_stale_hash_before_recompute"
             return str(tca_db["tca_hash"])
 
-    # After "code change" (different fill price) TCA updates without resubmit
+    # Legacy stored result (no meta) → rewritten once, stamped with the result key
     h1 = _run_once(fill_px=Decimal("248200"))
     assert h1 != "old_stale_hash_before_recompute"
+    tca1, ids1 = _db_state()
+    assert '"meta"' in tca1 and "sim-execution-v2" in tca1
 
-    # Two identical recomputes → identical tca_hash
-    h2 = _run_once(fill_px=Decimal("248200"))
-    h3 = _run_once(fill_px=Decimal("248200"))
-    assert h2 == h3 == h1
+    # Identical re-runs → nothing rewritten (fill ids and TCA byte-identical)
+    assert _run_once(fill_px=Decimal("248200")) == h1
+    assert _run_once(fill_px=Decimal("248200")) == h1
+    assert _db_state() == (tca1, ids1)
+
+    # Different result under the same sim logic → SimResultDrift, DB untouched
+    with pytest.raises(SimResultDrift):
+        _run_once(fill_px=Decimal("248300"))
+    assert _db_state() == (tca1, ids1)
+
+    # Only a sim logic bump may rewrite
+    h4 = _run_once(fill_px=Decimal("248300"), key=_key("sim-execution-v99-test"))
+    assert h4 != h1
+    assert _db_state()[1] != ids1
 
     # Different config_hash keeps a separate fill partition (like bars)
     with db_engine.begin() as conn:

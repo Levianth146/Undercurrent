@@ -35,4 +35,5 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | analytics.book_event | run_id | — | — | — | Engine run id |
 | analytics.book_event | details | JSON | — | — | dt, qty_vnd, distances, tau_*, bronze_refs |
 | exec.sim_fill | config_hash | — | — | — | F007 REPLAY replace partition with order_id (like bars) |
+| exec.sim_order | tca.meta | JSON | — | — | Result key {sim_logic, config_hash, pretrade_result_hash, bronze_neo_fp}; outside hashed TCA payload; finished results immutable unless sim_logic bumped (SIM_RESULT_DRIFT) |
 

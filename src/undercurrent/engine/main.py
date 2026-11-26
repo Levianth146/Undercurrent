@@ -23,7 +23,13 @@ from undercurrent.common.settings import get_settings
 from undercurrent.engine.book_integrity_module import BookIntegrityModule
 from undercurrent.engine.foreign_flow_module import ForeignFlowModule
 from undercurrent.engine.futures_context import build_futures_context
-from undercurrent.engine.run_id import bars_hash, config_hash, git_sha, make_run_id
+from undercurrent.engine.run_id import (
+    HASH_SCHEME,
+    bars_hash,
+    config_hash,
+    git_sha,
+    make_run_id,
+)
 from undercurrent.engine.sim_execution_module import SimExecutionModule
 from undercurrent.engine.state import live_running_for_date, upsert_engine_state
 from undercurrent.execution.pretrade import load_fees, load_limits
@@ -62,13 +68,12 @@ def _load_sim_orders_for_mode(
     """Load sim orders for engine mode (REPLAY recompute vs LIVE WORKING-only).
 
     REPLAY: reset every non-research order with decision_ts on ``session_date``
-    (WORKING/FILLED/PARTIAL_EOD — not CANCELLED), clear prior fills for
-    ``config_hash_s``, re-simulate.
+    (WORKING/FILLED/PARTIAL_EOD — not CANCELLED) in memory and re-simulate; stored
+    results are only replaced at persist when allowed (``sim_immutability``).
     Overnight WORKING continues only with explicit GTC in pretrade; day orders
     never carry. LIVE: WORKING non-research only. No-op if DB unavailable.
     """
     from undercurrent.execution.replay_semantics import (
-        clear_order_results_for_replay,
         prepare_sim_orders_for_engine,
         reset_order_state_for_replay,
         session_date_of_order,
@@ -88,23 +93,9 @@ def _load_sim_orders_for_mode(
                 default_rho=default_rho,
             )
             day_ids = {s.order_id for s in states}
-            if mode == "REPLAY" and states:
-                clear_order_results_for_replay(
-                    conn,
-                    order_ids=[s.order_id for s in states],
-                    config_hash=config_hash_s,
-                )
-                for s in states:
-                    repos.update_sim_order(
-                        conn,
-                        s.order_id,
-                        {
-                            "status": "WORKING",
-                            "tca": None,
-                            "reserve_cash_vnd": s.reserve_cash_vnd,
-                            "reserve_qty": s.reserve_qty,
-                        },
-                    )
+            # REPLAY resets day orders in memory only (reset_order_state_for_replay).
+            # Stored fills/status/TCA stay in the DB until persist_sim_results decides
+            # (immutable unless MODULE_LOGIC["sim"] is bumped — sim_immutability).
             # Overnight WORKING: GTC only (day orders never carry — order 42).
             if mode == "REPLAY":
                 from undercurrent.execution.replay_semantics import should_carry_overnight
@@ -281,14 +272,29 @@ def persist_sim_results(
     sim_mod: SimExecutionModule,
     *,
     config_hash_s: str = "",
+    result_key: dict[str, str] | None = None,
 ) -> None:
     """Write sim fills / order status+TCA / portfolio snapshots (one txn).
 
-    Fills are replaced per (order_id, config_hash) like analytics.bar — never
-    appended on re-REPLAY.
+    Finished results are immutable per result key (``execution/sim_immutability``):
+    identical → order skipped; different under the same MODULE_LOGIC["sim"] →
+    ``SimResultDrift`` raised before any write; bumped logic / legacy / new config
+    partition → fills replaced per (order_id, config_hash) and TCA stamped with ``meta``.
     """
+    from undercurrent.common.versions import MODULE_LOGIC_VERSION
+    from undercurrent.execution import sim_immutability as imm
     from undercurrent.execution.replay_semantics import replace_sim_fills_for_config
     from undercurrent.store import repositories as repos
+
+    base_key = dict(
+        result_key
+        or imm.result_key(
+            sim_logic=MODULE_LOGIC_VERSION["sim"],
+            config_hash=config_hash_s,
+            pretrade_result_hash="",
+            bronze_neo_fp="",
+        )
+    )
 
     fills_by_oid: dict[int, list[dict[str, Any]]] = {}
     for oid, sl in sim_mod.fills_log:
@@ -302,14 +308,42 @@ def persist_sim_results(
                 "config_hash": config_hash_s,
             }
         )
-    for oid in sim_mod.orders:
+    to_write: dict[int, dict[str, str]] = {}
+    drift: list[dict[str, Any]] = []
+    for oid, order in sim_mod.orders.items():
+        stored, pre_hash = imm.load_stored_result(conn, order_id=oid, config_hash=config_hash_s)
+        key = dict(base_key, pretrade_result_hash=pre_hash)
+        tca_new = sim_mod.tca_by_order.get(oid)
+        new = imm.SimResultView(
+            status=str(order.status),
+            tca_hash=str(tca_new["tca_hash"]) if tca_new and tca_new.get("tca_hash") else None,
+            fills=imm.canon_fills(fills_by_oid.get(oid, [])),
+        )
+        decision, reason = imm.decide(stored, new, key)
+        if decision == "WRITE":
+            to_write[oid] = key
+        elif decision == "DRIFT":
+            drift.append(
+                {
+                    "order_id": oid,
+                    "symbol": order.symbol,
+                    "reason": reason,
+                    "stored_tca_hash": stored.tca_hash if stored else None,
+                    "new_tca_hash": new.tca_hash,
+                    "stored_meta": dict(stored.meta or {}) if stored else None,
+                    "key": key,
+                }
+            )
+    if drift:
+        raise imm.SimResultDrift(drift)
+    for oid, key in to_write.items():
+        order = sim_mod.orders[oid]
         replace_sim_fills_for_config(
             conn,
             order_id=oid,
             config_hash=config_hash_s,
             fills=fills_by_oid.get(oid, []),
         )
-    for oid, order in sim_mod.orders.items():
         fields: dict[str, Any] = {
             "status": order.status,
             "reserve_cash_vnd": order.reserve_cash_vnd,
@@ -317,7 +351,8 @@ def persist_sim_results(
         }
         tca = sim_mod.tca_by_order.get(oid)
         if tca is not None:
-            fields["tca"] = json.dumps(tca)
+            # meta sits outside the hashed payload: tca_hash is unaffected.
+            fields["tca"] = json.dumps({**tca, "meta": key}, default=str)
         repos.update_sim_order(conn, oid, fields)
     for snap in sim_mod.snapshots:
         # Guard: BIGINT portfolio_id only
@@ -371,6 +406,16 @@ def _bronze_neo_fp(bronze_root: Path, session_date: str) -> str:
     import hashlib
 
     return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def _need_stream(*, build_bars: bool, want_a: bool, want_b: bool, want_sim: bool) -> bool:
+    """Whether the NEO stream must be read.
+
+    Module A needs foreign-room as-of values (FORMULAS §A room_tight) that only the
+    stream provides, so an A-only run over reused bars still streams (B/sim stay
+    gated by their own flags inside ``on_accepted``).
+    """
+    return build_bars or want_a or want_b or want_sim
 
 
 def _dicts_to_bar_rows(rows: list[dict[str, Any]]) -> list[BarRow]:
@@ -578,7 +623,9 @@ def run_engine(args: argparse.Namespace) -> int:
             print(f"bar_reuse check warning: {exc}", file=sys.stderr)
             reuse_bars = False
     build_bars = want_bars and not reuse_bars
-    need_stream = build_bars or want_b or want_sim
+    need_stream = _need_stream(
+        build_bars=build_bars, want_a=want_a, want_b=want_b, want_sim=want_sim
+    )
     if reuse_bars:
         print(
             f"bar_reuse=1 n={len(reused_dicts)} config_hash={chash} "
@@ -782,7 +829,7 @@ def run_engine(args: argparse.Namespace) -> int:
         from undercurrent.dq.state import IngestState
 
         state = IngestState()
-        print("engine_source=none (bars reused; A-only, no stream)")
+        print("engine_source=none (bars reused; no module needs the stream)")
     elif use_cache:
         from undercurrent.dq.state import IngestState
 
@@ -855,18 +902,14 @@ def run_engine(args: argparse.Namespace) -> int:
             builder.closed, key=lambda r: (r.symbol, r.bar_sec, r.bar_end.isoformat())
         )
         dicts = [_bar_row_dict(r, config_hash_s=chash) for r in ordered]
-    hash_rows: list[dict[str, object]] = [
-        {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()}
-        for row in dicts
-    ]
-
-    def _sort_key(r: dict[str, object]) -> tuple[str, int, str]:
-        return str(r["symbol"]), int(str(r["bar_sec"])), str(r["bar_end"])
-
-    hash_rows.sort(key=_sort_key)
-    bhash = bars_hash(hash_rows)
+    # Scheme 2: canonical + path-independent (reused DB bars == fresh bars).
+    bhash = bars_hash(dicts)
     timer.end("bars")
-    print(f"bronze_neo_fp={bronze_fp} config_hash={chash}")
+    print(
+        f"bronze_neo_fp={bronze_fp} config_hash={chash} "
+        f"bar_reuse={int(reuse_bars)} modules={','.join(sorted(modules))} "
+        f"hash_scheme={HASH_SCHEME}"
+    )
 
     n_hpg = sum(1 for r in ordered if r.symbol == "HPG")
     n_fu = sum(1 for r in ordered if r.symbol == "41I1GB000")
@@ -1136,11 +1179,26 @@ def run_engine(args: argparse.Namespace) -> int:
             timer=timer,
         )
     ok_sim = True
+    sim_drift: list[dict[str, Any]] = []
     if want_sim:
         timer.begin("sim")
+        from undercurrent.common.versions import MODULE_LOGIC_VERSION
+        from undercurrent.execution.sim_immutability import SimResultDrift
+        from undercurrent.execution.sim_immutability import result_key as _sim_key
+
+        sim_key = _sim_key(
+            sim_logic=MODULE_LOGIC_VERSION["sim"],
+            config_hash=chash,
+            pretrade_result_hash="",
+            bronze_neo_fp=bronze_fp,
+        )
 
         def _persist_sim_and_dq(c: Any) -> None:
-            persist_sim_results(c, sim_mod, config_hash_s=chash)
+            try:
+                persist_sim_results(c, sim_mod, config_hash_s=chash, result_key=sim_key)
+            except SimResultDrift as exc:
+                sim_drift.extend(exc.details)
+                raise
             from undercurrent.dq.checks.sim_ledger import (
                 check_holding_weight_breach,
                 check_sim_ledger_invariants,
@@ -1166,6 +1224,36 @@ def run_engine(args: argparse.Namespace) -> int:
             fn=_persist_sim_and_dq,
             timer=timer,
         )
+        if sim_drift:
+            from undercurrent.dq.types import Issue
+
+            # One issue per symbol (natural key session_date/type/symbol/source).
+            by_sym: dict[str, list[dict[str, Any]]] = {}
+            for x in sim_drift:
+                by_sym.setdefault(str(x.get("symbol") or ""), []).append(x)
+            drift_issues = [
+                Issue(
+                    issue_type="SIM_RESULT_DRIFT",
+                    severity="ERROR",
+                    session_date=d,
+                    symbol=sym,
+                    details={"orders": json.loads(json.dumps(xs, default=str))},
+                    source="engine",
+                )
+                for sym, xs in sorted(by_sym.items())
+            ]
+            _persist_isolated(
+                eng,
+                name="sim_drift_dq",
+                fn=lambda c: insert_issues(c, drift_issues, run_id=run_id),
+                timer=timer,
+            )
+            for x in sim_drift:
+                print(
+                    f"SIM_RESULT_DRIFT order_id={x['order_id']} {x['reason']} "
+                    f"stored={x['stored_tca_hash']} new={x['new_tca_hash']}",
+                    file=sys.stderr,
+                )
         timer.end("sim")
     ok_state = _persist_isolated(
         eng, name="engine_state_audit", fn=_persist_state, timer=timer
@@ -1197,6 +1285,10 @@ def run_engine(args: argparse.Namespace) -> int:
         print("persist_ok all modules")
     if not ok_bars and not ok_a and not ok_b and not ok_state:
         return 4
+    if sim_drift:
+        # Finished sim results changed without a MODULE_LOGIC["sim"] bump: nothing
+        # was written for sim; fail the stage so the cycle cannot report clean.
+        return 7
 
     # Session report (FR-018)
     if want_a and ff is not None:

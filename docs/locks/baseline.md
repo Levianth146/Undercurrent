@@ -105,7 +105,7 @@ STALE_BOOK v5→v7 drop = MULTI confirm-window restores removed (`multi_pull_ena
 
 **Changelog A v1→v4:** (1) §A6 dominance — labelled side = dominant CUSUM leg; (2) generic `ACCUMULATION`/`DISTRIBUTION` classes + `absorption` flag; (3) §A10 hysteresis — emit only after candidate **direction** holds ≥ `alert_min_hold_bars` (default 3); subclass = latest bar; cooldown per direction; flip needs opposite CUSUM > h and dominate for hold bars.
 
-**Verified:** bars + Module B `book_events_alerts_hash` equal prior lock (`5ea6cc70…`) via `ops.stage_run` (config id remapped); order **42** `tca_hash` `47962656…` restored (forecast band `[0,0]` as locked); order **43** `tca_hash` `3c932304…` first lock; DQ ERROR 16..25 = 0.
+**Verified:** bars + Module B `book_events_alerts_hash` equal prior lock (`5ea6cc70…`) via `ops.stage_run` (config id remapped); order **42** `tca_hash` `47962656…` listed as matching (superseded 2026-11-26: that value is the sim-execution-v1 payload, see below); order **43** `tca_hash` `3c932304…` first lock; DQ ERROR 16..25 = 0.
 
 **Alert counts (classification + FLOW_SPIKE) — v1 / v3 / v4**
 
@@ -138,6 +138,104 @@ Day-16 by class (v1 → v3 → v4): STEALTH_ACC 144→331→35; STEALTH_DIST 132
 | 2026-11-20 | 169 | 161 | −8 |
 | 2026-11-23 | 192 | 176 | −16 |
 | 2026-11-25 | 117 | 111 | −6 |
+
+## Hash scheme 2 + per-day input blocks (approved Nam 2026-11-26; re-locked 2026-11-27)
+
+Investigation 2026-11-26 (lock drift 16–25/11): the v5 lock (`7c3ffd3`) mixed runs —
+`bars_hash` / `book_events_alerts_hash` were carried over from config `5ea6cc70` while
+`config_hash` moved to `01676cf3` (both hashes embed `config_hash` per row), and
+`metrics_alerts_hash` came from an A-only run over reused bars that never read the NEO
+stream (`room_asof = {}`). Engine output was deterministic (19/11 dry-run ×2 identical);
+bronze re-sync and SSI daily-bar rewrite did not change any hash.
+
+**`hash_scheme: 2`** (hashing change, not an output change — no `MODULE_LOGIC` bump).
+`bars_hash` canonicalises values to what `analytics.bar` stores before hashing:
+NUMERIC(·,2) columns (`last_px`, `mid_px`, `val`, `f_buy_val`, `f_sell_val`) → 2-dp string
+(ROUND_HALF_UP), timestamps → UTC ISO, integral numbers → int, DOUBLE → `repr(float)`;
+rows sorted by (symbol, bar_sec, bar_end UTC) inside `bars_hash`. Bars reused from the DB
+and freshly built bars therefore hash identically (scheme 1: 19/11 reuse `878f9b7c…` vs
+fresh `8460b175…` for the same bars). Metrics/alerts/book hashes are unchanged by scheme 2.
+A lock without `hash_scheme` is scheme 1; `verify_locks` hard-fails on a scheme mismatch.
+
+**Module A over reused bars** now streams NEO so foreign-room as-of values reach §A
+`room_tight` (B/sim stay off unless requested).
+
+**Per-day lock entry** (written only at an owner-approved re-lock; preview with
+`scripts/verify_locks.py --candidate`, which prints and never writes):
+
+```json
+"2026-11-19": {
+  "bars_hash": "sha256:…", "metrics_alerts_hash": "…", "book_events_alerts_hash": "…",
+  "inputs": {"config_hash": "…", "bronze_neo_fp": "sha256:…",
+             "adv_sigma_window_hash": "sha256:…", "ledger_state_hash": "sha256:…"},
+  "provenance": {"run_id": "…", "bar_reuse": false, "modules": "A,B,bars,sim", "hash_scheme": 2}
+}
+```
+
+`verify_locks` attributes each mismatch: `INPUTS_CHANGED[keys]` (inputs differ from the
+lock), `LOGIC_DRIFT` (same inputs, different output → MODULE_LOGIC bump + owner approval),
+`UNATTRIBUTED` (legacy entry without `inputs`). Config-hash mismatch is a hard FAIL.
+Lock entries and verified runs must be full runs (no reused bars, no partial `--modules`).
+
+### v5 re-lock 2026-11-27 (approved Nam 2026-11-27)
+
+Written unchanged from `scripts/verify_locks.py --candidate` after a full cycle run
+(run ids `REPLAY-<date>-7a46fab7abaa-01676cf362e2`; all modules, `bar_reuse=false`,
+`hash_scheme=2`; every day's `inputs` + `provenance` recorded in the lock). Config
+`01676cf3…` unchanged; `MODULE_LOGIC` A `foreign-flow-v5`, B `book-integrity-v7`,
+sim **`sim-execution-v2`** (new key `MODULE_LOGIC_SIM`). 2026-11-26 added.
+
+**Cause.** The previous v5 lock (`7c3ffd3`) mixed runs: `bars_hash` and
+`book_events_alerts_hash` were carried over from config `5ea6cc70` (both hashes embed
+`config_hash` per row) while `metrics_alerts_hash` came from an A-only run over reused bars
+with no NEO stream (`room_asof = {}`). No single run could reproduce it.
+
+**Proof bars/B content is unchanged.** Engine dry-run on current bronze + DB with the old
+analytics config (`5ea6cc70`) and the scheme-1 bars hash reproduces the previous lock's
+`bars_hash` **and** `book_events_alerts_hash` exactly on all 7 days (16–25/11). The
+old→new change is the config label plus `hash_scheme` 2 only.
+
+**Module A.** The previous A hash is reproduced exactly by the reuse path with
+`room_asof = {}` (7/7 days). Against the new full run: alerts added 0, removed 0, severity
+changed 0, **gained ROOM_TIGHT 0**; every alert's explanation now carries `ru`
+(foreign-room utilisation). Highest `ru`: MBB 0.945 (threshold `room_tight` 0.95), TCB ≈ 0.92.
+
+**TCA.** `tca_order_42` `47962656…` → `b6f2d6e1863e…` (sim-v2: forecast band
+`[16.18, 30.35]` in the payload; fills identical); `tca_order_43` `3c93230424ff…` unchanged.
+
+| date | bars (prev → new) | A (prev → new) | B (prev → new) | A alerts · PULL/REPRICE · bars |
+|------|-------------------|----------------|----------------|--------------------------------|
+| 2026-11-16 | `d8f32acf` → `80d8444c` | `5fd85247` → `68020cc5` | `b4df8c3d` → `f308e1f2` | 141 · 15/12 · 36 150 |
+| 2026-11-17 | `b6fb92d5` → `a5c629d9` | `0f6181da` → `a54387ec` | `5aa65ff5` → `4496a6b9` | 146 · 13/13 · 36 150 |
+| 2026-11-18 | `f7bfcde2` → `929da371` | `0cf14afe` → `19421a58` | `175e0771` → `d622e809` | 132 · 15/11 · 36 150 |
+| 2026-11-19 | `aa05aa92` → `e5f7558c` | `7411839f` → `7c9904f9` | `761a0165` → `660471c0` | 164 · 13/8 · 36 150 |
+| 2026-11-20 | `32a29448` → `34d4a387` | `fd131e49` → `6ebec83e` | `69162047` → `c1c2713f` | 161 · 19/10 · 37 350 |
+| 2026-11-23 | `3912c22b` → `9fb392fa` | `e6922f60` → `8e17e493` | `29b9fd40` → `188d172b` | 176 · 13/20 · 36 150 |
+| 2026-11-25 | `84a37f0f` → `40d5647a` | `7f99ba11` → `35fd3a0d` | `f7917247` → `1d7548f4` | 111 · 21/14 · 36 150 |
+| 2026-11-26 | — → `3042e1b4` | — → `c52a6535` | — → `bd798c00` | 142 · 12/14 · 36 150 |
+
+## Lock rule: never restore or edit lock values by hand (Nam 2026-11-26)
+
+Lock values (`docs/locks/hashes_lock.json`, and `exec.sim_order.tca` / any table a lock
+reads) are **only** written from a verified **full** engine run: all modules, no reused
+bars, `stage_run` ok, preview via `scripts/verify_locks.py --candidate`, owner approval.
+Never "restore" a locked value by editing DB rows, payload fields or the lock file to make
+a hash match. A hash that no longer reproduces is a finding (input change or logic change),
+not something to patch.
+
+Why: order 42 `tca_hash` `47962656…` was kept as "restored (forecast band `[0,0]`)" after
+`0275973` had put the pretrade band into the TCA payload; no engine run since could produce
+it. Today's payload with only `forecast_impact_bps=[0.0, 0.0]` hashes to exactly
+`47962656…`; with the real band `[16.18, 30.35]` it is `b6f2d6e1…` (fills identical).
+
+**`MODULE_LOGIC["sim"]` → `sim-execution-v2`** (forecast band inside the hashed TCA
+payload). Finished sim results are now immutable per result key `{sim_logic, config_hash,
+pretrade_result_hash, bronze_neo_fp}` stored in `tca.meta` (outside the hashed payload):
+an identical REPLAY writes nothing; a different result under the same sim logic raises
+`SIM_RESULT_DRIFT` (ops.dq_issue ERROR, engine exit 7) and writes nothing; only a sim
+logic bump (or a legacy row without `meta`) rewrites. `verify_locks` checks `tca_order_*`
+and `MODULE_LOGIC_SIM`. The TCA payload is pinned per sim logic version in
+`tests/unit/execution/test_tca_payload_guard.py`.
 
 ## Stage targets
 

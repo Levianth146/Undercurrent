@@ -76,21 +76,60 @@ def make_run_id(*, mode: str, session_date: str, git: str, cfg_hash: str) -> str
     return f"{mode}-{session_date}-{git[:12]}-{cfg_hash[:12]}"
 
 
-def bars_hash(rows: list[dict[str, object]]) -> str:
-    """Canonical SHA-256 over ordered bar dicts.
+# Content-hash serialization scheme recorded in docs/locks/hashes_lock.json ("hash_scheme").
+# 1: bars_hash over ``repr`` of in-memory values (path-dependent: Decimal vs float).
+# 2: bars_hash over canonical values — reused (DB) and fresh bars hash identically.
+HASH_SCHEME = 2
 
+# analytics.bar NUMERIC(·,2) columns (docs/schema.sql); the DB stores them at 2 dp.
+_BAR_NUMERIC_2DP = frozenset({"last_px", "mid_px", "val", "f_buy_val", "f_sell_val"})
+
+
+def _canon_bar_value(key: str, v: object) -> object:
+    """Canonical JSON-able value matching what analytics.bar persists for ``key``."""
+    from datetime import UTC, date, datetime
+    from decimal import ROUND_HALF_UP, Decimal
+
+    if v is None or isinstance(v, (bool, str)):
+        return v
+    if isinstance(v, datetime):
+        return v.astimezone(UTC).isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, (list, tuple)):
+        return [_canon_bar_value(key, x) for x in v]
+    if isinstance(v, (int, float, Decimal)):
+        if key in _BAR_NUMERIC_2DP:
+            dec = v if isinstance(v, Decimal) else Decimal(repr(v))
+            return str(dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        if isinstance(v, int) or (isinstance(v, Decimal) and v == v.to_integral_value()):
+            return int(v)
+        f = float(v)
+        return int(f) if f.is_integer() else repr(f)
+    return repr(v)
+
+
+def bars_hash(rows: list[dict[str, object]]) -> str:
+    """Canonical SHA-256 over bar dicts (hash scheme 2, see ``HASH_SCHEME``).
+
+    Path-independent: values are canonicalised to what analytics.bar stores
+    (NUMERIC(·,2) → 2-dp string, timestamps → UTC ISO, integral numbers → int,
+    DOUBLE → ``repr(float)``) and rows are ordered by (symbol, bar_sec, bar_end UTC),
+    so bars reused from the DB hash the same as freshly built bars.
     Omits run-scoped keys (run_id, git, created_at, serial ids); keeps config_hash.
-    Serialization of remaining fields is unchanged (``!r``) so existing bar locks
-    stay stable when no run-scoped keys are present.
     """
+    import json
+
     from undercurrent.common.content_hash import is_run_scoped_key
 
+    canon = [
+        {str(k): _canon_bar_value(str(k), v) for k, v in row.items() if not is_run_scoped_key(k)}
+        for row in rows
+    ]
+    canon.sort(
+        key=lambda r: (str(r.get("symbol")), int(str(r.get("bar_sec") or 0)), str(r.get("bar_end")))
+    )
     h = hashlib.sha256()
-    for row in rows:
-        parts = []
-        for k in sorted(row.keys()):
-            if is_run_scoped_key(k):
-                continue
-            parts.append(f"{k}={row[k]!r}")
-        h.update(("|".join(parts) + "\n").encode())
+    for row in canon:
+        h.update((json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n").encode())
     return "sha256:" + h.hexdigest()

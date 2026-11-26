@@ -1,43 +1,146 @@
 {
   "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+  "hash_scheme": 2,
   "MODULE_LOGIC_A": "foreign-flow-v5",
   "MODULE_LOGIC_B": "book-integrity-v7",
-  "tca_order_42": "47962656f1354f42a48472041d7ea2782df803d6ae768fab536ec89b68e1236c",
+  "MODULE_LOGIC_SIM": "sim-execution-v2",
+  "tca_order_42": "b6f2d6e1863eb15c66ef32aa6d951e446b23e832bfa282de152965108085a333",
   "tca_order_43": "3c93230424ff59eac5849a97e6c493430d02c0eb0365a205f25175c7b4849880",
   "2026-11-16": {
-    "bars_hash": "sha256:d8f32acff1fa2775631f3aa2252dd5bd57f2ce2c55730d8db9e3067aebf253b4",
-    "metrics_alerts_hash": "5fd85247bcfd9a6d73372b246c70809aefe4947457e8d4f86f18c3d98482b73b",
-    "book_events_alerts_hash": "b4df8c3d19bb5dfd3c8ca87f248318f304641ffd489a434a40a58ae05a0c3803"
+    "bars_hash": "sha256:80d8444c8d7fc480b325909ff17e8fac0271f68a01467d7f63163db5a537035d",
+    "metrics_alerts_hash": "68020cc561e4bc887daa961c5462837b568190acf375fd0aa8bcc1349d2ca648",
+    "book_events_alerts_hash": "f308e1f258c94b271522c9ed33280b66012a690827d4c8336327410e09cc0644",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:493b6fb9300c012d0dbc62968425bba98cbb10dd986972056903971449cd76ed",
+      "adv_sigma_window_hash": "sha256:6b13b7bc910e83e6a963f15d27ab4967a4d82f7dada4128b545b6033b4de87ed",
+      "ledger_state_hash": "sha256:f5b13d00a9936a2639d9fdd00fa34ab39c662e547f80c2b99acbc118163edb82"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-16-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
   "2026-11-17": {
-    "bars_hash": "sha256:b6fb92d51c7ea9aa5c4d68758f92265e6dbd503d7928ade65fd96a994d6a773c",
-    "metrics_alerts_hash": "0f6181da354cd523440ad4fe2b86a3667a0bf8e96ccaf49a5ba5bfda164cd7cb",
-    "book_events_alerts_hash": "5aa65ff55ffad5a6713abe5b5c325650a70a816e11dfad99e1628a5cc6490e66"
+    "bars_hash": "sha256:a5c629d96bb1d3b951cbc3c6552fc8ad4365f97d32505a18e50c42bd58e209b6",
+    "metrics_alerts_hash": "a54387eca3ff0f7158e4da676c7cde9608fc62c571e4dd83ff9a632dd01e778a",
+    "book_events_alerts_hash": "4496a6b9392e7a16a4a6c6f75684d49b3e301a0e9bf75bec9fe985bff90b917d",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:c0237e02af8e0d16b8f0393325febac7628aea8d688a596514827dcb774de635",
+      "adv_sigma_window_hash": "sha256:b5c4867ea998e34f521d972f7e6f570df0e2a3507408224e6c451e719c5a0bfc",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-17-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
   "2026-11-18": {
-    "bars_hash": "sha256:f7bfcde25c9540d5c4cf9b667a7a529d321dc472db2437665cd400af695f6d2a",
-    "metrics_alerts_hash": "0cf14afe7ef9c084c1746f120cd83e9c68937ab15456c0016fc180ad79c0888d",
-    "book_events_alerts_hash": "175e07710862de33ed7126b71e950885ae913a05b390eccef925e342acceaeb0"
+    "bars_hash": "sha256:929da371c6474f2221c18319b0e9b6099d6e124d30b573f94a081182e8614e8e",
+    "metrics_alerts_hash": "19421a58d62f1275fdfd454aa87979f8400f351ea108591a04e3e739cbc84ede",
+    "book_events_alerts_hash": "d622e8094002eb07a3d94dff07d267cfc21cf240499d3c1e5eb83c56edc22178",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:ed4c99aceb96eddc63e7c16f99c35ef5e3be1b95bbd7b4cd14dad7b0cf3e2a6b",
+      "adv_sigma_window_hash": "sha256:69edeb49aa1b73a7d2a165a617e2d16b0be054d332f491c1613f868c843945e4",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-18-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
   "2026-11-19": {
-    "bars_hash": "sha256:aa05aa9243194ffadd16f0b0f6a4044996536409dd580c5bb7c1f5d9b7c6a335",
-    "metrics_alerts_hash": "7411839f65b74bacf0d3a34d021b6b385293e0bd22e47b5fc9b81f784b31fddc",
-    "book_events_alerts_hash": "761a01654ee462ba5679d2de39a8b6d00b72d8824396affbf161e35acc738d47"
+    "bars_hash": "sha256:e5f7558c4d3471aa983c8e4c92dafee644f7dac2ccb097e10f366ca82384b37a",
+    "metrics_alerts_hash": "7c9904f9011e7b0a2f775a3016f4c6630f01161071dbc17883258122586d3af9",
+    "book_events_alerts_hash": "660471c027c3d7d1c0aedd490e36dbf82adc6249954139ed82334d509bcc6214",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:5539242630604b69b2317267aa398386545ad446ceb8e22fe8c3ee87f9e7e963",
+      "adv_sigma_window_hash": "sha256:f95ceea633ddcf8be603f05b8776f040146260fe5fe0c132cb2d01f15dc15583",
+      "ledger_state_hash": "sha256:238ff9f3f39bd4531b31b96b909dfd2aa86a5fef25c2000b88f6070c237da8ec"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-19-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
   "2026-11-20": {
-    "bars_hash": "sha256:32a29448e0545c7212775fc55092aa19f267d28705a3d2aae0cfd3740a6426c2",
-    "metrics_alerts_hash": "fd131e498fdd5265ad0f78bedab2dd51332228f78dc1f1094e0739e0ef81ed73",
-    "book_events_alerts_hash": "69162047cef12e4cb27b420bdd2300c3c2489002c2f1f196a9e3026559d7f74b"
+    "bars_hash": "sha256:34d4a387e3c520ca9090a29c4d9bd48a93e41a53cf215192cf597cb84759c2e3",
+    "metrics_alerts_hash": "6ebec83e6d8a2c642895b197068193484c134e27ad3b058650c74279ca92cbc9",
+    "book_events_alerts_hash": "c1c2713f6848345575fd3758b0cff51d27dd4036a9c913ed646a2f357a5f3c48",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:82bc8c28ca02aa63f20fbfa5220b471faaff0c3d3696d5826bd113184e060a15",
+      "adv_sigma_window_hash": "sha256:18287838f36cfd7aa2398fc2c8296d0d6445ea97f89b0b76da5e5eb97176f815",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-20-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
   "2026-11-23": {
-    "bars_hash": "sha256:3912c22b8cd1a3ca766e9da2af4865cebe94c751f1393b3f00c17d9c3fa813c0",
-    "metrics_alerts_hash": "e6922f600085ca5bb5f77479d116dc6b155fe34e838119f48fb62c98ce26665d",
-    "book_events_alerts_hash": "29b9fd401dd3e6377032d435072b49957540e2077e9fdab75f8fe693349109e1"
+    "bars_hash": "sha256:9fb392fafd41dc4bf9250f47ea8f0badd5ec8186b638fe67ccdf5852b475844e",
+    "metrics_alerts_hash": "8e17e49376514bbf6f97a808636da4c98278aaf2ddba37bce13258e736c233d1",
+    "book_events_alerts_hash": "188d172bad3e7365ae43d3e1cc23219466bfb452d3574fd36c8c1702e7ccb632",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:231180e3cbd05e4b0acc3af85054660c6ad9ca2c838efd593a055dd78e378007",
+      "adv_sigma_window_hash": "sha256:5f6b2a90e8121e6c66cc969f0b2b8a27e951d524a070dba79aab3ce93268e3be",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-23-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
   "2026-11-25": {
-    "bars_hash": "sha256:84a37f0f23d11c15d0d26f76fc8d76246273be5a4200a524264d3bcb9e031410",
-    "metrics_alerts_hash": "7f99ba11c7685b57c48596381a9e6dc42845fdbebbf0ce76e89c4d3504c297b6",
-    "book_events_alerts_hash": "f79172478911e42067f2ecaa3f64e7eff6bb3847ad10e0015e46f4b205fc7764"
+    "bars_hash": "sha256:40d5647a5273ffedeae2b1478eacea424ee80e6381dd6adeee78ce34e89bc82a",
+    "metrics_alerts_hash": "35fd3a0d6d044e3cd973139511b810dcd7873e6e93f1f0dd7e45ebcb0596f415",
+    "book_events_alerts_hash": "1d7548f43bfb400f60433a8fb2d2c7abd6fd86efaac3ec907cc98436ecf24b32",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:8f6705bd15302da1c6c8e98f96c50ae7c6387e28b554d5d58e3291857b67e07c",
+      "adv_sigma_window_hash": "sha256:3b5f2d1aac826fe62e45fdd6a671d34821ba61f2f7f3a375c5b2777526563a57",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-25-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
   },
-  "note": "A15 / foreign-flow-v5 (accepted retroactively 2026-11-26): per-side CUSUM run window; metrics_alerts_hash as locked; bars+B unchanged; config 01676cf362e2\u2026."
+  "2026-11-26": {
+    "bars_hash": "sha256:3042e1b4c2b039d31b3785f6b4684f4b3fb729d940042eade967efe59fb61231",
+    "metrics_alerts_hash": "c52a6535d22be3e664609dd0d470089bbc56eabee7819585a914760d2ee57ee6",
+    "book_events_alerts_hash": "bd798c00e27c040b650e2d5b2358c4e5eeec31070d30e1aea18fb97a262c5c91",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:3c33d385aa42ad204f6816c141239c8f579c1537aee4a9af2e51cd3552fc15af",
+      "adv_sigma_window_hash": "sha256:abc2cd06573d688d8aad0368c9c1bbd5bbb8ce96ba75cb116efe3e59a4d1641d",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-26-7a46fab7abaa-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
+  },
+  "note": "re-lock 2026-11-27 from full cycle run (git 7a46fab + working tree, all modules, no bar reuse); bars/B content identical to the previous lock (old-config 5ea6cc70 + scheme-1 reproduction, 7/7 days); A adds foreign-room ru only (0 alerts added/removed/re-severitied, 0 gained ROOM_TIGHT; max ru MBB 0.945); TCA 42 = sim-execution-v2 (forecast band in payload); hash_scheme 2; 2026-11-26 added."
 }
