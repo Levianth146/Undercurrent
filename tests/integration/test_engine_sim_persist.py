@@ -158,7 +158,7 @@ def test_persist_sim_uses_numeric_portfolio_and_survives_bad_snap(
         tca_db = row["tca"] if isinstance(row["tca"], dict) else json.loads(row["tca"])
         assert tca_db.get("tca_hash")
         assert "IS_bps" in tca_db
-        fills = repos.load_sim_fills(conn, oid)
+        fills = repos.load_sim_fills(conn, oid, config_hash="test_cfg_sim_persist")
         assert len(fills) >= 1
         assert all(f["order_id"] == oid for f in fills)
         # numeric portfolio snapshot present

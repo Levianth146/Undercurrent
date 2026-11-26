@@ -67,7 +67,9 @@ def test_gtc_overnight_is_not_error(db_engine) -> None:
                 """
             )
         )
-        conn.execute(text("DELETE FROM exec.sim_order WHERE symbol = 'ZZGTC'"))
+        conn.execute(
+            text("DELETE FROM exec.sim_order WHERE symbol IN ('ZZGTC', 'ZZTEST')")
+        )
         conn.execute(
             text(
                 """
@@ -89,6 +91,12 @@ def test_gtc_overnight_is_not_error(db_engine) -> None:
         )
     with db_engine.connect() as conn:
         issues = check_sim_ledger_invariants(conn, session_date=d)
-    assert not any(i.issue_type == "OVERNIGHT_DAY_ORDER" for i in issues)
+    gtc_hits = [
+        i
+        for i in issues
+        if i.issue_type == "OVERNIGHT_DAY_ORDER"
+        and str(i.symbol or "").startswith("ZZGTC")
+    ]
+    assert gtc_hits == [], gtc_hits
     with db_engine.begin() as conn:
         conn.execute(text("DELETE FROM exec.sim_order WHERE symbol = 'ZZGTC'"))
