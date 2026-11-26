@@ -42,18 +42,24 @@ MISSING_DATA_FLAGS = frozenset(
 
 STEALTH_ACCUMULATION = "STEALTH_ACCUMULATION"
 AGGRESSIVE_ACCUMULATION = "AGGRESSIVE_ACCUMULATION"
+ACCUMULATION = "ACCUMULATION"
 STEALTH_DISTRIBUTION = "STEALTH_DISTRIBUTION"
 AGGRESSIVE_DISTRIBUTION = "AGGRESSIVE_DISTRIBUTION"
+DISTRIBUTION = "DISTRIBUTION"
+MIXED = "MIXED"
 FLOW_SPIKE = "FLOW_SPIKE"
 
 CLASSIFICATION_TYPES = frozenset(
     {
         STEALTH_ACCUMULATION,
         AGGRESSIVE_ACCUMULATION,
+        ACCUMULATION,
         STEALTH_DISTRIBUTION,
         AGGRESSIVE_DISTRIBUTION,
+        DISTRIBUTION,
     }
 )
+# MIXED = no dominant side — stored on the bar, never opens a directional alert.
 
 
 def is_missing_data(quality_flags: Sequence[str] | None) -> bool:
@@ -134,6 +140,32 @@ def sigma_from_daily(sigma_d: float, *, bars_per_day: float = 225.0) -> float:
     return float(sigma_d) / math.sqrt(bars_per_day)
 
 
+def absorption_flag(
+    *,
+    class_name: str | None,
+    r_run: float | None,
+    sigma_run: float | None,
+    stealth_c: float,
+) -> bool:
+    """FORMULAS §A6 — price moves against the dominant flow."""
+    if class_name is None or r_run is None or sigma_run is None:
+        return False
+    thr = stealth_c * sigma_run
+    if class_name in (
+        STEALTH_ACCUMULATION,
+        AGGRESSIVE_ACCUMULATION,
+        ACCUMULATION,
+    ):
+        return r_run < -thr
+    if class_name in (
+        STEALTH_DISTRIBUTION,
+        AGGRESSIVE_DISTRIBUTION,
+        DISTRIBUTION,
+    ):
+        return r_run > thr
+    return False
+
+
 def classify(
     *,
     s_pos: float,
@@ -147,39 +179,50 @@ def classify(
     fshare_min_pct: float,
     spike_z: float,
 ) -> str | None:
-    """FORMULAS §A6 — return active class or None (FLOW_SPIKE when |z|≥spike without run)."""
-    in_acc = s_pos > h
-    in_dist = s_neg > h
-    if in_acc and r_run is not None and sigma_run is not None:
-        thr = stealth_c * sigma_run
-        if abs(r_run) <= thr:
-            if fshare_pct is not None and fshare_pct >= fshare_min_pct:
+    """FORMULAS §A6 — dominance + sub-class (STEALTH/AGGRESSIVE/generic); MIXED if none."""
+    accum_dom = s_pos > h and s_pos >= s_neg
+    dist_dom = s_neg > h and s_neg > s_pos
+    if accum_dom:
+        if r_run is not None and sigma_run is not None:
+            thr = stealth_c * sigma_run
+            if abs(r_run) <= thr and fshare_pct is not None and fshare_pct >= fshare_min_pct:
                 return STEALTH_ACCUMULATION
-            return None
-        if r_run > thr:
-            return AGGRESSIVE_ACCUMULATION
-        return None
-    if in_dist and r_run is not None and sigma_run is not None:
-        thr = stealth_c * sigma_run
-        if abs(r_run) <= thr:
-            if fshare_pct is not None and fshare_pct >= fshare_min_pct:
+            if r_run > thr:
+                return AGGRESSIVE_ACCUMULATION
+        return ACCUMULATION
+    if dist_dom:
+        if r_run is not None and sigma_run is not None:
+            thr = stealth_c * sigma_run
+            if abs(r_run) <= thr and fshare_pct is not None and fshare_pct >= fshare_min_pct:
                 return STEALTH_DISTRIBUTION
-            return None
-        if r_run < -thr:
-            return AGGRESSIVE_DISTRIBUTION
-        return None
-    if z_a is not None and abs(z_a) >= spike_z and not in_acc and not in_dist:
+            if r_run < -thr:
+                return AGGRESSIVE_DISTRIBUTION
+        return DISTRIBUTION
+    # No dominant side
+    if s_pos > h and s_neg > h:
+        return MIXED
+    if z_a is not None and abs(z_a) >= spike_z:
         return FLOW_SPIKE
     return None
 
 
 def _rank_tier(cls: str | None) -> int:
-    """FORMULAS §A11 — 1 STEALTH_*, 2 AGGRESSIVE_*, 3 others."""
+    """FORMULAS §A11 — STEALTH → AGGRESSIVE → generic → MIXED/none."""
     if cls in (STEALTH_ACCUMULATION, STEALTH_DISTRIBUTION):
         return 1
     if cls in (AGGRESSIVE_ACCUMULATION, AGGRESSIVE_DISTRIBUTION):
         return 2
-    return 3
+    if cls in (ACCUMULATION, DISTRIBUTION):
+        return 3
+    return 4
+
+
+def _labelled_s(cls: str | None, s_pos: float, s_neg: float) -> float:
+    if cls in (STEALTH_ACCUMULATION, AGGRESSIVE_ACCUMULATION, ACCUMULATION):
+        return float(s_pos)
+    if cls in (STEALTH_DISTRIBUTION, AGGRESSIVE_DISTRIBUTION, DISTRIBUTION):
+        return float(s_neg)
+    return max(float(s_pos), float(s_neg))
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,28 +236,69 @@ class RankRow:
 
 
 def rank_equities(rows: Sequence[RankRow]) -> list[RankRow]:
-    """FORMULAS §A11 — tiered ranking; warmup/degraded after valid peers in same tier."""
+    """FORMULAS §A11 — tiered ranking by labelled-side CUSUM within tier."""
 
     def key(r: RankRow) -> tuple[int, int, float, float, str]:
         tier = _rank_tier(r.class_name)
         degraded = 1 if r.warmup_or_degraded else 0
-        mx = max(r.s_pos, r.s_neg)
+        labelled = _labelled_s(r.class_name, r.s_pos, r.s_neg)
         za = abs(r.z_a) if r.z_a is not None else -1.0
-        return (tier, degraded, -mx, -za, r.symbol)
+        return (tier, degraded, -labelled, -za, r.symbol)
 
     return sorted(rows, key=key)
 
 
 @dataclass
 class CusumSessionState:
-    """FORMULAS §A4 / §A9 — per-symbol CUSUM; reset at session start; lunch carry."""
+    """FORMULAS §A4 / §A9 — per-symbol CUSUM; reset at session start; lunch carry.
+
+    Each side tracks its own run from the last bar where that side was 0
+    (true run start). Opposite-side ticks must not reset the labelled window.
+    """
 
     s_pos: float = 0.0
     s_neg: float = 0.0
+    # Per-side run (S leaves 0 → returns to 0)
+    pos_run_bars: int = 0
+    neg_run_bars: int = 0
+    pos_run_dnfv: float = 0.0
+    neg_run_dnfv: float = 0.0
+    pos_mid_before: float | None = None
+    neg_mid_before: float | None = None
+    # Dominant-side aliases (R_run / callers that don't pick a label)
     run_side: str | None = None  # 'pos' | 'neg' | None
     run_start_mid: float | None = None
     run_bars: int = 0
     mid_before_run: float | None = None
+    run_dnfv: float = 0.0
+
+    def _sync_dominant(self) -> None:
+        if self.s_pos > 0.0 and self.s_pos >= self.s_neg:
+            self.run_side = "pos"
+            self.run_bars = self.pos_run_bars
+            self.run_dnfv = self.pos_run_dnfv
+            self.mid_before_run = self.pos_mid_before
+            self.run_start_mid = self.pos_mid_before
+        elif self.s_neg > 0.0:
+            self.run_side = "neg"
+            self.run_bars = self.neg_run_bars
+            self.run_dnfv = self.neg_run_dnfv
+            self.mid_before_run = self.neg_mid_before
+            self.run_start_mid = self.neg_mid_before
+        else:
+            self.run_side = None
+            self.run_bars = 0
+            self.run_dnfv = 0.0
+            self.mid_before_run = None
+            self.run_start_mid = None
+
+    def labelled_run(self, side: str | None) -> tuple[int, float, float | None]:
+        """Return (bars, ΣΔNFV, mid_before) for ``pos`` / ``neg``; else dominant."""
+        if side == "pos":
+            return self.pos_run_bars, self.pos_run_dnfv, self.pos_mid_before
+        if side == "neg":
+            return self.neg_run_bars, self.neg_run_dnfv, self.neg_mid_before
+        return self.run_bars, self.run_dnfv, self.mid_before_run
 
     def step(
         self,
@@ -225,31 +309,46 @@ class CusumSessionState:
         mid: float | None,
         eligible: bool,
         z_clip: float = 5.0,
+        dnfv: float | None = None,
     ) -> tuple[float, float]:
         """FORMULAS §A4 — winsorize z at ±z_clip before CUSUM (Hawkins & Olwell)."""
+        del h  # threshold used by callers; run length is independent of h
         if not eligible or z is None:
             return self.s_pos, self.s_neg
         prev_pos, prev_neg = self.s_pos, self.s_neg
         z_w = winsorize_z(z, z_clip)
         self.s_pos, self.s_neg = cusum_step(self.s_pos, self.s_neg, z_w, k=k)
-        # detect run start
-        if prev_pos == 0.0 and self.s_pos > 0.0:
-            self.run_side = "pos"
-            self.run_bars = 1
-            self.mid_before_run = mid
-            self.run_start_mid = mid
-        elif prev_neg == 0.0 and self.s_neg > 0.0:
-            self.run_side = "neg"
-            self.run_bars = 1
-            self.mid_before_run = mid
-            self.run_start_mid = mid
-        elif self.s_pos > h or self.s_neg > h:
-            self.run_bars += 1
-        if self.s_pos == 0.0 and self.s_neg == 0.0:
-            self.run_side = None
-            self.run_bars = 0
-            self.mid_before_run = None
-            self.run_start_mid = None
+        d = float(dnfv) if dnfv is not None else None
+
+        # S+ run: start when leaving 0; clear when back at 0
+        if self.s_pos == 0.0:
+            self.pos_run_bars = 0
+            self.pos_run_dnfv = 0.0
+            self.pos_mid_before = None
+        elif prev_pos == 0.0:
+            self.pos_run_bars = 1
+            self.pos_run_dnfv = float(d or 0.0)
+            self.pos_mid_before = mid
+        else:
+            self.pos_run_bars += 1
+            if d is not None:
+                self.pos_run_dnfv += d
+
+        # S− run — independent of S+
+        if self.s_neg == 0.0:
+            self.neg_run_bars = 0
+            self.neg_run_dnfv = 0.0
+            self.neg_mid_before = None
+        elif prev_neg == 0.0:
+            self.neg_run_bars = 1
+            self.neg_run_dnfv = float(d or 0.0)
+            self.neg_mid_before = mid
+        else:
+            self.neg_run_bars += 1
+            if d is not None:
+                self.neg_run_dnfv += d
+
+        self._sync_dominant()
         return self.s_pos, self.s_neg
 
 

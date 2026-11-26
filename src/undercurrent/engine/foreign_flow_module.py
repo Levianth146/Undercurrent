@@ -19,9 +19,11 @@ from undercurrent.analytics.alerts import (
 )
 from undercurrent.analytics.foreign_flow import (
     FLOW_SPIKE,
+    MIXED,
     BarMetricResult,
     CusumSessionState,
     RankRow,
+    absorption_flag,
     classify,
     compute_za,
     dnfv_from_bar,
@@ -124,7 +126,10 @@ class ForeignFlowModule:
         if st is None:
             ff = _ff_cfg(self.analytics)
             st = SymbolAState(
-                alerts=AlertLifecycle(cooldown_min=float(ff.get("cooldown_min", 10)))
+                alerts=AlertLifecycle(
+                    cooldown_min=float(ff.get("cooldown_min", 10)),
+                    min_hold_bars=int(ff.get("alert_min_hold_bars", 3)),
+                )
             )
             self._states[symbol] = st
         return st
@@ -220,11 +225,14 @@ class ForeignFlowModule:
             mid=bar.mid_px,
             eligible=eligible and z_a is not None,
             z_clip=z_clip,
+            dnfv=dnfv if eligible else None,
         )
+        # R_run / σ_run from the dominant CUSUM leg's true run start (S left 0)
+        dom_bars, _dom_dnfv, dom_mid = st.cusum.labelled_run(st.cusum.run_side)
         r_run, sigma_run = r_run_sigma(
             mid_now=bar.mid_px,
-            mid_before_run=st.cusum.mid_before_run,
-            n_bars=max(st.cusum.run_bars, 1) if st.cusum.run_side else 0,
+            mid_before_run=dom_mid,
+            n_bars=max(dom_bars, 1) if st.cusum.run_side else 0,
             sigma_1m=sigma_1m,
         )
         if st.cusum.run_side is None:
@@ -306,6 +314,17 @@ class ForeignFlowModule:
 
         assert st.alerts is not None
         data_hcm = bar.bar_end.astimezone(HCM).isoformat()
+        # MIXED / FLOW_SPIKE never open a directional classification alert
+        class_for_alert = None if cls in (FLOW_SPIKE, MIXED) else cls
+        # no classification alerts without σ
+        if no_sigma:
+            class_for_alert = None
+        absorp = absorption_flag(
+            class_name=class_for_alert or cls,
+            r_run=r_run,
+            sigma_run=sigma_run,
+            stealth_c=stealth_c,
+        )
         exp = AlertExplanation(
             dnfv_vnd=dnfv,
             z_a=z_a,
@@ -327,16 +346,30 @@ class ForeignFlowModule:
             futures_context=self.futures_context,
             warmup=warmup,
             suppress_reason=NO_SIGMA if no_sigma else None,
+            absorption=absorp,
         )
         block = (
             (z_a is None and eligible)
             or ("INSUFFICIENT_BASELINE" in warmup)
             or ("DEGENERATE_BASELINE" in warmup)
         )
-        class_for_alert = None if cls == FLOW_SPIKE else cls
-        # no classification alerts without σ
-        if no_sigma:
-            class_for_alert = None
+        # Window = labelled-side run (last bar S_label=0 → this bar), not hysteresis hold
+        # and not the opposite leg's restart.
+        label_dir = class_direction(class_for_alert) if class_for_alert else None
+        if label_dir == "acc":
+            run_bars, run_dnfv, _ = st.cusum.labelled_run("pos")
+        elif label_dir == "dist":
+            run_bars, run_dnfv, _ = st.cusum.labelled_run("neg")
+        else:
+            run_bars, run_dnfv, _ = st.cusum.labelled_run(st.cusum.run_side)
+        if run_bars > 0:
+            exp = exp.model_copy(
+                update={
+                    "window_min": int(run_bars),
+                    "n_bars": int(run_bars),
+                    "window_dnfv_vnd": float(run_dnfv),
+                }
+            )
         sev = assign_severity(
             class_for_alert or FLOW_SPIKE,
             z_a_day=self.z_a_day_by_symbol.get(bar.symbol),
@@ -422,7 +455,11 @@ class ForeignFlowModule:
         rank_rows = [
             RankRow(
                 symbol=sym,
-                class_name=res.class_name if res.class_name != FLOW_SPIKE else None,
+                class_name=(
+                    None
+                    if res.class_name in (FLOW_SPIKE, MIXED)
+                    else res.class_name
+                ),
                 s_pos=res.s_pos,
                 s_neg=res.s_neg,
                 z_a=res.z_a,

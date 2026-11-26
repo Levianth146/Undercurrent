@@ -186,11 +186,20 @@ def ranking_at(
         value: float | None = None
         threshold: float | None = None
         atype = str(a["alert_type"] or "").upper()
-        if "CUSUM" in atype or atype.endswith("_ACCUMULATION") or atype.endswith("_DISTRIBUTION"):
-            # Stealth/aggressive classes: show dominant S± vs h
+        if (
+            "CUSUM" in atype
+            or atype.endswith("ACCUMULATION")
+            or atype.endswith("DISTRIBUTION")
+        ):
+            # Alert value = CUSUM of the labelled side (FORMULAS §A6)
             sp = float(s_pos or 0)
             sn = float(s_neg or 0)
-            value = sp if sp >= sn else sn
+            if atype.endswith("ACCUMULATION"):
+                value = sp
+            elif atype.endswith("DISTRIBUTION"):
+                value = sn
+            else:
+                value = sp if sp >= sn else sn
             threshold = float(h) if h is not None else None
         elif abs_z is not None:
             value = float(abs_z)
@@ -200,6 +209,8 @@ def ranking_at(
                 "alert_type": a["alert_type"],
                 "severity": a["severity"],
                 "ts": a["ts"],
+                # Run start for this alert (no separate started_at column)
+                "started_at": a["ts"],
                 "value": value,
                 "threshold": threshold,
                 # Full §A10 explanation for Overview Diễn giải (ΔNFV, r_run, …)
@@ -207,11 +218,36 @@ def ranking_at(
             }
         )
 
+    # Session ΣΔNFV (VND) up to as_of — for insight evidence (never bare bán/mua)
+    nfv_rows = conn.execute(
+        text(
+            f"""
+            SELECT symbol, sum(value)::double precision AS session_nfv
+            FROM analytics.metric
+            WHERE session_date = :d
+              AND ts <= :t
+              AND name = 'A.dnfv'
+              {hash_filter}
+            GROUP BY symbol
+            """
+        ),
+        params,
+    ).mappings().all()
+    nfv_by_sym = {
+        str(r["symbol"]): float(r["session_nfv"])
+        for r in nfv_rows
+        if r.get("session_nfv") is not None
+    }
+
     ranked = rank_equities(
         [
             RankRow(
                 symbol=s["symbol"],
-                class_name=s.get("class") if s.get("class") != "FLOW_SPIKE" else None,
+                class_name=(
+                    None
+                    if s.get("class") in (None, "FLOW_SPIKE", "MIXED", "—")
+                    else s.get("class")
+                ),
                 s_pos=float(s.get("A.cusum_pos") or 0.0),
                 s_neg=float(s.get("A.cusum_neg") or 0.0),
                 z_a=float(s["A.z"]) if s.get("A.z") is not None else None,
@@ -223,17 +259,27 @@ def ranking_at(
     out: list[dict[str, Any]] = []
     for i, rr in enumerate(ranked, 1):
         src = by_sym[rr.symbol]
+        open_alerts = open_by_sym.get(rr.symbol, [])
+        # Ranking class = classify() at this bar (metric), not open-alert-only.
+        # Alerts may lag due to §A10 hysteresis; side panel / conclusion must agree.
+        raw_cls = src.get("class")
+        class_name: str | None = (
+            None
+            if raw_cls in (None, "FLOW_SPIKE", "MIXED", "—", "NEUTRAL", "")
+            else str(raw_cls)
+        )
         row: dict[str, Any] = {
             "rank": i,
             "symbol": rr.symbol,
-            "class": rr.class_name,
+            "class": class_name,
             "s_pos": _round2(rr.s_pos),
             "s_neg": _round2(rr.s_neg),
             "z_a": fmt_bps(rr.z_a),  # 2 dp number
             "abs_z": _round2(abs(rr.z_a) if rr.z_a is not None else None),
             "warmup": rr.warmup_or_degraded,
             "quality_flags": list(src.get("quality_flags") or []),
-            "open_alerts": open_by_sym.get(rr.symbol, []),
+            "open_alerts": open_alerts,
+            "session_nfv_vnd": nfv_by_sym.get(rr.symbol),
         }
         label, sval = _s_display(row)
         row["s_label"] = label
