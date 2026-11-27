@@ -42,12 +42,18 @@ def list_symbols(conn: Annotated[Connection, Depends(db_conn)]) -> dict[str, Any
     )
 
 
+def is_scratch_portfolio(code: str) -> bool:
+    """Test/scratch books by naming convention (``scratch*`` / ``test*``)."""
+    return code.lower().startswith(("scratch", "test"))
+
+
 @router.get("/portfolios")
 def list_portfolios(conn: Annotated[Connection, Depends(db_conn)]) -> dict[str, Any]:
+    """Sim portfolios offered in the console; scratch books are left out of the list."""
     rows = (
         conn.execute(text("SELECT code, name FROM risk.portfolio ORDER BY code")).mappings().all()
     )
-    items = [dict(r) for r in rows]
+    items = [dict(r) for r in rows if not is_scratch_portfolio(str(r["code"]))]
     return wrap(
         items,
         data_as_of=None,

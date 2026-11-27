@@ -69,6 +69,7 @@ async def test_portfolios_list(api_client) -> None:
     codes = [p["code"] for p in r.json()["data"]]
     assert "sim_default" in codes
     assert codes == sorted(codes)
+    assert not [c for c in codes if c.lower().startswith(("scratch", "test"))]
 
 
 @pytest.mark.asyncio
