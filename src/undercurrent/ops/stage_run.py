@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
+
+from undercurrent.ops.fingerprints import ADV_SIGMA_WINDOW_BARS
 
 
 def get_stage_run(
@@ -101,6 +104,53 @@ def mark_engine_dirty_from(
             """
         ),
         {"d": from_date, "t": to_date},
+    )
+
+
+def mark_engine_dirty_for_bars(
+    conn: Connection, changed: Sequence[tuple[str, date]]
+) -> None:
+    """Invalidate engine rows whose σ/ADV window holds a changed SSI bar.
+
+    ``changed`` is (symbol, bar date). A bar feeds session S when its date is < S and
+    fewer than ``ADV_SIGMA_WINDOW_BARS`` SSI bars of that symbol lie between the two.
+    Only bars with a positive close are counted, as in ``load_sigma_d_by_symbol``.
+    Index symbols are not in the engine's σ universe.
+    """
+    if not changed:
+        return
+    conn.execute(
+        text(
+            """
+            UPDATE ops.stage_run AS sr
+            SET input_fingerprint = 'DIRTY:' || sr.input_fingerprint,
+                status = 'skipped'
+            WHERE sr.stage = 'engine'
+              AND sr.input_fingerprint NOT LIKE 'DIRTY:%'
+              AND EXISTS (
+                SELECT 1
+                FROM unnest(CAST(:syms AS text[]), CAST(:dates AS date[]))
+                  AS c(symbol, bar_date)
+                WHERE c.bar_date < sr.session_date
+                  AND NOT EXISTS (
+                    SELECT 1 FROM ref.instrument i
+                    WHERE i.symbol = c.symbol AND i.instrument_type = 'INDEX'
+                  )
+                  AND (
+                    SELECT COUNT(*) FROM ref.daily_bar b
+                    WHERE b.provider = 'SSI' AND b.symbol = c.symbol
+                      AND b.session_date > c.bar_date
+                      AND b.session_date < sr.session_date
+                      AND b.close_px > 0
+                  ) < :window
+              )
+            """
+        ),
+        {
+            "syms": [symbol for symbol, _ in changed],
+            "dates": [bar_date for _, bar_date in changed],
+            "window": ADV_SIGMA_WINDOW_BARS,
+        },
     )
 
 

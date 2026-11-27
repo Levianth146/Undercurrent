@@ -193,13 +193,13 @@ def ledger_state_hash(
 
 
 # σ_d uses n_sessions+1 closes (default 61); ADV20 uses 20 value_vnd rows — hash the union.
-_ADV_SIGMA_WINDOW_BARS = 61
+ADV_SIGMA_WINDOW_BARS = 61
 
 
 def adv_sigma_window_hash(conn: Connection, *, session_date: date, symbols: list[str]) -> str:
     """Hash of ADV20/σ input window (SSI daily bars strictly before session_date).
 
-    Only the last ``_ADV_SIGMA_WINDOW_BARS`` prior SSI bars per symbol are hashed
+    Only the last ``ADV_SIGMA_WINDOW_BARS`` prior SSI bars per symbol are hashed
     (same horizon as ``load_sigma_d_by_symbol``). Presence and values both matter:
     inserting/updating/deleting any bar inside that window must change this digest.
     """
@@ -227,7 +227,7 @@ def adv_sigma_window_hash(conn: Connection, *, session_date: date, symbols: list
             ORDER BY symbol, session_date
             """
         ),
-        {"d": session_date, "syms": symbols, "lim": _ADV_SIGMA_WINDOW_BARS},
+        {"d": session_date, "syms": symbols, "lim": ADV_SIGMA_WINDOW_BARS},
     ).mappings().all()
     raw = json.dumps([dict(r) for r in rows], sort_keys=True, separators=(",", ":")).encode()
     return "sha256:" + _sha256_hex(raw)

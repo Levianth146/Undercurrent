@@ -221,16 +221,25 @@ def insert_futures(conn: Connection, rows: Sequence[FutureSnapshot]) -> int:
 
 
 def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
-    """Upsert daily bars; mark engine dirty only when SSI content actually changes.
+    """Upsert daily bars; mark engine days dirty only when their SSI inputs change.
 
     ``ON CONFLICT DO UPDATE … WHERE (cols) IS DISTINCT FROM EXCLUDED`` so identical
-    re-ingest returns nothing and does not call ``mark_engine_dirty_from``.
-    Dirty range starts at ``min(changed session_date) + 1`` (σ/ADV uses bars < S).
+    re-ingest writes and returns nothing. All columns are stored, but only a new row
+    or a changed ``close_px`` / ``volume`` / ``value_vnd`` (the columns in
+    ``adv_sigma_window_hash``) can dirty a session, and only one whose σ/ADV window
+    holds that bar. Returns the number of rows inserted or updated.
     """
     if not rows:
         return 0
+    # ``prior`` reads the pre-statement snapshot; RETURNING compares stored values,
+    # i.e. after rounding to the column scale.
     sql = text(
         """
+        WITH prior AS (
+          SELECT close_px, volume, value_vnd FROM ref.daily_bar
+          WHERE symbol = :symbol AND session_date = :session_date
+            AND provider = :provider
+        )
         INSERT INTO ref.daily_bar (
           symbol, session_date, provider, open_px, high_px, low_px, close_px,
           volume, value_vnd, foreign_buy_val, foreign_sell_val, foreign_net_val, meta
@@ -273,11 +282,15 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
           EXCLUDED.foreign_net_val,
           EXCLUDED.meta
         )
-        RETURNING session_date, provider
+        RETURNING symbol, session_date, provider, NOT EXISTS (
+          SELECT 1 FROM prior
+          WHERE (prior.close_px, prior.volume, prior.value_vnd) IS NOT DISTINCT FROM (
+            ref.daily_bar.close_px, ref.daily_bar.volume, ref.daily_bar.value_vnd
+          )
+        )
         """
     )
     import json
-    from datetime import timedelta
 
     payloads = []
     for r in rows:
@@ -285,25 +298,19 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
         d["meta"] = json.dumps(d["meta"]) if d.get("meta") is not None else None
         payloads.append(d)
     # Per-row execute so RETURNING aggregates correctly (executemany drops rows).
-    changed_ssi: set[date] = set()
+    changed_inputs: list[tuple[str, date]] = []
     n = 0
     for payload in payloads:
         result = conn.execute(sql, payload)
         returned = result.fetchall()
         n += len(returned)
-        for session_date, provider in returned:
-            if str(provider).upper() == "SSI":
-                if isinstance(session_date, date):
-                    changed_ssi.add(session_date)
-                else:
-                    changed_ssi.add(date.fromisoformat(str(session_date)))
-    if changed_ssi:
-        from undercurrent.ops.stage_run import mark_engine_dirty_from
+        for symbol, session_date, provider, inputs_changed in returned:
+            if inputs_changed and str(provider).upper() == "SSI":
+                changed_inputs.append((str(symbol), session_date))
+    if changed_inputs:
+        from undercurrent.ops.stage_run import mark_engine_dirty_for_bars
 
-        mark_engine_dirty_from(
-            conn,
-            from_date=min(changed_ssi) + timedelta(days=1),
-        )
+        mark_engine_dirty_for_bars(conn, changed_inputs)
     return n
 
 
