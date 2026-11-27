@@ -96,7 +96,7 @@ export function ContextBar({
         <select
           value={snapped}
           onChange={(e) => onSlot(e.target.value)}
-          style={{ width: 72, fontFamily: "var(--font-mono)" }}
+          style={{ width: 72, fontFamily: "var(--font-num)" }}
           data-testid="context-slot"
         >
           {FIXED_SLOTS.map((s) => (

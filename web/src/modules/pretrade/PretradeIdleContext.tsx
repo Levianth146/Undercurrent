@@ -56,15 +56,15 @@ export function PretradeIdleContext({
       }}
     >
       <strong style={{ fontSize: 12 }}>{t(lang, "pretrade.idleTitle")}</strong>
-      <span style={{ fontFamily: "var(--font-mono)" }}>
+      <span style={{ fontFamily: "var(--font-num)" }}>
         L1 {formatPrice(b1?.px, lang)}×{formatQty(b1?.qty, lang)} /{" "}
         {formatPrice(a1?.px, lang)}×{formatQty(a1?.qty, lang)}
       </span>
-      <span style={{ fontFamily: "var(--font-mono)" }}>ADV20 {formatVnd(d?.adv20_vnd, lang)}</span>
-      <span style={{ fontFamily: "var(--font-mono)" }}>
+      <span style={{ fontFamily: "var(--font-num)" }}>ADV20 {formatVnd(d?.adv20_vnd, lang)}</span>
+      <span style={{ fontFamily: "var(--font-num)" }}>
         σ_d {d?.sigma_d != null ? Number(d.sigma_d).toFixed(4) : "—"}
       </span>
-      <span style={{ fontFamily: "var(--font-mono)" }}>
+      <span style={{ fontFamily: "var(--font-num)" }}>
         {t(lang, "pretrade.position")} {formatQty(pos?.qty, lang)}
       </span>
     </div>

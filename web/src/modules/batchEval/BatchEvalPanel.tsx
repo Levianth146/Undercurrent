@@ -9,7 +9,7 @@ import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
 import { formatPct } from "../../format/pct";
 import {
-  cssChartColors,
+  useChartColors,
   chartGrid,
   chartLegend,
   monoTooltip,
@@ -122,7 +122,7 @@ export function BatchEvalPanel({
   const bias = typeof d?.bias === "number" ? d.bias : d?.bias?.mean;
   const coverage = typeof d?.coverage === "number" ? d.coverage : d?.coverage?.pct;
   const buckets = useMemo(() => dedupeBuckets(d?.buckets || []), [d?.buckets]);
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
 
   const conclusion = useMemo(() => {
     const fromApi = lang === "en" ? d?.conclusion_en : d?.conclusion_vi;
@@ -217,7 +217,7 @@ export function BatchEvalPanel({
               padding: 10,
               background: "var(--panel)",
               borderLeft: "3px solid var(--accent)",
-              fontFamily: "var(--font-mono)",
+              fontFamily: "var(--font-num)",
               fontSize: 12,
               whiteSpace: "pre-wrap",
             }}
@@ -234,7 +234,7 @@ export function BatchEvalPanel({
               value={selected}
               onChange={(e) => setSelected(e.target.value)}
               data-testid="batch-run-select"
-              style={{ fontFamily: "var(--font-mono)", minWidth: 280 }}
+              style={{ fontFamily: "var(--font-num)", minWidth: 280 }}
             >
               {runs.map((r) => {
                 const id = r.run_id || "";
@@ -288,7 +288,7 @@ export function BatchEvalPanel({
               <dt style={{ margin: 0, fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
                 {t(lang, "batch.biasBps")}
               </dt>
-              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-num)", fontSize: 13 }}>
                 {bias == null ? "—" : formatBps(bias, lang)}
               </dd>
             </div>
@@ -296,7 +296,7 @@ export function BatchEvalPanel({
               <dt style={{ margin: 0, fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
                 {t(lang, "batch.coveragePct")}
               </dt>
-              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-num)", fontSize: 13 }}>
                 {coverage == null
                   ? "—"
                   : formatPct(Number(coverage), lang, {
@@ -309,7 +309,7 @@ export function BatchEvalPanel({
               <dt style={{ margin: 0, fontSize: 11, color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
                 {t(lang, "batch.refusedPct")}
               </dt>
-              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-mono)", fontSize: 13 }}>
+              <dd style={{ margin: "4px 0 0", fontFamily: "var(--font-num)", fontSize: 13 }}>
                 {d.refused_share == null
                   ? "—"
                   : formatPct(Number(d.refused_share), lang, {
@@ -357,7 +357,7 @@ export function BatchEvalPanel({
                             borderBottom: "1px solid var(--grid)",
                             padding: 4,
                             textAlign: "right",
-                            fontFamily: "var(--font-mono)",
+                            fontFamily: "var(--font-num)",
                           }}
                         >
                           {b.n ?? "—"}
@@ -367,7 +367,7 @@ export function BatchEvalPanel({
                             borderBottom: "1px solid var(--grid)",
                             padding: 4,
                             textAlign: "right",
-                            fontFamily: "var(--font-mono)",
+                            fontFamily: "var(--font-num)",
                           }}
                         >
                           {fmt2(b.bias_bps ?? b.bias, lang)}

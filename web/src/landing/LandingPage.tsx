@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
-import { consolePath, navigate } from "../app/routing";
+import { consolePath } from "../app/routing";
 import type { LifecycleData, LifecycleStep } from "../app/LifecycleStrip";
 import type { ModuleId } from "../app/moduleRegistry";
 import { DEFAULT_WORKSPACE, WORKSPACES, type WorkspaceId } from "../app/workspaces";
@@ -13,6 +13,9 @@ import { formatVnd } from "../format/vnd";
 import { t } from "../i18n";
 import { reasonLabel, severityLabel, stageLabel } from "../i18n/labels";
 import { loadMarketing, saveMarketing } from "../state/marketing";
+import type { ThemeId } from "../theme/applyTheme";
+import { HeroLive, type ForeignExample } from "./HeroLive";
+import { Link, go } from "./Link";
 import type { Lang } from "../state/prefs";
 
 /** The showcase order travelling through the F2B2R diagram. */
@@ -31,14 +34,7 @@ type LandingFacts = {
 };
 
 type MethodExamples = {
-  foreign_accum?: {
-    symbol?: string;
-    session_date?: string;
-    hhmm?: string;
-    s_pos?: number;
-    dnfv_vnd?: number;
-    window_min?: number;
-  } | null;
+  foreign_accum?: ForeignExample | null;
   book_pull?: {
     symbol?: string;
     session_date?: string;
@@ -111,30 +107,6 @@ function useLandingScroll() {
   }, []);
 }
 
-function go(e: React.MouseEvent<HTMLAnchorElement>, href: string) {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-  e.preventDefault();
-  navigate(href);
-}
-
-function Link({
-  href,
-  className,
-  testId,
-  children,
-}: {
-  href: string;
-  className?: string;
-  testId?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <a href={href} className={className} data-testid={testId} onClick={(e) => go(e, href)}>
-      {children}
-    </a>
-  );
-}
-
 function CopyButton({ lang, text, testId }: { lang: Lang; text: string; testId?: string }) {
   const [done, setDone] = useState(false);
   return (
@@ -159,11 +131,15 @@ function Header({
   marketing,
   onMarketing,
   onLang,
+  theme,
+  onTheme,
 }: {
   lang: Lang;
   marketing: boolean;
   onMarketing: (on: boolean) => void;
   onLang: (l: Lang) => void;
+  theme: ThemeId;
+  onTheme: (t: ThemeId) => void;
 }) {
   return (
     <header className="uc-lp-header">
@@ -171,17 +147,33 @@ function Header({
         Undercurrent
       </a>
       <div className="uc-lp-header-actions">
-        <label className="uc-lp-switch">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={marketing}
-            aria-checked={marketing}
-            onChange={(e) => onMarketing(e.target.checked)}
-            data-testid="lp-marketing-toggle"
-          />
-          <span>{t(lang, "lp.marketingMode")}</span>
-        </label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={marketing}
+          className="uc-switch"
+          onClick={() => onMarketing(!marketing)}
+          data-testid="lp-marketing-toggle"
+        >
+          <span className="uc-switch-track" aria-hidden="true">
+            <span className="uc-switch-thumb" />
+          </span>
+          {t(lang, "lp.marketingMode")}
+        </button>
+        <div className="uc-segmented" role="group" aria-label={t(lang, "menu.theme")}>
+          {(["classic", "desk"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={theme === id}
+              data-active={theme === id || undefined}
+              onClick={() => onTheme(id)}
+              data-testid={`lp-theme-${id}`}
+            >
+              {t(lang, `theme.${id}`)}
+            </button>
+          ))}
+        </div>
         <select
           value={lang}
           onChange={(e) => onLang(e.target.value as Lang)}
@@ -213,7 +205,12 @@ function ProofCell({
   return (
     <div className="uc-lp-proof-cell" data-testid={testId}>
       <span className="uc-lp-proof-label">{label}</span>
-      <span className="uc-lp-proof-value">{value}</span>
+      <span
+        className="uc-lp-proof-value"
+        data-empty={!/\d/.test(value) || undefined}
+      >
+        {value}
+      </span>
       <span className="uc-lp-proof-sub">{sub}</span>
     </div>
   );
@@ -225,14 +222,17 @@ function ProofStrip({ lang, facts, loading }: { lang: Lang; facts?: LandingFacts
   const sym = facts?.symbols;
   const al = facts?.alerts_last_session;
   const lk = facts?.locks;
-  const symTotal = sym ? (sym.equities ?? 0) + (sym.indices ?? 0) : null;
+  const symTotal = (sym?.equities ?? 0) + (sym?.indices ?? 0) || null;
+  const sessions = s?.collected || null;
+  // A zero count is real only for a session the active engine config can be read against.
+  const alertsKnown = !!al?.session_date && !!facts?.engine_config_hash;
   const locksOk = lk && lk.total ? lk.match === lk.total : false;
   return (
     <section className="uc-lp-proof" aria-label={t(lang, "lp.proof.title")} data-testid="lp-proof">
       <ProofCell
         testId="lp-proof-sessions"
         label={t(lang, "lp.proof.sessions")}
-        value={s?.collected != null ? String(s.collected) : none}
+        value={sessions != null ? String(sessions) : none}
         sub={s?.first ? `${dm(s.first)} – ${dm(s.last)}` : ""}
       />
       <ProofCell
@@ -240,7 +240,7 @@ function ProofStrip({ lang, facts, loading }: { lang: Lang; facts?: LandingFacts
         label={t(lang, "lp.proof.symbols")}
         value={symTotal != null ? String(symTotal) : none}
         sub={
-          sym
+          sym && symTotal
             ? t(lang, "lp.proof.symbolsSub")
                 .replace("{e}", String(sym.equities ?? 0))
                 .replace("{i}", String(sym.indices ?? 0))
@@ -249,9 +249,19 @@ function ProofStrip({ lang, facts, loading }: { lang: Lang; facts?: LandingFacts
       />
       <ProofCell
         testId="lp-proof-alerts"
-        label={t(lang, "lp.proof.alerts").replace("{d}", dm(al?.session_date))}
-        value={al ? String((al.A ?? 0) + (al.B ?? 0)) : none}
-        sub={al ? t(lang, "lp.proof.alertsSub").replace("{a}", String(al.A ?? 0)).replace("{b}", String(al.B ?? 0)) : ""}
+        label={
+          alertsKnown
+            ? t(lang, "lp.proof.alerts").replace("{d}", dm(al?.session_date))
+            : t(lang, "lp.proof.alertsNoSession")
+        }
+        value={alertsKnown ? String((al?.A ?? 0) + (al?.B ?? 0)) : none}
+        sub={
+          alertsKnown
+            ? t(lang, "lp.proof.alertsSub")
+                .replace("{a}", String(al?.A ?? 0))
+                .replace("{b}", String(al?.B ?? 0))
+            : ""
+        }
       />
       <ProofCell
         testId="lp-proof-ingest"
@@ -284,7 +294,8 @@ function stepValue(step: LifecycleStep, lang: Lang): string {
     case "tca":
       return `${formatBps(s.IS_bps as number, lang)} bps`;
     case "position": {
-      const d = Number(s.delta_qty ?? 0);
+      if (s.delta_qty == null) return t(lang, "lp.noData");
+      const d = Number(s.delta_qty);
       return `${d >= 0 ? "+" : ""}${formatQty(d, lang)} ${t(lang, "unit.shares")} ${String(s.symbol || "")}`;
     }
     case "risk": {
@@ -317,12 +328,14 @@ function FlowDiagram({
   return (
     <section className="uc-lp-section" data-testid="lp-flow">
       <h2>{t(lang, "lp.flow.title")}</h2>
-      <p className="uc-lp-lede">
-        {t(lang, "lp.flow.lede")
-          .replace("{id}", SHOWCASE_ORDER)
-          .replace("{sym}", data?.symbol || "—")
-          .replace("{d}", dm(data?.session_date))}
-      </p>
+      {data?.symbol && data.session_date ? (
+        <p className="uc-lp-lede">
+          {t(lang, "lp.flow.lede")
+            .replace("{id}", SHOWCASE_ORDER)
+            .replace("{sym}", data.symbol)
+            .replace("{d}", dm(data.session_date))}
+        </p>
+      ) : null}
       {!steps.length ? (
         <p className="uc-lp-muted">{loading ? "…" : t(lang, "lp.noData")}</p>
       ) : (
@@ -447,7 +460,7 @@ function ModuleBlocks({
     : null;
   const bEx = bp
     ? t(lang, "lp.mod.b.example")
-        .replace("{sym}", bp.symbol || "")
+        .replace("{sym}", bp.symbol === "SSI" ? t(lang, "lp.mod.b.symSsi") : bp.symbol || "")
         .replace("{d}", dm(bp.session_date))
         .replace("{hm}", (bp.ts_hcm || "").slice(11, 19))
         .replace("{q}", formatQty(bp.net_cancel, lang))
@@ -537,6 +550,8 @@ function ModuleBlocks({
 function TrustBlock({ lang, facts }: { lang: Lang; facts?: LandingFacts }) {
   const lk = facts?.locks;
   const sev = facts?.dq?.by_severity || {};
+  // An empty tally means no DQ rows were read, not a verified clean session.
+  const dqKnown = !!facts?.dq?.session_date && Object.keys(sev).length > 0;
   const hash = facts?.engine_config_hash || "";
   return (
     <section className="uc-lp-section" data-testid="lp-trust">
@@ -554,7 +569,7 @@ function TrustBlock({ lang, facts }: { lang: Lang; facts?: LandingFacts }) {
         <div data-testid="lp-trust-hash">
           <dt>{t(lang, "lp.trust.hash")}</dt>
           <dd>
-            <code title={hash || undefined}>{hash ? hash.slice(0, 12) : "—"}</code>{" "}
+            {hash ? <code title={hash}>{hash.slice(0, 12)}</code> : t(lang, "lp.noData")}{" "}
             {hash ? <CopyButton lang={lang} text={hash} testId="lp-copy-hash" /> : null}
           </dd>
         </div>
@@ -563,12 +578,18 @@ function TrustBlock({ lang, facts }: { lang: Lang; facts?: LandingFacts }) {
           <dd>{t(lang, "lp.trust.goldenBody")}</dd>
         </div>
         <div data-testid="lp-trust-dq">
-          <dt>{t(lang, "lp.trust.dq").replace("{d}", dm(facts?.dq?.session_date))}</dt>
+          <dt>
+            {dqKnown
+              ? t(lang, "lp.trust.dq").replace("{d}", dm(facts?.dq?.session_date))
+              : t(lang, "lp.trust.dqNoSession")}
+          </dt>
           <dd>
-            {t(lang, "lp.trust.dqBody")
-              .replace("{e}", String((sev.ERROR ?? 0) + (sev.CRITICAL ?? 0)))
-              .replace("{w}", String(sev.WARN ?? 0))
-              .replace("{i}", String(sev.INFO ?? 0))}{" "}
+            {dqKnown
+              ? t(lang, "lp.trust.dqBody")
+                  .replace("{e}", String((sev.ERROR ?? 0) + (sev.CRITICAL ?? 0)))
+                  .replace("{w}", String(sev.WARN ?? 0))
+                  .replace("{i}", String(sev.INFO ?? 0))
+              : t(lang, "lp.noData")}{" "}
             <Link href={consolePath("ops", "dq")}>{t(lang, "nav.dq")}</Link>
           </dd>
         </div>
@@ -618,18 +639,21 @@ function MarketingPage({ lang }: { lang: Lang }) {
   const f = facts.data?.body.data;
   const l = life.data?.body.data;
   return (
-    <main data-testid="lp-marketing">
+    <main id="lp-main" data-testid="lp-marketing">
       <section className="uc-lp-hero">
-        <h1>{t(lang, "lp.hero.title")}</h1>
-        <p className="uc-lp-sub">{t(lang, "lp.hero.sub")}</p>
-        <div className="uc-lp-ctas">
-          <Link href="/app" className="uc-lp-btn uc-lp-btn-primary" testId="lp-cta-console">
-            {t(lang, "lp.cta.console")}
-          </Link>
-          <Link href={consolePath("ops", "method")} className="uc-lp-btn" testId="lp-cta-method">
-            {t(lang, "lp.cta.method")}
-          </Link>
+        <div className="uc-lp-hero-copy">
+          <h1>{t(lang, "lp.hero.title")}</h1>
+          <p className="uc-lp-sub">{t(lang, "lp.hero.sub")}</p>
+          <div className="uc-lp-ctas">
+            <Link href="/app" className="uc-lp-btn uc-lp-btn-primary" testId="lp-cta-console">
+              {t(lang, "lp.cta.console")}
+            </Link>
+            <Link href={consolePath("ops", "method")} className="uc-lp-btn" testId="lp-cta-method">
+              {t(lang, "lp.cta.method")}
+            </Link>
+          </div>
         </div>
+        <HeroLive lang={lang} example={ex.data?.body.data?.foreign_accum} loading={ex.isLoading} />
       </section>
       <ProofStrip lang={lang} facts={f} loading={facts.isLoading} />
       <FlowDiagram lang={lang} data={l} facts={f} loading={life.isLoading} />
@@ -690,7 +714,7 @@ function PlainPage({ lang }: { lang: Lang }) {
   const locks = pipe.data?.body.data?.locks || [];
   const lockMatch = locks.filter((x) => x.status === "match").length;
   return (
-    <main className="uc-lp-plain" data-testid="lp-plain">
+    <main id="lp-main" className="uc-lp-plain" data-testid="lp-plain">
       <h1>{t(lang, "lp.plain.title")}</h1>
       <p>
         <Link href="/app" testId="lp-plain-console">
@@ -718,7 +742,11 @@ function PlainPage({ lang }: { lang: Lang }) {
       <section data-testid="lp-plain-pipeline">
         <h2>{t(lang, "lp.plain.pipeline")}</h2>
         <p>
-          {t(lang, "lp.plain.locks").replace("{m}", String(lockMatch)).replace("{t}", String(locks.length))}
+          {locks.length
+            ? t(lang, "lp.plain.locks")
+                .replace("{m}", String(lockMatch))
+                .replace("{t}", String(locks.length))
+            : t(lang, "lp.noData")}
         </p>
         <table className="uc-lp-table">
           <thead>
@@ -733,9 +761,9 @@ function PlainPage({ lang }: { lang: Lang }) {
             {[...bySession.entries()].map(([d, row]) => (
               <tr key={d}>
                 <td>{d}</td>
-                <td>{stageLabel(lang, row.ssi)}</td>
-                <td>{stageLabel(lang, row.ingest)}</td>
-                <td>{stageLabel(lang, row.engine)}</td>
+                <td>{row.ssi ? stageLabel(lang, row.ssi) : t(lang, "lp.noData")}</td>
+                <td>{row.ingest ? stageLabel(lang, row.ingest) : t(lang, "lp.noData")}</td>
+                <td>{row.engine ? stageLabel(lang, row.engine) : t(lang, "lp.noData")}</td>
               </tr>
             ))}
           </tbody>
@@ -746,7 +774,17 @@ function PlainPage({ lang }: { lang: Lang }) {
 }
 
 /** Public landing at "/": Marketing Mode (default) or plain facts. Read-only, real API data only. */
-export function LandingPage({ lang, onLang }: { lang: Lang; onLang: (l: Lang) => void }) {
+export function LandingPage({
+  lang,
+  onLang,
+  theme,
+  onTheme,
+}: {
+  lang: Lang;
+  onLang: (l: Lang) => void;
+  theme: ThemeId;
+  onTheme: (t: ThemeId) => void;
+}) {
   useLandingScroll();
   const [marketing, setMarketing] = useState(() => loadMarketing());
   const onMarketing = (on: boolean) => {
@@ -755,7 +793,17 @@ export function LandingPage({ lang, onLang }: { lang: Lang; onLang: (l: Lang) =>
   };
   return (
     <div className="uc-lp" data-testid="landing" data-marketing={marketing ? "on" : "off"}>
-      <Header lang={lang} marketing={marketing} onMarketing={onMarketing} onLang={onLang} />
+      <a href="#lp-main" className="uc-lp-skip">
+        {t(lang, "lp.skip")}
+      </a>
+      <Header
+        lang={lang}
+        marketing={marketing}
+        onMarketing={onMarketing}
+        onLang={onLang}
+        theme={theme}
+        onTheme={onTheme}
+      />
       {marketing ? <MarketingPage lang={lang} /> : <PlainPage lang={lang} />}
       <footer className="uc-lp-footer">{t(lang, "disclaimer.footer")}</footer>
     </div>

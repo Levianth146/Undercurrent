@@ -185,8 +185,6 @@ export function PretradeResults({
               columnDefs={walkCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              headerHeight={24}
-              rowHeight={22}
             />
           </div>
           <button
@@ -221,8 +219,6 @@ export function PretradeResults({
               columnDefs={checkCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              headerHeight={24}
-              rowHeight={22}
               domLayout="normal"
             />
           </div>

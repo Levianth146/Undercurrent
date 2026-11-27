@@ -154,7 +154,7 @@
   padding: 8px 10px;
   background: var(--bg);
   border: 1px solid var(--grid);
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11px;
   overflow-x: auto;
 }
@@ -185,7 +185,7 @@
 }
 
 .method-body code {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-size: 11px;
   background: var(--bg);
   padding: 0 3px;

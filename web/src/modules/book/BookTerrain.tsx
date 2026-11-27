@@ -6,7 +6,7 @@ import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatClockHm } from "../../format/time";
-import { categoryAxisLabel, cssChartColors, exportChartPng } from "../../charts/ucChart";
+import { categoryAxisLabel, useChartColors, exportChartPng } from "../../charts/ucChart";
 import {
   buildGridHeatmapOption,
   buildSurface3DOption,
@@ -103,7 +103,7 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
   const [view, setView] = useState<ViewMode>("2d");
   const [glOk, setGlOk] = useState(false);
   const chartRef = useRef<EChartsType | null>(null);
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
 
   useEffect(() => {
     if (view !== "3d") return;

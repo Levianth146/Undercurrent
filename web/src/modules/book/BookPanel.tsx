@@ -25,7 +25,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
@@ -252,7 +252,7 @@ export function BookPanel({
     [lang],
   );
 
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const chartOption = useMemo(() => {
     const pxSeries = (tl?.bars || [])
       .map((b) => {
@@ -265,8 +265,8 @@ export function BookPanel({
       .filter(Boolean) as [number, number][];
     const kindColor = (k: string) => {
       const u = k.toUpperCase();
-      if (u === "PULL") return colors.down;
-      if (u === "WALL") return colors.warn;
+      if (u === "PULL") return colors.warn;
+      if (u === "WALL") return colors.notice;
       return colors.accent;
     };
     const markers = (tl?.markers || [])
@@ -393,7 +393,7 @@ export function BookPanel({
         </label>
         <span>
           {t(lang, "book.staleTotal")}:{" "}
-          <span style={{ fontFamily: "var(--font-mono)" }}>{data?.STALE_BOOK_totals ?? "—"}</span>
+          <span style={{ fontFamily: "var(--font-num)" }}>{data?.STALE_BOOK_totals ?? "—"}</span>
         </span>
         <label>
           <input
@@ -421,8 +421,6 @@ export function BookPanel({
             columnDefs={rankCols}
             defaultColDef={gridDefaultColDef}
             localeText={gridLocaleText(lang)}
-            headerHeight={24}
-            rowHeight={22}
             onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
             onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
             onRowClicked={(e) => {
@@ -443,7 +441,7 @@ export function BookPanel({
         }}
       >
         <strong>{t(lang, "book.events")}</strong>
-        <span style={{ color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
+        <span style={{ color: "var(--muted)", fontFamily: "var(--font-num)" }}>
           {data?.day_pull_count != null || data?.day_reprice_count != null
             ? `${data?.day_pull_count ?? "—"} ${t(lang, "book.pullCount")} · ${data?.day_reprice_count ?? "—"} ${t(lang, "book.repriceCount")}`
             : `${t(lang, "book.pullCount")} · ${t(lang, "book.repriceCount")}`}
@@ -494,8 +492,6 @@ export function BookPanel({
           columnDefs={eventCols}
           defaultColDef={gridDefaultColDef}
           localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
           onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
           onRowClicked={(e) => {

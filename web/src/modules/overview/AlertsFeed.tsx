@@ -5,6 +5,7 @@ import type { ColDef } from "ag-grid-community";
 import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
 import { alertTypeLabel, gridLocaleText, severityLabel } from "../../i18n/labels";
+import { severityTone } from "../../components/SeverityTag";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
@@ -264,8 +265,9 @@ export function AlertsFeed({
       {
         field: "severity",
         headerName: t(lang, "col.severity"),
-        width: 72,
-        minWidth: 68,
+        cellClass: (p) => `uc-lv uc-lv-${severityTone(p.value as string, "alert")}`,
+        width: 108,
+        minWidth: 104,
         flex: 0,
         valueFormatter: (p) => severityLabel(lang, p.value as string, "alert"),
       },
@@ -314,7 +316,6 @@ export function AlertsFeed({
             columnDefs={cols}
             defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
             localeText={gridLocaleText(lang)}
-            headerHeight={24}
             suppressCellFocus
             suppressHorizontalScroll={false}
             tooltipShowDelay={200}

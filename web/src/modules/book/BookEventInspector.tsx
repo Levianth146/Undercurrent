@@ -29,7 +29,7 @@ function BookSide({
   return (
     <div style={{ flex: 1 }}>
       <div style={{ fontWeight: 600 }}>{title}</div>
-      <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-mono)" }}>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: "var(--font-num)" }}>
         <tbody>
           {(levels.length ? levels : [{}, {}, {}]).slice(0, 3).map((lv, i) => {
             const px = levelPx(lv);
@@ -39,7 +39,7 @@ function BookSide({
               <tr
                 key={i}
                 style={{
-                  background: hit ? "rgba(76,141,203,0.25)" : undefined,
+                  background: hit ? "color-mix(in srgb, var(--accent) 25%, transparent)" : undefined,
                 }}
                 data-highlight={hit ? "1" : undefined}
               >
@@ -124,7 +124,7 @@ export function BookEventInspector({ lang, eventId }: { lang: Lang; eventId: num
           display: "flex",
           gap: 16,
           marginTop: 4,
-          fontFamily: "var(--font-mono)",
+          fontFamily: "var(--font-num)",
           fontSize: 12,
         }}
       >

@@ -18,7 +18,7 @@ export function WeightBar({
   const band =
     w == null ? "neutral" : w > reject ? "reject" : w > warn ? "warn" : "neutral";
   const color =
-    band === "reject" ? "var(--down)" : band === "warn" ? "var(--warn)" : "var(--muted)";
+    band === "reject" ? "var(--lv-reject)" : band === "warn" ? "var(--lv-warn)" : "var(--muted)";
   return (
     <span
       className={`uc-weight-bar uc-weight-${band}`}

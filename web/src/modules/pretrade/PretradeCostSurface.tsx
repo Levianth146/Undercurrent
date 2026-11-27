@@ -5,7 +5,7 @@ import type { EChartsType } from "echarts";
 import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
-import { cssChartColors, exportChartPng } from "../../charts/ucChart";
+import { useChartColors, exportChartPng } from "../../charts/ucChart";
 import {
   buildGridHeatmapOption,
   buildSurface3DOption,
@@ -48,7 +48,7 @@ export function PretradeCostSurface({
   const [view, setView] = useState<ViewMode>("2d");
   const [glOk, setGlOk] = useState(false);
   const chartRef = useRef<EChartsType | null>(null);
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
 
   useEffect(() => {
     if (view !== "3d") return;

@@ -23,7 +23,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
@@ -95,7 +95,7 @@ export function ForeignPanel({
     severity?: string;
     ts?: string;
   }[];
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const chartOption = useMemo(() => {
     const { min: xMin, max: xMax } = sessionTimeBounds(date);
     const { net, sPos, sNeg, alertPts } = mapForeignSeriesPoints(points);
@@ -294,7 +294,7 @@ export function ForeignPanel({
             ) : (
               <ul style={{ margin: "4px 0", paddingLeft: 16 }}>
                 {alerts.map((a, i) => (
-                  <li key={i} style={{ fontFamily: "var(--font-mono)" }}>
+                  <li key={i} style={{ fontFamily: "var(--font-num)" }}>
                     {formatClock(a.ts)} ·{" "}
                     <span title={a.alert_type}>{classLabel(lang, a.alert_type)}</span> ·{" "}
                     {severityLabel(lang, a.severity, "alert")}

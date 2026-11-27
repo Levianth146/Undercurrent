@@ -8,7 +8,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   markLineLabelStyle,
   monoTooltip,
   valueAxis,
@@ -42,7 +42,7 @@ export function PretradeCostCurve({
   rho: string;
   currentNotional?: string | null;
 }) {
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const q = useQuery({
     queryKey: ["pretrade-cost-curve", symbol, side, asOf, rho],
     queryFn: () =>

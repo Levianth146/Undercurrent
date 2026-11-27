@@ -7,6 +7,7 @@ import { formatPrice } from "../../format/price";
 import { formatVnd } from "../../format/vnd";
 import { formatQty } from "../../format/qty";
 import { formatPct } from "../../format/pct";
+import { useChartColors } from "../../charts/ucChart";
 
 type Chip = {
   symbol?: string;
@@ -32,13 +33,22 @@ type SessionTiles = {
   liquidity_vs_adv20?: number | null;
 };
 
-function Spark({ values, up }: { values: number[]; up: boolean }) {
+type Direction = "up" | "down" | "ref";
+
+/** VN board convention: tăng / giảm / tham chiếu. Sign and ▲▼■ back up the colour. */
+function direction(v: number | null): Direction {
+  if (v == null || v === 0) return "ref";
+  return v > 0 ? "up" : "down";
+}
+
+function Spark({ values, dir }: { values: number[]; dir: Direction }) {
+  const colors = useChartColors();
   if (!values.length) {
     return <div style={{ height: 28, color: "var(--muted)", fontSize: 10 }}>—</div>;
   }
   return (
     <ReactECharts
-      style={{ height: 28, width: 96 }}
+      style={{ height: 28, width: "100%" }}
       opts={{ renderer: "canvas" }}
       option={{
         animation: false,
@@ -50,7 +60,7 @@ function Spark({ values, up }: { values: number[]; up: boolean }) {
             type: "line",
             data: values,
             showSymbol: false,
-            lineStyle: { width: 1, color: up ? "var(--up)" : "var(--down)" },
+            lineStyle: { width: 1, color: colors[dir] },
           },
         ],
       }}
@@ -87,13 +97,12 @@ export function MarketStrip({
   const breadth = q.data?.body.data?.breadth || {};
   const tiles = q.data?.body.data?.session_tiles || {};
   const foreignNet = tiles.foreign_net_vnd != null ? Number(tiles.foreign_net_vnd) : null;
-  const foreignUp = foreignNet == null ? true : foreignNet >= 0;
 
   return (
     <div className="uc-market-strip" data-testid="market-strip">
       {chips.map((c) => {
         const chg = c.change_pct == null ? null : Number(c.change_pct);
-        const up = chg == null ? true : chg >= 0;
+        const dir = direction(chg);
         const isBasis = c.symbol === "VN30F1M";
         const basis =
           c.basis_pts == null || c.basis_pts === "" ? null : Number(c.basis_pts);
@@ -106,7 +115,7 @@ export function MarketStrip({
             <span className="uc-last">
               {noData ? t(lang, "state.noData") : formatPrice(c.last, lang)}
             </span>
-            <span className={`uc-chg ${up ? "up" : "down"}`}>
+            <span className={`uc-chg ${chg == null || noData ? "none" : dir}`}>
               {chg == null || noData
                 ? "—"
                 : `${chg >= 0 ? "+" : ""}${chg.toLocaleString(lang === "en" ? "en-US" : "vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`}
@@ -121,7 +130,7 @@ export function MarketStrip({
                       : basis >= 0
                         ? "var(--up)"
                         : "var(--down)",
-                  fontFamily: "var(--font-mono)",
+                  fontFamily: "var(--font-num)",
                   fontSize: 11,
                 }}
                 title={c.contract || undefined}
@@ -134,7 +143,7 @@ export function MarketStrip({
                     )}`}
               </span>
             ) : null}
-            <Spark values={c.spark || []} up={up} />
+            <Spark values={c.spark || []} dir={dir} />
           </div>
         );
       })}
@@ -145,7 +154,7 @@ export function MarketStrip({
           {" / "}
           <span style={{ color: "var(--down)" }}>{breadth.declines ?? "—"}</span>
         </span>
-        <span className="uc-chg" style={{ color: "var(--muted)" }}>
+        <span className="uc-chg" style={{ color: "var(--mk-ref)" }}>
           {t(lang, "market.unchanged")}: {breadth.unchanged ?? "—"}
         </span>
       </div>
@@ -163,7 +172,7 @@ export function MarketStrip({
       </div>
       <div className="uc-market-chip" data-testid="tile-foreign-net">
         <span className="uc-sym">{t(lang, "market.foreignNet")}</span>
-        <span className={`uc-last ${foreignUp ? "uc-chg up" : "uc-chg down"}`}>
+        <span className={`uc-last uc-chg ${foreignNet == null ? "none" : direction(foreignNet)}`}>
           {formatVnd(tiles.foreign_net_vnd, lang)}
         </span>
       </div>

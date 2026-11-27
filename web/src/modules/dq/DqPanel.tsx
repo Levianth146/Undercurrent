@@ -14,7 +14,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   monoTooltip,
   timeDataZoom,
   valueAxis,
@@ -133,7 +133,7 @@ export function DqPanel({
       }>("/dq/trend"),
   });
   const d = q.data?.body.data;
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const issues = d?.issues || [];
   const main = issues.filter((i) => !isTechnicalIssue(i.issue_type));
   const tech = issues.filter((i) => isTechnicalIssue(i.issue_type));
@@ -557,8 +557,6 @@ export function DqPanel({
           columnDefs={symCols}
           defaultColDef={gridDefaultColDef}
           localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
           onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
         />

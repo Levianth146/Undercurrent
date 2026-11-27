@@ -1,45 +1,124 @@
-:root,
-[data-theme="classic"] {
-  --bg: #e9ecef;
-  --panel: #f7f8f9;
-  --grid: #c9ced4;
-  --text: #1e2328;
-  --muted: #5d6670;
-  --accent: #1f5f99;
-  --up: #3fa66b;
-  --down: #d0524b;
-  --warn: #c9a227;
-  --stale: #8c7bb8;
-  /* dataZoom slider — contrast ≥ 3:1 vs panel in both themes */
-  --zoom-border: #5d6670;
-  --zoom-fill: rgba(31, 95, 153, 0.28);
-  --zoom-handle: #1f5f99;
-  --zoom-text: #5d6670;
+/* Single source of design tokens (docs/DESIGN.md). Components use vars only. */
+
+:root {
+  /* type scale */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 36px;
+
+  /* 4/8 spacing grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+
+  --radius: 4px;
+  --radius-lg: 6px;
+
+  /* console metrics */
+  --row-h: 28px;
+  --ctl-h: 24px;
+  --title-h: 28px;
+
+  /* Plex Sans carries Vietnamese and tabular figures: UI text and aligned numbers.
+     Plex Mono ships Latin only here: hashes, codes, snippets. */
   --font-ui: "IBM Plex Sans", "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-num: var(--font-ui);
+  --font-code: "IBM Plex Mono", "IBM Plex Sans", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 
+/* Sáng */
+:root,
+[data-theme="classic"] {
+  color-scheme: light;
+  --bg: #eceef1;
+  --panel: #ffffff;
+  --raised: #f4f6f8;
+  --hover: #eef1f5;
+  --grid: #d5dae0;
+  --grid-strong: #b6bec8;
+  --text: #171c21;
+  --muted: #545e69;
+  --accent: #1c5d99;
+  --on-accent: #ffffff;
+
+  /* VN board convention */
+  --mk-up: #0b7a3e;
+  --mk-down: #bd2f2a;
+  --mk-ref: #8a6300;
+  --mk-ceil: #8032a8;
+  --mk-floor: #08708f;
+
+  /* Thông tin · Chú ý · Cảnh báo · Từ chối */
+  --lv-info: #545e69;
+  --lv-notice: #7a6400;
+  --lv-warn: #a84e00;
+  --lv-reject: #b3261e;
+  --stale: #6a559c;
+
+  --scrim: rgb(23 28 33 / 0.32);
+  --overlay-shadow: 0 4px 12px rgb(23 28 33 / 0.16);
+
+  /* dataZoom slider — contrast ≥ 3:1 vs panel in both themes */
+  --zoom-border: #545e69;
+  --zoom-fill: rgba(28, 93, 153, 0.24);
+  --zoom-handle: #1c5d99;
+  --zoom-text: #545e69;
+}
+
+/* Tối — console default */
 [data-theme="desk"] {
-  --bg: #111417;
-  --panel: #171b1f;
-  --grid: #262b31;
-  --text: #d6dadf;
-  --muted: #8a939c;
-  --accent: #4c8dcb;
-  --up: #3fa66b;
-  --down: #d0524b;
-  --warn: #c9a227;
-  --stale: #8c7bb8;
-  --zoom-border: #8a939c;
-  --zoom-fill: rgba(76, 141, 203, 0.35);
-  --zoom-handle: #4c8dcb;
-  --zoom-text: #8a939c;
+  color-scheme: dark;
+  --bg: #0e1114;
+  --panel: #151a1f;
+  --raised: #1b2127;
+  --hover: #202830;
+  --grid: #29313a;
+  --grid-strong: #3d4752;
+  --text: #dde2e7;
+  --muted: #939da8;
+  --accent: #6aa6dc;
+  --on-accent: #0b1117;
+
+  --mk-up: #3fc07a;
+  --mk-down: #f2675f;
+  --mk-ref: #e6c34a;
+  --mk-ceil: #c585ea;
+  --mk-floor: #41c4de;
+
+  --lv-info: #939da8;
+  --lv-notice: #d9bf4e;
+  --lv-warn: #ee9440;
+  --lv-reject: #f2675f;
+  --stale: #a996d6;
+
+  --scrim: rgb(0 0 0 / 0.5);
+  --overlay-shadow: 0 4px 16px rgb(0 0 0 / 0.45);
+
+  --zoom-border: #939da8;
+  --zoom-fill: rgba(106, 166, 220, 0.3);
+  --zoom-handle: #6aa6dc;
+  --zoom-text: #939da8;
+}
+
+/* Aliases used across components and charts */
+:root,
+[data-theme] {
+  --up: var(--mk-up);
+  --down: var(--mk-down);
+  --warn: var(--lv-warn);
 }
 
 * {
   box-sizing: border-box;
-  border-radius: 0;
 }
 
 html,
@@ -50,7 +129,13 @@ body,
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--fs-sm);
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--font-code);
 }
 
 button,
@@ -58,22 +143,52 @@ input,
 select {
   font: inherit;
   color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--grid);
-  height: 22px;
-  padding: 0 6px;
+  background-color: var(--panel);
+  border: 1px solid var(--grid-strong);
+  border-radius: var(--radius);
+  height: var(--ctl-h);
+  padding: 0 var(--sp-2);
+  touch-action: manipulation;
+}
+
+select {
+  padding-right: var(--sp-1);
+}
+
+button:hover:not(:disabled) {
+  background-color: var(--hover);
 }
 
 button.primary {
-  background: var(--accent);
-  color: #fff;
+  background-color: var(--accent);
+  color: var(--on-accent);
   border-color: var(--accent);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background-color: var(--accent);
+  border-color: var(--text);
 }
 
 button:disabled {
   opacity: 0.45;
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 a {
   color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }

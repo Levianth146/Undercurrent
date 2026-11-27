@@ -261,37 +261,6 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       />
       <QuickRead lang={lang} payload={result?.quick_read} stats={qrStats} />
 
-      <div
-        className="uc-sim-explainer"
-        data-testid="pretrade-sim-explainer"
-        style={{
-          padding: "8px 10px",
-          borderBottom: "1px solid var(--grid)",
-          fontSize: 12,
-          fontFamily: "var(--font-ui)",
-        }}
-      >
-        <strong>{lang === "en" ? "Simulation mechanism" : "Cơ chế mô phỏng"}</strong>
-        <ol style={{ margin: "4px 0 0", paddingLeft: 18, color: "var(--text)" }}>
-          <li>
-            {lang === "en"
-              ? "Run pre-trade (impact + gates)"
-              : "Tính trước giao dịch (chi phí tác động + cổng hạn mức)"}
-          </li>
-          <li>{lang === "en" ? "Place simulated order (no market send)" : "Đặt lệnh mô phỏng (không gửi sàn)"}</li>
-          <li>
-            {lang === "en"
-              ? "Fills on virtual book at ρ when replaying / in-session"
-              : "Khớp theo ρ trên sổ ảo khi chạy lại phiên / trong phiên"}
-          </li>
-          <li>
-            {lang === "en"
-              ? "TCA vs forecast band"
-              : "Đo chi phí thực hiện so với dải dự báo"}
-          </li>
-        </ol>
-      </div>
-
       {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
       {submitErr ? (
         <div style={{ color: "var(--warn)", padding: 8 }} data-testid="pretrade-submit-error">
@@ -314,7 +283,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           <strong>
             {lang === "en" ? "Simulated order" : "Lệnh mô phỏng"} #{submitted.order_id}
           </strong>
-          <div style={{ fontFamily: "var(--font-mono)", marginTop: 4 }}>
+          <div style={{ fontFamily: "var(--font-num)", marginTop: 4 }}>
             {submitted.symbol} ·{" "}
             {String(submitted.side || "").toUpperCase() === "SELL"
               ? t(lang, "order.side.SELL")
@@ -472,7 +441,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
           style={{
             flex: "0 0 auto",
             padding: "6px 8px",
-            fontFamily: "var(--font-mono)",
+            fontFamily: "var(--font-num)",
             fontSize: 12,
             borderBottom: "1px solid var(--grid)",
             display: "flex",
@@ -526,6 +495,31 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             {surface}
           </div>
         </div>
+      </div>
+
+      <div
+        className="uc-sim-explainer"
+        data-testid="pretrade-sim-explainer"
+      >
+        <strong>{lang === "en" ? "Simulation mechanism" : "Cơ chế mô phỏng"}</strong>
+        <ol>
+          <li>
+            {lang === "en"
+              ? "Run pre-trade (impact + gates)"
+              : "Tính trước giao dịch (chi phí tác động + cổng hạn mức)"}
+          </li>
+          <li>{lang === "en" ? "Place simulated order (no market send)" : "Đặt lệnh mô phỏng (không gửi sàn)"}</li>
+          <li>
+            {lang === "en"
+              ? "Fills on virtual book at ρ when replaying / in-session"
+              : "Khớp theo ρ trên sổ ảo khi chạy lại phiên / trong phiên"}
+          </li>
+          <li>
+            {lang === "en"
+              ? "TCA vs forecast band"
+              : "Đo chi phí thực hiện so với dải dự báo"}
+          </li>
+        </ol>
       </div>
     </div>
   );

@@ -4,19 +4,19 @@
 .ag-theme-alpine {
   --ag-font-family: var(--font-ui);
   --ag-font-size: 12px;
-  --ag-row-height: 22px;
-  --ag-header-height: 24px;
+  --ag-row-height: var(--row-h);
+  --ag-header-height: var(--row-h);
   --ag-background-color: var(--panel);
   --ag-foreground-color: var(--text);
   --ag-border-color: var(--grid);
-  --ag-header-background-color: var(--panel);
+  --ag-header-background-color: var(--raised);
   --ag-header-foreground-color: var(--muted);
   --ag-odd-row-background-color: var(--panel);
-  --ag-row-hover-color: var(--bg);
-  --ag-selected-row-background-color: var(--bg);
+  --ag-row-hover-color: var(--hover);
+  --ag-selected-row-background-color: var(--hover);
   --ag-range-selection-border-color: var(--accent);
   --ag-input-focus-border-color: var(--accent);
-  --ag-border-radius: 0;
+  --ag-border-radius: var(--radius);
   --ag-wrapper-border-radius: 0;
 }
 
@@ -44,7 +44,7 @@
 .ag-theme-alpine .ag-cell {
   font-family: var(--font-ui);
   font-size: 12px;
-  line-height: 22px;
+  line-height: calc(var(--row-h) - 2px);
 }
 
 .ag-theme-uc .ag-cell.uc-num,
@@ -53,7 +53,7 @@
 .ag-theme-uc .ag-right-aligned-cell,
 .ag-theme-quartz .ag-right-aligned-cell,
 .ag-theme-alpine .ag-right-aligned-cell {
-  font-family: var(--font-mono);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -77,4 +77,9 @@
 .ag-theme-alpine .ag-cell {
   padding-left: 6px;
   padding-right: 6px;
+}
+
+.ag-theme-uc .ag-cell-focus:not(.ag-cell-range-selected):focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }

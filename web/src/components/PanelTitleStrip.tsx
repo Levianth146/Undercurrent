@@ -46,26 +46,13 @@ export function PanelTitleStrip({
     : undefined;
   return (
     <div data-testid="panel-title">
-      <div
-        style={{
-          height: 22,
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: "0 8px",
-          borderBottom: "1px solid var(--grid)",
-          background: "var(--panel)",
-          fontSize: 12,
-          whiteSpace: "nowrap",
-          overflow: "hidden",
-        }}
-      >
+      <div className="uc-panel-title">
         <strong style={{ fontWeight: 600, flexShrink: 0 }}>{title}</strong>
         {dateSlot ? (
           <span
             style={{
               color: "var(--muted)",
-              fontFamily: "var(--font-mono)",
+              fontFamily: "var(--font-num)",
               overflow: "hidden",
               textOverflow: "ellipsis",
             }}
@@ -82,7 +69,7 @@ export function PanelTitleStrip({
             if (runId) void navigator.clipboard?.writeText(runId);
           }}
           style={{
-            fontFamily: "var(--font-mono)",
+            fontFamily: "var(--font-num)",
             color: "var(--muted)",
             cursor: runId ? "pointer" : "default",
             overflow: "hidden",

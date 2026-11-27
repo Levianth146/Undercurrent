@@ -33,7 +33,8 @@ export function DockHost({
         overflow: "hidden",
       }}
     >
-      <div className="uc-dock-tabs" data-testid="dock-tabs">
+      {/* One open panel needs no tab strip: its title strip already names it. */}
+      <div className="uc-dock-tabs" data-testid="dock-tabs" hidden={open.length < 2}>
         {open.map((id) => (
           <div key={id} className="uc-dock-tab" data-active={active === id ? "1" : "0"}>
             <button
@@ -89,7 +90,7 @@ export function DockHost({
               display: "flex",
               flexDirection: "column",
               borderLeft: i > 0 ? "1px solid var(--grid)" : undefined,
-              outline: active === id ? `1px solid var(--accent)` : undefined,
+              outline: open.length > 1 && active === id ? "1px solid var(--accent)" : undefined,
               outlineOffset: -1,
             }}
             onClick={() => onFocus(id)}

@@ -2,10 +2,10 @@ import type { Quality } from "../api/types";
 
 const colors: Record<string, string> = {
   OK: "var(--muted)",
-  DEGRADED: "var(--warn)",
+  DEGRADED: "var(--lv-notice)",
   STALE: "var(--stale)",
-  NO_DATA: "var(--down)",
-  FAILED: "var(--down)",
+  NO_DATA: "var(--lv-reject)",
+  FAILED: "var(--lv-reject)",
   PENDING_RERUN: "var(--accent)",
 };
 
@@ -39,7 +39,7 @@ export function QualityTag({
   lang?: "vi" | "en";
 }) {
   if (!quality) {
-    return <span style={{ color: "var(--muted)", fontFamily: "var(--font-mono)" }}>—</span>;
+    return <span style={{ color: "var(--muted)", fontFamily: "var(--font-num)" }}>—</span>;
   }
   const q = quality;
   const tip = [stageHint, ...(dqFlags || [])].filter(Boolean).join(" · ") || q;
@@ -50,7 +50,7 @@ export function QualityTag({
         borderLeft: `1px solid ${colors[q] || "var(--muted)"}`,
         paddingLeft: 4,
         color: colors[q] || "var(--muted)",
-        fontFamily: "var(--font-mono)",
+        fontFamily: "var(--font-num)",
       }}
     >
       {qualityLabel(q, lang)}

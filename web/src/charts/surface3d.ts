@@ -151,7 +151,7 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
       borderColor: colors.grid,
       textStyle: {
         color: colors.text,
-        fontFamily: "IBM Plex Mono, ui-monospace, monospace",
+        fontFamily: "IBM Plex Sans, sans-serif",
         fontSize: 11,
       },
       formatter: (p: { data?: number[] | { value?: number[] }; seriesType?: string; name?: string }) => {
@@ -243,7 +243,7 @@ export function buildSurface3DOption(opts: Surface3DOpts): object {
       borderColor: colors.grid,
       textStyle: {
         color: colors.text,
-        fontFamily: "IBM Plex Mono, ui-monospace, monospace",
+        fontFamily: "IBM Plex Sans, sans-serif",
         fontSize: 11,
       },
     },

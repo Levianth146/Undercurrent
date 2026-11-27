@@ -20,7 +20,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   monoTooltip,
   valueAxis,
 } from "../../charts/ucChart";
@@ -104,7 +104,7 @@ export function PortfolioPanel({
         cash_ledger?: Record<string, unknown>[];
       }>(`/portfolio/sim_default/analysis?date=${date}&at=${encodeURIComponent(slot)}`),
   });
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const a = analysis.data?.body.data;
   const navOpt = useMemo(() => {
     const pts = a?.nav_history || [];
@@ -241,8 +241,8 @@ export function PortfolioPanel({
       {
         field: "cash_vnd",
         headerName: t(lang, "portfolio.cash"),
-        minWidth: 100,
-        width: 110,
+        minWidth: 108,
+        width: 116,
         type: "rightAligned",
         cellClass: "uc-num",
         valueGetter: (p) => {
@@ -418,7 +418,7 @@ export function PortfolioPanel({
       <div
         style={{
           padding: "0 10px",
-          fontFamily: "var(--font-mono)",
+          fontFamily: "var(--font-num)",
           fontSize: 12,
           display: "flex",
           gap: 16,
@@ -461,8 +461,6 @@ export function PortfolioPanel({
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
             localeText={gridLocaleText(lang)}
-            headerHeight={24}
-            rowHeight={22}
             suppressHorizontalScroll
             onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
             onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
@@ -537,8 +535,6 @@ export function PortfolioPanel({
               columnDefs={pnlCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              headerHeight={24}
-              rowHeight={22}
               overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
             />
           </div>
@@ -554,8 +550,6 @@ export function PortfolioPanel({
               columnDefs={ledgerCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              headerHeight={24}
-              rowHeight={22}
               overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
             />
           </div>
@@ -577,8 +571,6 @@ export function PortfolioPanel({
               columnDefs={calCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              headerHeight={24}
-              rowHeight={22}
             />
           </div>
         </>

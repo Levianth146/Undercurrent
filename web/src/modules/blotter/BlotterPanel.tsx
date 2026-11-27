@@ -20,7 +20,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   monoTooltip,
   valueAxis,
 } from "../../charts/ucChart";
@@ -160,7 +160,7 @@ export function BlotterPanel({
   const fills = fillsQ.data || [];
   const tcaRaw = (d?.tca as (TcaBlob & Record<string, unknown>) | null) || null;
   const pretradeRaw = (d?.pretrade as Record<string, unknown> | null) || null;
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
 
   const cols = useMemo<ColDef<OrderRow>[]>(
     () => {
@@ -502,8 +502,6 @@ export function BlotterPanel({
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
             localeText={gridLocaleText(lang)}
-            headerHeight={24}
-            rowHeight={22}
             domLayout={gridAuto ? "autoHeight" : "normal"}
             suppressHorizontalScroll
             onGridSizeChanged={(e) => {
@@ -545,7 +543,7 @@ export function BlotterPanel({
           style={{
             flex: "0 0 220px",
             padding: "8px 10px",
-            fontFamily: "var(--font-mono)",
+            fontFamily: "var(--font-num)",
             fontSize: 12,
             display: "flex",
             flexDirection: "column",

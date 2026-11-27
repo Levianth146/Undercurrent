@@ -337,7 +337,7 @@ export function App() {
   };
 
   if (route.kind === "landing") {
-    return <LandingPage lang={lang} onLang={onLang} />;
+    return <LandingPage lang={lang} onLang={onLang} theme={theme} onTheme={onTheme} />;
   }
 
   return (

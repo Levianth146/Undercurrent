@@ -1,4 +1,5 @@
 /** Shared ECharts option fragments — crosshair, mono tooltip, dataZoom, export. */
+import { useMemo, useSyncExternalStore } from "react";
 
 export type ChartColors = {
   text: string;
@@ -6,7 +7,9 @@ export type ChartColors = {
   accent: string;
   up: string;
   down: string;
+  ref: string;
   warn: string;
+  notice: string;
   grid: string;
   panel: string;
 };
@@ -128,10 +131,27 @@ export function cssChartColors(): ChartColors {
     accent: g("--accent", "#1f5f99"),
     up: g("--up", "#3fa66b"),
     down: g("--down", "#d0524b"),
+    ref: g("--mk-ref", "#e6c34a"),
     warn: g("--warn", "#c9a227"),
+    notice: g("--lv-notice", "#d9bf4e"),
     grid: g("--grid", "#c9ced4"),
     panel: g("--panel", "#f4f6f8"),
   };
+}
+
+function subscribeTheme(onChange: () => void): () => void {
+  const mo = new MutationObserver(onChange);
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => mo.disconnect();
+}
+
+const themeSnapshot = () => document.documentElement.getAttribute("data-theme") ?? "";
+
+/** Chart colours that re-resolve when the theme changes (canvas cannot read CSS vars). */
+export function useChartColors(): ChartColors {
+  const theme = useSyncExternalStore(subscribeTheme, themeSnapshot, () => "");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- theme is the cache key
+  return useMemo(() => cssChartColors(), [theme]);
 }
 
 /** @deprecated Prefer formatAxisNumber(v, "vnd", lang). */
@@ -143,7 +163,7 @@ function pointerLabelBase(colors: ChartColors) {
   return {
     backgroundColor: colors.grid,
     color: colors.text,
-    fontFamily: "IBM Plex Mono, monospace",
+    fontFamily: "IBM Plex Sans, sans-serif",
     fontSize: 11,
   };
 }
@@ -230,7 +250,7 @@ export function monoTooltip(
     borderColor: colors.grid,
     textStyle: {
       color: colors.text,
-      fontFamily: "IBM Plex Mono, ui-monospace, monospace",
+      fontFamily: "IBM Plex Sans, sans-serif",
       fontSize: 11,
     },
     formatter: (params: TooltipParam | TooltipParam[]) => {
@@ -298,7 +318,7 @@ export function timeDataZoom(opts?: { left?: number; right?: number; xAxisIndex?
         lineStyle: { color: handle, width: 1 },
         areaStyle: { color: fill },
       },
-      textStyle: { color: text, fontSize: 10, fontFamily: "IBM Plex Mono, monospace" },
+      textStyle: { color: text, fontSize: 10, fontFamily: "IBM Plex Sans, sans-serif" },
       labelFormatter,
     },
   ];
@@ -409,7 +429,11 @@ export function markLineLabelStyle(colors: ChartColors) {
 
 export function exportChartPng(chart: { getDataURL?: (o: object) => string } | null, name: string) {
   if (!chart?.getDataURL) return;
-  const url = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#fff" });
+  const url = chart.getDataURL({
+    type: "png",
+    pixelRatio: 2,
+    backgroundColor: cssChartColors().panel,
+  });
   const a = document.createElement("a");
   a.href = url;
   a.download = `${name}.png`;

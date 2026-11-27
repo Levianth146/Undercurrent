@@ -299,8 +299,6 @@ export function OverviewPanel({
               columnDefs={cols}
               defaultColDef={{ ...gridDefaultColDef, resizable: true }}
               localeText={gridLocaleText(lang)}
-              headerHeight={24}
-              rowHeight={22}
               suppressCellFocus
               domLayout="normal"
               onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}

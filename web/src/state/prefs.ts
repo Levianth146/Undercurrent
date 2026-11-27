@@ -9,10 +9,10 @@ const THEME_KEY = "uc.theme";
 
 export function loadPrefs(): Prefs {
   const lang = (localStorage.getItem(KEY) as Lang) || "vi";
-  const theme = (localStorage.getItem(THEME_KEY) as ThemeId) || "classic";
+  const theme = (localStorage.getItem(THEME_KEY) as ThemeId) || "desk";
   return {
     lang: lang === "en" ? "en" : "vi",
-    theme: theme === "desk" ? "desk" : "classic",
+    theme: theme === "classic" ? "classic" : "desk",
   };
 }
 

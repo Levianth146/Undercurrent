@@ -8,7 +8,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
@@ -35,7 +35,7 @@ export function OverviewIntradayChart({
         `/market/${date}/intraday?at=${encodeURIComponent(slot)}`,
       ),
   });
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const vn30 = q.data?.body.data?.vn30 || [];
   const foreign = q.data?.body.data?.foreign_net || [];
   const option = useMemo(() => {

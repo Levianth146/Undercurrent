@@ -12,6 +12,7 @@ import { formatVnd } from "../../format/vnd";
 import { t } from "../../i18n";
 import { alertTypeLabel, gridLocaleText, reasonLabel, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
+import { severityTone } from "../../components/SeverityTag";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 type WeightRow = {
@@ -110,10 +111,10 @@ export function RiskOverviewPanel({
         flex: 1,
         minWidth: 110,
         valueFormatter: (p) => t(lang, `risk.level.${String(p.value)}`),
-        cellClassRules: {
-          "uc-sev-reject": (p) => p.value === "REJECT",
-          "uc-sev-warn": (p) => p.value === "WARN",
-        },
+        cellClass: (p) =>
+          p.value === "WARN" || p.value === "REJECT"
+            ? `uc-lv uc-lv-${severityTone(p.value as string)}`
+            : "",
       },
       {
         field: "qty",
@@ -197,7 +198,8 @@ export function RiskOverviewPanel({
       {
         field: "severity",
         headerName: t(lang, "risk.severity"),
-        width: 84,
+        width: 100,
+        cellClass: (p) => `uc-lv uc-lv-${severityTone(p.value as string, "alert")}`,
         valueFormatter: (p) => severityLabel(lang, p.value as string, "alert"),
       },
     ],

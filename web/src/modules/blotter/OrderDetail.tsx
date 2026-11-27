@@ -13,7 +13,7 @@ import {
   categoryAxisLabel,
   chartGrid,
   chartLegend,
-  cssChartColors,
+  useChartColors,
   formatGmt7Hm,
   monoTooltip,
   timeDataZoom,
@@ -54,7 +54,7 @@ export function OrderDetail({
     model.arrival_px != null
       ? `${legendArrival} ${formatPrice(model.arrival_px, lang)}`
       : legendArrival;
-  const colors = useMemo(() => cssChartColors(), []);
+  const colors = useChartColors();
   const lastCum = model.cum_qty_series[model.cum_qty_series.length - 1];
   const lastCumQty = lastCum?.[1] ?? model.cum_qty[model.cum_qty.length - 1] ?? 0;
   const lastCumTs = lastCum?.[0] ?? null;
@@ -224,23 +224,23 @@ export function OrderDetail({
         >
           <div>
             <div>{t(lang, "blotter.is")}</div>
-            <div style={{ fontFamily: "var(--font-mono)" }}>{formatBps(model.is_bps)}</div>
+            <div style={{ fontFamily: "var(--font-num)" }}>{formatBps(model.is_bps)}</div>
           </div>
           <div>
             <div>{t(lang, "blotter.fee")}</div>
-            <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-fee">
+            <div style={{ fontFamily: "var(--font-num)" }} data-testid="order-fee">
               {formatVnd(model.fee_vnd, lang)}
             </div>
           </div>
           <div>
             <div>{t(lang, "blotter.forecast")}</div>
-            <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-forecast">
+            <div style={{ fontFamily: "var(--font-num)" }} data-testid="order-forecast">
               {forecast ? `[${formatBps(forecast[0])}, ${formatBps(forecast[1])}]` : "—"}
             </div>
           </div>
           <div>
             <div>{t(lang, "blotter.refusedQty")}</div>
-            <div style={{ fontFamily: "var(--font-mono)" }} data-testid="order-phantom-qty">
+            <div style={{ fontFamily: "var(--font-num)" }} data-testid="order-phantom-qty">
               {model.refused_qty != null && model.refused_qty > 0
                 ? lang === "en"
                   ? `Phantom liquidity ${formatQty(model.refused_qty, lang)} sh`

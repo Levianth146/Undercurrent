@@ -208,8 +208,6 @@ export function ForeignRankingGrid({
           columnDefs={cols}
           defaultColDef={{ ...gridDefaultColDef, resizable: true }}
           localeText={gridLocaleText(lang)}
-          headerHeight={24}
-          rowHeight={22}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
           onFirstDataRendered={(e) => {
             fitAgGridToViewport(e.api);
