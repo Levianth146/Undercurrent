@@ -7,6 +7,7 @@ import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { PanelState } from "../../components/PanelState";
 import { t } from "../../i18n";
 import { gridLocaleText, stageLabel } from "../../i18n/labels";
+import { moduleLabel } from "../../i18n/moduleLabels";
 import type { Lang } from "../../state/prefs";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { formatMarketTs } from "../../format/time";
@@ -44,7 +45,7 @@ function lockName(lang: Lang, r: LockRow): string {
   const base = t(lang, `pipeline.lock.${r.kind}`);
   if (!r.ref) return base;
   if (r.kind === "tca") return `${base} #${r.ref}`;
-  if (r.kind === "module_logic") return `${base} ${r.ref}`;
+  if (r.kind === "module_logic") return `${base} · ${moduleLabel(lang, r.ref)}`;
   return `${t(lang, "pipeline.lock.session")} ${dm(r.ref)} · ${base}`;
 }
 
