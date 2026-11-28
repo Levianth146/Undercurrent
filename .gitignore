@@ -27,11 +27,7 @@ coverage/
 *.tmp
 *.swp
 
-reports/foreign/
-reports/book/
-reports/pretrade/
-reports/tca/
-reports/e2e-screens/
+reports/
 
 web/node_modules/
 web/dist/

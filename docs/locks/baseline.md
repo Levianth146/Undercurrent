@@ -265,6 +265,118 @@ from 0.015129 to 0.015281 without changing any output hash.
   row for row, to a snapshot of the previous v5 results.
 - Sim, portfolio and `ref.daily_bar` table checksums did not change during the rerun.
 
+### A v6 + bars-v2 logic re-lock (approved Nam 2026-11-28)
+
+**Versions bumped:** `MODULE_LOGIC_BARS` **`bars-v2`** (new lock key; the previous bars logic,
+`bars-v1`, was not recorded in the lock) and `MODULE_LOGIC_A` `foreign-flow-v5` →
+**`foreign-flow-v6`**. B `book-integrity-v7`, sim `sim-execution-v2`, config `01676cf3…` and
+`hash_scheme` 2 are unchanged.
+
+**Written from** `verify_locks.py --candidate` after a full engine cycle on HEAD `ef221fd`
+(all modules, `bar_reuse=false`; the nine engine stages were marked dirty, ssi and ingest
+stayed clean, nothing refetched). Bars, A, B, TCA and inputs are identical to the candidate
+reviewed before the commits (run on `e747dc8` plus the same code). `verify_locks` attributes
+every mismatch as `LOGIC_DRIFT`, on bars and A only; no `INPUTS_CHANGED`; every day's `inputs`
+block equals the previous one.
+
+New `provenance.run_id` values:
+- `REPLAY-2026-11-16-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-17-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-18-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-19-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-20-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-23-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-25-ef221fdcc92e-01676cf362e2`
+- `REPLAY-2026-11-26-ef221fdcc92e-01676cf362e2`
+
+**What changed in logic**
+- `bars-v2` (FORMULAS §0.4a): cumulative counters are monotone series, so a brief dip is not
+  a reset and its recovery is not counted twice; each foreign side is booked on its own;
+  lunch publications are booked in the first afternoon bar; a real reset needs ≥ 20
+  consecutive low frames and ≥ 60 s. v1 had discarded 257 of 60 750 equity and 694 of 4 560
+  futures 60 s bars over the nine sessions.
+- `foreign-flow-v6`: foreign room and futures context are as of each bar (no whole-day
+  values); the futures context counts one bar resolution (60 s). v6 alone, on v1 bars,
+  added and removed no alert.
+
+| date | bars (prev → new) | A (prev → new) | B |
+|------|------|------|------|
+| 2026-11-16 | `80d8444c` → `f606cc25` | `68020cc5` → `a52cb3c8` | `f308e1f2` same |
+| 2026-11-17 | `a5c629d9` → `67a438dc` | `a54387ec` → `c592202c` | `4496a6b9` same |
+| 2026-11-18 | `929da371` → `cbf8b573` | `19421a58` → `e261cac5` | `d622e809` same |
+| 2026-11-19 | `e5f7558c` → `bcffba47` | `7c9904f9` → `4f9244df` | `660471c0` same |
+| 2026-11-20 | `34d4a387` → `ed915130` | `6ebec83e` → `347b0bf0` | `c1c2713f` same |
+| 2026-11-23 | `9fb392fa` → `59429275` | `8e17e493` → `028a9ce0` | `188d172b` same |
+| 2026-11-25 | `40d5647a` → `94ba1f88` | `35fd3a0d` → `546afe1e` | `1d7548f4` same |
+| 2026-11-26 | `3042e1b4` → `54064def` | `c52a6535` → `bfaea93e` | `bd798c00` same |
+| 2026-11-27 | `a6466894` (not locked) | `1bcbf0d8` (not locked) | `c8b11e86` (not locked) |
+
+TCA `tca_order_42` `b6f2d6e1…` and `tca_order_43` `3c932304…` unchanged. B hashes, B alerts,
+metrics and book events, PULL/REPRICE and the sim tables are unchanged. A grid of 1 080
+pretrade requests gave identical results (measured on the identical `e747dc8` candidate).
+
+**Module A alerts per day** (27/11 is listed for completeness; it is not a locked day).
+Shifted = same (symbol, type) with start 1–5 one-minute bars apart, matched one to one.
+Causes come from replaying Module A on v1 bars plus each combination of causes; the replay
+reproduces both versions exactly. R = restored discarded bar, S = foreign side no longer
+held back by a NULL other side, L = lunch booking, mixed = more than one cause suffices
+alone or only a combination does. The dip double count explains none (it changed no 60 s
+bar).
+
+| date | A alerts (v5 → v6 + bars-v2) | same start | shifted | removed | added | removed R/S/L/mixed | added R/S/L/mixed |
+|------|------|------|------|------|------|------|------|
+| 2026-11-16 | 141 → 137 | 119 | 5 | 17 | 13 | 10/2/2/3 | 6/4/3/0 |
+| 2026-11-17 | 146 → 132 | 117 | 7 | 22 | 8 | 20/1/0/1 | 5/1/2/0 |
+| 2026-11-18 | 132 → 133 | 101 | 6 | 25 | 26 | 19/0/3/3 | 7/15/4/0 |
+| 2026-11-19 | 164 → 139 | 121 | 8 | 35 | 10 | 31/1/0/3 | 8/1/0/1 |
+| 2026-11-20 | 161 → 156 | 131 | 7 | 23 | 18 | 21/2/0/0 | 9/7/1/1 |
+| 2026-11-23 | 176 → 173 | 153 | 8 | 15 | 12 | 8/4/1/2 | 4/7/1/0 |
+| 2026-11-25 | 111 → 94 | 76 | 6 | 29 | 12 | 21/6/0/2 | 8/4/0/0 |
+| 2026-11-26 | 142 → 140 | 130 | 5 | 7 | 5 | 5/0/1/1 | 4/0/1/0 |
+| 2026-11-27 | 147 → 139 | 124 | 5 | 18 | 10 | 16/1/1/0 | 5/1/3/1 |
+| all 9 | 1320 → 1243 | 1072 | 57 | 191 | 114 | 151/17/8/15 | 56/40/15/3 |
+
+**The 95-alert finding.** A bar discarded by v1 carried no flow and no quality flag, so
+Module A read it as "no class": it ended the open alert and reset the 3-bar hold.
+- **95** v1 classification alerts ended exactly on a discarded bar (in v2, 7 alerts end on
+  those bars). After the 10-minute cooldown the same signal could open as new rows.
+- Of the **191** truly removed alerts, **95** (a separate count that happens to match: 93 R,
+  2 mixed) are pieces of one v2 alert that was open before the discarded bar and still open
+  at the removed alert's start. Of the rest, 41 start while another same-direction v2 alert
+  is open, 15 have another type in the same direction within 5 bars, 33 have no
+  same-direction v2 alert and 7 are one-minute spikes.
+
+**Bar-flow acceptance on raw data** (`tests/integration/test_bar_flow_acceptance.py`, slow,
+run on `ef221fd`): for every symbol and session, Σ bar flows (volume, value, foreign buy and
+sell quantity; 15 s and 60 s) equals the change of the exchange running totals over
+continuous trading: **2,280 identities, 0 mismatches, 0 `CUM_RESET` bars**; VN30F
+front month 2026-11-18 = **−3,142** contracts at both resolutions. This is not the full-day
+total: ATO, ATC, put-through and post-close volume are in no bar. The real-reset rule never
+fired on these sessions and is covered by synthetic tests only.
+
+**One test expectation changed:** MSN 2026-11-19 14:25 labelled run 82 → 81 minutes
+(restored bars and the lunch booking change the same-session baseline).
+
+**Deferred, not part of this re-lock**
+- **A v7, baselines (§A9 / §0.6):** the engine never passes prior-session `ΔNFV` or FShare
+  samples to Module A, so every session uses the same-session expanding baseline (all 6 750
+  A bars of 27/11 are `WARMUP_SAME_SESSION`). §A9 allows this only with fewer than 5 prior
+  sessions. One early bar can therefore shift later `zA` for the rest of the day.
+- **A v7, missing bar (§A10):** §A10 ends an alert on a missing bar; the code skips the
+  alert lifecycle for flagged missing bars, so the alert stays open.
+- **A v7, reopen rows:** a reopened signal can write a generic row and its escalation child
+  within a minute, so alert row counts overstate separate signals.
+- **pretrade-v2** (separate logic version): every caller passes an empty volume profile
+  since the first pretrade commit (`f020e88`), so the schedule uses flat ADV20/225 even with
+  ≥ 5 prior sessions, and the main paths start the schedule at the open instead of the
+  `as_of` slot (§C5). Applying the formula literally is not enough: per-slot medians sum to
+  a median 36 % of ADV20, which yields `MULTI_DAY` results shorter than one day. The formula
+  needs a decision first. `LIMITATIONS.md` also states the flat profile is used only below
+  5 prior sessions, which is not what the code does.
+
+Local evidence, not part of the repository (`reports/` is never committed, project rule):
+`reports/relock_v6_bars_v2/`.
+
 ## Lock rule: never restore or edit lock values by hand (Nam 2026-11-26)
 
 Lock values (`docs/locks/hashes_lock.json`, and `exec.sim_order.tca` / any table a lock

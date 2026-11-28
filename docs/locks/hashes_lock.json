@@ -1,14 +1,15 @@
 {
   "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
   "hash_scheme": 2,
-  "MODULE_LOGIC_A": "foreign-flow-v5",
+  "MODULE_LOGIC_BARS": "bars-v2",
+  "MODULE_LOGIC_A": "foreign-flow-v6",
   "MODULE_LOGIC_B": "book-integrity-v7",
   "MODULE_LOGIC_SIM": "sim-execution-v2",
   "tca_order_42": "b6f2d6e1863eb15c66ef32aa6d951e446b23e832bfa282de152965108085a333",
   "tca_order_43": "3c93230424ff59eac5849a97e6c493430d02c0eb0365a205f25175c7b4849880",
   "2026-11-16": {
-    "bars_hash": "sha256:80d8444c8d7fc480b325909ff17e8fac0271f68a01467d7f63163db5a537035d",
-    "metrics_alerts_hash": "68020cc561e4bc887daa961c5462837b568190acf375fd0aa8bcc1349d2ca648",
+    "bars_hash": "sha256:f606cc25ebc016745ae3256d731b82042675c794e763d96e489362077d353b6f",
+    "metrics_alerts_hash": "a52cb3c83edc151daea0860f08e8d0af0958be8db88a7923b586672668dae90d",
     "book_events_alerts_hash": "f308e1f258c94b271522c9ed33280b66012a690827d4c8336327410e09cc0644",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -17,15 +18,15 @@
       "ledger_state_hash": "sha256:f5b13d00a9936a2639d9fdd00fa34ab39c662e547f80c2b99acbc118163edb82"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-16-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-16-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-17": {
-    "bars_hash": "sha256:a5c629d96bb1d3b951cbc3c6552fc8ad4365f97d32505a18e50c42bd58e209b6",
-    "metrics_alerts_hash": "a54387eca3ff0f7158e4da676c7cde9608fc62c571e4dd83ff9a632dd01e778a",
+    "bars_hash": "sha256:67a438dc2d791a26b8a95e73b1750b7a4ed513f18a4511538dbc008b2c120966",
+    "metrics_alerts_hash": "c592202cf4c33025501a5d6e7baaa4bf7b0c7efdb5befbd949e35aad1b57fa98",
     "book_events_alerts_hash": "4496a6b9392e7a16a4a6c6f75684d49b3e301a0e9bf75bec9fe985bff90b917d",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -34,15 +35,15 @@
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-17-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-17-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-18": {
-    "bars_hash": "sha256:929da371c6474f2221c18319b0e9b6099d6e124d30b573f94a081182e8614e8e",
-    "metrics_alerts_hash": "19421a58d62f1275fdfd454aa87979f8400f351ea108591a04e3e739cbc84ede",
+    "bars_hash": "sha256:cbf8b573429bf953407128c23f563b2d8a9b72175ee1045ba4f56170c52f46e9",
+    "metrics_alerts_hash": "e261cac568e5923b09776ec1dedd3a419f9311f5faeec71b0bb0d05118825e5a",
     "book_events_alerts_hash": "d622e8094002eb07a3d94dff07d267cfc21cf240499d3c1e5eb83c56edc22178",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -51,15 +52,15 @@
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-18-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-18-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-19": {
-    "bars_hash": "sha256:e5f7558c4d3471aa983c8e4c92dafee644f7dac2ccb097e10f366ca82384b37a",
-    "metrics_alerts_hash": "7c9904f9011e7b0a2f775a3016f4c6630f01161071dbc17883258122586d3af9",
+    "bars_hash": "sha256:bcffba4777bf601293ef0ec6ece72d035297d05cbd7198119b5e4dd3d2afe0ae",
+    "metrics_alerts_hash": "4f9244df7fc707b92077b7dc9d0436cbc5330ca440275b0fcb98f4e3d0d44cea",
     "book_events_alerts_hash": "660471c027c3d7d1c0aedd490e36dbf82adc6249954139ed82334d509bcc6214",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -68,15 +69,15 @@
       "ledger_state_hash": "sha256:238ff9f3f39bd4531b31b96b909dfd2aa86a5fef25c2000b88f6070c237da8ec"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-19-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-19-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-20": {
-    "bars_hash": "sha256:34d4a387e3c520ca9090a29c4d9bd48a93e41a53cf215192cf597cb84759c2e3",
-    "metrics_alerts_hash": "6ebec83e6d8a2c642895b197068193484c134e27ad3b058650c74279ca92cbc9",
+    "bars_hash": "sha256:ed915130844735320a4aca5ad4486d27ee3c7feb5ed858256cb5e20760240eca",
+    "metrics_alerts_hash": "347b0bf09dcb47c57db2e0b58547a91a77f9107fa1650cb0137cc8a4f9b0e95d",
     "book_events_alerts_hash": "c1c2713f6848345575fd3758b0cff51d27dd4036a9c913ed646a2f357a5f3c48",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -85,15 +86,15 @@
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-20-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-20-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-23": {
-    "bars_hash": "sha256:9fb392fafd41dc4bf9250f47ea8f0badd5ec8186b638fe67ccdf5852b475844e",
-    "metrics_alerts_hash": "8e17e49376514bbf6f97a808636da4c98278aaf2ddba37bce13258e736c233d1",
+    "bars_hash": "sha256:59429275f49b565704f7bf4607c43f5b8a6b8233d547d50ae718733dd3fa261d",
+    "metrics_alerts_hash": "028a9ce0abee8bde24644222b10fd80181da3de245b611af58b7b5123fde77fc",
     "book_events_alerts_hash": "188d172bad3e7365ae43d3e1cc23219466bfb452d3574fd36c8c1702e7ccb632",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -102,15 +103,15 @@
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-23-1ebfe31a690b-01676cf362e2",
+      "run_id": "REPLAY-2026-11-23-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-25": {
-    "bars_hash": "sha256:40d5647a5273ffedeae2b1478eacea424ee80e6381dd6adeee78ce34e89bc82a",
-    "metrics_alerts_hash": "35fd3a0d6d044e3cd973139511b810dcd7873e6e93f1f0dd7e45ebcb0596f415",
+    "bars_hash": "sha256:94ba1f88d6bac8ea7842cb8f3f3bf61d7f97d92d8a894ac04fd9886443adbd36",
+    "metrics_alerts_hash": "546afe1e84c54ac79654cdd64246e2a0a8535bfa467e1a8e680feb946f4c774d",
     "book_events_alerts_hash": "1d7548f43bfb400f60433a8fb2d2c7abd6fd86efaac3ec907cc98436ecf24b32",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -119,15 +120,15 @@
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-25-1ebfe31a690b-01676cf362e2",
+      "run_id": "REPLAY-2026-11-25-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
   "2026-11-26": {
-    "bars_hash": "sha256:3042e1b4c2b039d31b3785f6b4684f4b3fb729d940042eade967efe59fb61231",
-    "metrics_alerts_hash": "c52a6535d22be3e664609dd0d470089bbc56eabee7819585a914760d2ee57ee6",
+    "bars_hash": "sha256:54064def1c09a900c3a4032cd69021b6485dab456e9467ecff38e7830829cc01",
+    "metrics_alerts_hash": "bfaea93ecb5b7a9166aa955396e83d31cec97f0fb8e5033fa9d20e88d8f01689",
     "book_events_alerts_hash": "bd798c00e27c040b650e2d5b2358c4e5eeec31070d30e1aea18fb97a262c5c91",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
@@ -136,11 +137,11 @@
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-26-1ebfe31a690b-01676cf362e2",
+      "run_id": "REPLAY-2026-11-26-ef221fdcc92e-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
-  "note": "re-lock 2026-11-27 from full cycle run (git 7a46fab + working tree, all modules, no bar reuse); bars/B content identical to the previous lock (old-config 5ea6cc70 + scheme-1 reproduction, 7/7 days); A adds foreign-room ru only (0 alerts added/removed/re-severitied, 0 gained ROOM_TIGHT; max ru MBB 0.945); TCA 42 = sim-execution-v2 (forecast band in payload); hash_scheme 2; 2026-11-26 added."
+  "note": "re-lock 2026-11-28 from a full engine cycle on ef221fd (all modules, no bar reuse): bars-v1 -> bars-v2 and foreign-flow-v5 -> v6; bars and A hashes moved on all 8 locked days; B, TCA 42/43, config_hash, hash_scheme and all inputs blocks unchanged; A baseline (FORMULAS A9) deferred to A v7. See baseline.md."
 }
