@@ -30,9 +30,12 @@ import json
 import re
 import subprocess
 import sys
-from datetime import date
+from collections.abc import Iterable, Mapping
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
@@ -57,10 +60,24 @@ def _load_locks() -> dict[str, Any]:
     return json.loads(LOCK_PATH.read_text(encoding="utf-8"))
 
 
+_MODULE_KEYS = (
+    ("MODULE_LOGIC_BARS", "bars"),
+    ("MODULE_LOGIC_A", "A"),
+    ("MODULE_LOGIC_B", "B"),
+    ("MODULE_LOGIC_SIM", "sim"),
+)
+# content hash → (lock key, module) that owns it
+_HASH_OWNER = {
+    "bars_hash": ("MODULE_LOGIC_BARS", "bars"),
+    "metrics_alerts_hash": ("MODULE_LOGIC_A", "A"),
+    "book_events_alerts_hash": ("MODULE_LOGIC_B", "B"),
+}
+
+
 def _check_module_logic(locks: dict[str, Any]) -> list[str]:
     """Fail when lock MODULE_LOGIC_* ≠ live MODULE_LOGIC_VERSION."""
     failures: list[str] = []
-    for key, mod in (("MODULE_LOGIC_A", "A"), ("MODULE_LOGIC_B", "B"), ("MODULE_LOGIC_SIM", "sim")):
+    for key, mod in _MODULE_KEYS:
         locked = locks.get(key)
         if locked is None:
             continue
@@ -84,18 +101,12 @@ def _hash_drift_while_logic_unchanged(
     """Content hash drifted but MODULE_LOGIC still matches lock → explicit FAIL reason."""
     if not expect or got == expect:
         return None
-    # Which module owns this hash key
-    mod_key = (
-        "MODULE_LOGIC_A"
-        if key == "metrics_alerts_hash"
-        else "MODULE_LOGIC_B"
-        if key == "book_events_alerts_hash"
-        else None
-    )
-    if mod_key is None:
+    owner = _HASH_OWNER.get(key)
+    if owner is None:
         return f"{day}: {key} mismatch"
+    mod_key, module = owner
     locked = locks.get(mod_key)
-    live = MODULE_LOGIC_VERSION.get("A" if mod_key.endswith("_A") else "B")
+    live = MODULE_LOGIC_VERSION.get(module)
     if locked is not None and str(locked) == str(live):
         return (
             f"{day}: {key} changed while {mod_key}={locked!r} unchanged — "
@@ -349,6 +360,28 @@ def _check_stage_ok(conn: Any, d: date) -> tuple[bool, str]:
     return True, "ok"
 
 
+_HCM = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def _engine_representation(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Stored rows as the engine hashed them. The content hash covers the text of each
+    value, and the DB returns the same data in other forms: UTC timestamps (engine
+    +07:00), Decimal book prices (engine float), metric ``details`` as JSON text."""
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        conv: dict[str, Any] = {}
+        for key, value in row.items():
+            if isinstance(value, datetime):
+                value = value.astimezone(_HCM)
+            elif isinstance(value, Decimal):
+                value = float(value)
+            elif key == "details" and isinstance(value, str):
+                value = json.loads(value)
+            conv[key] = value
+        out.append(conv)
+    return out
+
+
 def _hashes_for_day(conn: Any, d: date, cfg: str) -> dict[str, Any]:
     """Prefer stage_run output_hashes (authoritative post-ok write); else recompute."""
     row = get_stage_run(conn, session_date=d, stage="engine")
@@ -454,6 +487,7 @@ def _hashes_for_day(conn: Any, d: date, cfg: str) -> dict[str, Any]:
                 """
                 SELECT * FROM analytics.book_event
                 WHERE session_date = :d AND config_hash = :h
+                ORDER BY event_id
                 """
             ),
             {"d": d, "h": cfg},
@@ -461,8 +495,14 @@ def _hashes_for_day(conn: Any, d: date, cfg: str) -> dict[str, Any]:
     ]
     return {
         "bars_hash": _bars_hash(_norm(bars)) if bars else "",
-        "metrics_alerts_hash": metrics_alerts_hash(mets, als),
-        "book_events_alerts_hash": book_events_alerts_hash(full_events, bmets, bals),
+        "metrics_alerts_hash": metrics_alerts_hash(
+            _engine_representation(mets), _engine_representation(als)
+        ),
+        "book_events_alerts_hash": book_events_alerts_hash(
+            _engine_representation(full_events),
+            _engine_representation(bmets),
+            _engine_representation(bals),
+        ),
         "pull": pull,
         "reprice": reprice,
     }
@@ -607,6 +647,7 @@ def _print_candidate(dates: list[str], cfg: str) -> int:
     cand: dict[str, Any] = {
         "config_hash": cfg,
         "hash_scheme": HASH_SCHEME,
+        "MODULE_LOGIC_BARS": MODULE_LOGIC_VERSION.get("bars"),
         "MODULE_LOGIC_A": MODULE_LOGIC_VERSION.get("A"),
         "MODULE_LOGIC_B": MODULE_LOGIC_VERSION.get("B"),
     }

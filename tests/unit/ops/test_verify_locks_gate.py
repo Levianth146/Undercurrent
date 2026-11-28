@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -227,3 +228,44 @@ def test_candidate_tca_refuses_results_not_from_live_logic() -> None:
     out, refused = vl._candidate_tca(locks, cur, live_sim="sim-execution-v2")
     assert out == {"MODULE_LOGIC_SIM": "sim-execution-v2", "tca_order_42": "new42"}
     assert refused and "tca_order_43" in refused[0]
+
+
+def test_stored_rows_are_converted_to_engine_representation() -> None:
+    """DB rows come back as UTC datetimes, Decimal book prices and JSON-text details."""
+    utc = datetime(2026, 11, 23, 2, 15, tzinfo=UTC)
+    [row] = vl._engine_representation(
+        [{"ts": utc, "ended_at": None, "price": Decimal("19500.00"), "qty": 100,
+          "details": '{"ru": 0.5, "warmup": []}'}]
+    )
+    assert row["ts"].isoformat() == "2026-11-23T09:15:00+07:00"
+    assert (row["price"], type(row["price"])) == (19500.0, float)
+    assert row["details"] == {"ru": 0.5, "warmup": []}
+    assert (row["qty"], row["ended_at"]) == (100, None)
+    # already-converted values pass through
+    assert vl._engine_representation([row]) == [row]
+
+
+def test_bars_logic_is_gated_and_attributed() -> None:
+    live = {"A": "foreign-flow-v6", "B": "book-integrity-v7", "bars": "bars-v2"}
+    with patch.object(vl, "MODULE_LOGIC_VERSION", live):
+        fails = vl._check_module_logic({"MODULE_LOGIC_BARS": "bars-v1"})
+        unchanged = vl._hash_drift_while_logic_unchanged(
+            day="2026-11-19", key="bars_hash", got="a", expect="b",
+            locks={"MODULE_LOGIC_BARS": "bars-v2"},
+        )
+        bumped = vl._hash_drift_while_logic_unchanged(
+            day="2026-11-19", key="bars_hash", got="a", expect="b",
+            locks={"MODULE_LOGIC_BARS": "bars-v1"},
+        )
+    assert any("MODULE_LOGIC_BARS" in f for f in fails)
+    assert unchanged is not None and "unchanged" in unchanged
+    assert bumped == "2026-11-19: bars_hash mismatch"
+
+
+def test_lock_status_shows_the_bars_logic_row_once_locked() -> None:
+    from undercurrent.ops.lock_status import lock_status_rows
+
+    [row] = lock_status_rows(MagicMock(), {"MODULE_LOGIC_BARS": "bars-v1"},
+                             engine_config_hash=None)
+    assert (row["ref"], row["status"], row["expected"], row["actual"]) == (
+        "bars", "mismatch", "v1", "v2")
