@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time as time_module
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
@@ -412,8 +414,14 @@ def test_7_speed_sleep_before_process(capsys: pytest.CaptureFixture[str]) -> Non
         modules = "bars"
 
     sleeps: list[float] = []
+    test_thread = threading.get_ident()
+    real_sleep = time_module.sleep
 
     def fake_sleep(sec: float) -> None:
+        # The patch is process-wide: leave other threads (sentry.monitor) alone.
+        if threading.get_ident() != test_thread:
+            real_sleep(sec)
+            return
         sleeps.append(sec)
 
     with patch("undercurrent.engine.main.time.sleep", side_effect=fake_sleep):

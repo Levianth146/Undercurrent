@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -14,7 +15,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 WEB = ROOT / "web"
-DIST = WEB / "dist"
+# Own output dir: web/dist may have been built with a real browser DSN (.env.local).
+DIST = WEB / "node_modules" / ".cache" / "uc-e2e-dist"
+_EMBEDDED_DSN = re.compile(r"https://[0-9a-f]{16,}@[A-Za-z0-9.-]*sentry")
 
 
 def _free_port() -> int:
@@ -50,14 +53,19 @@ def web_base_url() -> Iterator[str]:
         need_build = newest_src > index.stat().st_mtime
     if need_build:
         build = subprocess.run(
-            ["npm", "run", "build"],
+            ["npm", "run", "build", "--", "--outDir", str(DIST), "--emptyOutDir"],
             cwd=WEB,
+            # Process env wins over .env* files: no browser Sentry during e2e.
+            env={**os.environ, "VITE_SENTRY_DSN_WEB": "", "VITE_CI": "1"},
             capture_output=True,
             text=True,
             check=False,
         )
         if build.returncode != 0:
             pytest.fail(f"web build failed:\n{build.stdout}\n{build.stderr}")
+
+    if any(_EMBEDDED_DSN.search(p.read_text(errors="ignore")) for p in DIST.rglob("*.js")):
+        pytest.fail("e2e web bundle embeds a Sentry DSN")  # never print the match
 
     env = os.environ.copy()
     env["UC_WEB_DIST"] = str(DIST)

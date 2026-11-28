@@ -6,7 +6,42 @@ import os
 from collections.abc import Iterator
 
 import pytest
+import sentry_sdk
 from hypothesis import HealthCheck, settings
+from sentry_sdk.transport import HttpTransportCore
+
+# --- Sentry isolation ---------------------------------------------------------
+# api/main.py builds the app, and so initializes Sentry, when imported: during
+# collection, before PYTEST_CURRENT_TEST exists. Env vars win over .env files, so
+# blank every DSN before any test module is imported; child processes inherit this.
+_SENTRY_DSN_ENV = {
+    "SENTRY_DSN",  # read by sentry_sdk itself when no dsn is passed
+    "SENTRY_DSN_API",
+    "SENTRY_DSN_CYCLE",
+    "SENTRY_DSN_COLLECTOR",
+    "VITE_SENTRY_DSN_WEB",
+}
+for _name in _SENTRY_DSN_ENV | {k for k in os.environ if k.startswith("SENTRY_DSN")}:
+    os.environ[_name] = ""
+
+
+def _refuse_network_transport(*_args: object, **_kwargs: object) -> None:
+    raise RuntimeError("tests must not open a Sentry network transport")
+
+
+HttpTransportCore.__init__ = _refuse_network_transport  # type: ignore[method-assign]
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    if sentry_sdk.get_client().is_active():
+        pytest.exit("a Sentry client is active after test collection", returncode=3)
+
+
+@pytest.fixture(autouse=True)
+def _no_active_sentry_client() -> Iterator[None]:
+    yield
+    assert not sentry_sdk.get_client().is_active(), "test left a Sentry client active"
+
 
 # --- Hypothesis profiles (item 3) -------------------------------------------
 settings.register_profile(
