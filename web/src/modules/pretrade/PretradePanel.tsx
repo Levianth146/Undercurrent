@@ -13,6 +13,7 @@ import { PretradeForm, type PretradeTicket } from "./PretradeForm";
 import { PretradeResults, type PretradeOut } from "./PretradeResults";
 import { PretradeCostCurve } from "./PretradeCostCurve";
 import { PretradeCostSurface } from "./PretradeCostSurface";
+import { whenLoaded } from "../../format/pending";
 
 function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
@@ -240,6 +241,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     result?.impact_bps != null
       ? `${formatBps(result.impact_bps[0])}–${formatBps(result.impact_bps[1])}`
       : "—";
+  // The first run starts in an effect, so "no result and no error yet" is also pending.
+  const pending = busy || (!result && !err);
   const sess = sessionFromAsOf(ticket.asOf);
   const nextStep =
     lang === "en"
@@ -258,6 +261,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         quality={env.quality}
         runId={env.run_id}
         configHash={env.hash}
+        pending={pending}
       />
       <QuickRead lang={lang} payload={result?.quick_read} stats={qrStats} />
 
@@ -463,10 +467,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
             })}
           </span>
           <span>
-            {t(lang, "blotter.forecast")}: {forecastBand}
+            {t(lang, "blotter.forecast")}: {whenLoaded(lang, pending, forecastBand)}
           </span>
           <span>
-            {t(lang, "pretrade.minutes")}: {result?.minutes != null ? String(result.minutes) : "—"}
+            {t(lang, "pretrade.minutes")}:{" "}
+            {whenLoaded(lang, pending, result?.minutes != null ? String(result.minutes) : "—")}
           </span>
         </div>
         <div className="uc-pretrade-layout-row">

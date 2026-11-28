@@ -31,6 +31,7 @@ import {
   timeDataZoom,
   valueAxis,
 } from "../../charts/ucChart";
+import { whenLoaded } from "../../format/pending";
 
 connect("book-module");
 
@@ -368,6 +369,7 @@ export function BookPanel({
         configHash={day.data?.body.engine_config_hash}
         stageHint={day.data?.body.stage_hint}
         dqFlags={day.data?.body.dq_flags}
+        pending={day.isLoading}
       />
       <QuickRead lang={lang} payload={data?.quick_read} />
       {day.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
@@ -393,7 +395,9 @@ export function BookPanel({
         </label>
         <span>
           {t(lang, "book.staleTotal")}:{" "}
-          <span style={{ fontFamily: "var(--font-num)" }}>{data?.STALE_BOOK_totals ?? "—"}</span>
+          <span style={{ fontFamily: "var(--font-num)" }}>
+            {whenLoaded(lang, day.isLoading, String(data?.STALE_BOOK_totals ?? "—"))}
+          </span>
         </span>
         <label>
           <input
@@ -407,7 +411,7 @@ export function BookPanel({
       </div>
       {ranking.length === 0 ? (
         <div className="uc-empty-one-line" data-testid="book-ranking">
-          {t(lang, "book.rankingEmpty")}
+          {whenLoaded(lang, day.isLoading, t(lang, "book.rankingEmpty"))}
         </div>
       ) : (
         <div
@@ -489,6 +493,7 @@ export function BookPanel({
         <AgGridReact
           theme={theme}
           rowData={events}
+          loading={day.isLoading}
           columnDefs={eventCols}
           defaultColDef={gridDefaultColDef}
           localeText={gridLocaleText(lang)}
@@ -517,6 +522,7 @@ export function BookPanel({
               lang={lang}
               title={`${t(lang, "book.timeline")} · ${symbol}`}
               option={chartOption}
+              loading={timeline.isLoading}
               fill
               group="book-module"
               exportName={`book-timeline-${symbol}`}

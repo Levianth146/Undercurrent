@@ -15,6 +15,7 @@ import { formatQty } from "../../format/qty";
 import { formatVnd } from "../../format/vnd";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
+import { whenLoaded } from "../../format/pending";
 
 export type PretradeTicket = {
   symbol: string;
@@ -173,7 +174,7 @@ export function PretradeForm({
       <label htmlFor="pt-notional">{t(lang, "pretrade.notional")}</label>
       {ticket.useQty ? (
         <output id="pt-notional" className="uc-pt-derived" data-testid="pretrade-notional-derived">
-          ≈ {derivedNotional != null ? formatVnd(derivedNotional, lang) : "—"}
+          ≈ {whenLoaded(lang, ctx.isLoading, derivedNotional != null ? formatVnd(derivedNotional, lang) : "—")}
         </output>
       ) : (
         <span className="uc-pt-unit-field">
@@ -205,7 +206,12 @@ export function PretradeForm({
         </span>
       ) : (
         <output id="pt-qty" className="uc-pt-derived" data-testid="pretrade-qty-derived">
-          ≈ {derivedQty != null ? `${formatQty(derivedQty, lang)} ${t(lang, "unit.shares")}` : "—"}
+          ≈{" "}
+          {whenLoaded(
+            lang,
+            ctx.isLoading,
+            derivedQty != null ? `${formatQty(derivedQty, lang)} ${t(lang, "unit.shares")}` : "—",
+          )}
         </output>
       )}
 

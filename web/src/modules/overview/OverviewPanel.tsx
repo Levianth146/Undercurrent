@@ -16,6 +16,7 @@ import { MarketStrip } from "./MarketStrip";
 import { OverviewIntradayChart } from "./OverviewIntradayChart";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
+import { whenLoaded } from "../../format/pending";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -251,6 +252,7 @@ export function OverviewPanel({
         configHash={sessions.data?.body.engine_config_hash}
         stageHint={sessions.data?.body.stage_hint}
         dqFlags={sessions.data?.body.dq_flags}
+        pending={sessions.isLoading}
       />
       <MarketStrip lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {sessions.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
@@ -296,6 +298,7 @@ export function OverviewPanel({
             <AgGridReact<SessionRow>
               theme={theme}
               rowData={rows}
+              loading={sessions.isLoading}
               columnDefs={cols}
               defaultColDef={{ ...gridDefaultColDef, resizable: true }}
               localeText={gridLocaleText(lang)}
@@ -330,7 +333,7 @@ export function OverviewPanel({
             {kpiItems.map((it) => (
               <div key={it.key} className="uc-dq-kpi-item" title={it.tip || it.label}>
                 <dt>{it.label}</dt>
-                <dd className="uc-num">{it.value}</dd>
+                <dd className="uc-num">{whenLoaded(lang, dq.isLoading, it.value)}</dd>
               </div>
             ))}
           </dl>

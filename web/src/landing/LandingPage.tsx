@@ -9,6 +9,7 @@ import { formatBps } from "../format/bps";
 import { formatPct } from "../format/pct";
 import { formatQty } from "../format/qty";
 import { formatClockHm } from "../format/time";
+import { whenLoaded } from "../format/pending";
 import { formatVnd } from "../format/vnd";
 import { t } from "../i18n";
 import { reasonLabel, severityLabel, stageLabel } from "../i18n/labels";
@@ -217,7 +218,7 @@ function ProofCell({
 }
 
 function ProofStrip({ lang, facts, loading }: { lang: Lang; facts?: LandingFacts; loading: boolean }) {
-  const none = loading ? "…" : t(lang, "lp.noData");
+  const none = t(lang, loading ? "state.loading" : "lp.noData");
   const s = facts?.sessions;
   const sym = facts?.symbols;
   const al = facts?.alerts_last_session;
@@ -314,11 +315,13 @@ function FlowDiagram({
   data,
   facts,
   loading,
+  factsLoading,
 }: {
   lang: Lang;
   data?: LifecycleData;
   facts?: LandingFacts;
   loading: boolean;
+  factsLoading: boolean;
 }) {
   const byId = new Map((data?.steps || []).map((s) => [s.id, s]));
   const steps = STEP_ORDER.map((id) => byId.get(id)).filter((s): s is LifecycleStep => !!s);
@@ -337,7 +340,7 @@ function FlowDiagram({
         </p>
       ) : null}
       {!steps.length ? (
-        <p className="uc-lp-muted">{loading ? "…" : t(lang, "lp.noData")}</p>
+        <p className="uc-lp-muted">{t(lang, loading ? "state.loading" : "lp.noData")}</p>
       ) : (
         <ol className="uc-lp-flow" aria-label={t(lang, "lp.flow.title")}>
           {lanes.map((ws, row) => (
@@ -383,16 +386,20 @@ function FlowDiagram({
           >
             <Link href={consolePath("ops", "pipeline")} className="uc-lp-stop-link">
               <span className="uc-lp-stop-value">
-                {t(lang, "lp.flow.ops")
-                  .replace("{h}", cfg || "—")
-                  .replace("{m}", String(lk?.match ?? "—"))
-                  .replace("{t}", String(lk?.total ?? "—"))
-                  .replace(
-                    "{st}",
-                    lk?.total
-                      ? t(lang, lk.match === lk.total ? "lp.locks.ok" : "lp.locks.bad")
-                      : "",
-                  )}
+                {whenLoaded(
+                  lang,
+                  factsLoading,
+                  t(lang, "lp.flow.ops")
+                    .replace("{h}", cfg || "—")
+                    .replace("{m}", String(lk?.match ?? "—"))
+                    .replace("{t}", String(lk?.total ?? "—"))
+                    .replace(
+                      "{st}",
+                      lk?.total
+                        ? t(lang, lk.match === lk.total ? "lp.locks.ok" : "lp.locks.bad")
+                        : "",
+                    ),
+                )}
               </span>
             </Link>
           </li>
@@ -408,6 +415,7 @@ function ModuleCard({
   title,
   body,
   example,
+  loading,
   href,
   lang,
 }: {
@@ -416,6 +424,7 @@ function ModuleCard({
   title: string;
   body: string;
   example: string | null;
+  loading: boolean;
   href: string;
   lang: Lang;
 }) {
@@ -425,7 +434,7 @@ function ModuleCard({
       <h3>{title}</h3>
       <p>{body}</p>
       <p className="uc-lp-example" data-testid={`${testId}-example`}>
-        {example ?? t(lang, "lp.noData")}
+        {example ?? t(lang, loading ? "state.loading" : "lp.noData")}
       </p>
       <Link href={href} className="uc-lp-card-link">
         {t(lang, "lp.openInConsole")}
@@ -438,10 +447,14 @@ function ModuleBlocks({
   lang,
   ex,
   life,
+  exLoading,
+  lifeLoading,
 }: {
   lang: Lang;
   ex?: MethodExamples;
   life?: LifecycleData;
+  exLoading: boolean;
+  lifeLoading: boolean;
 }) {
   const fa = ex?.foreign_accum;
   const bp = ex?.book_pull;
@@ -500,6 +513,7 @@ function ModuleBlocks({
           title={t(lang, "lp.mod.a.title")}
           body={t(lang, "lp.mod.a.body")}
           example={aEx}
+          loading={exLoading}
           href={
             fa
               ? `${consolePath("front", "foreign", { symbol: fa.symbol })}?date=${fa.session_date}`
@@ -513,6 +527,7 @@ function ModuleBlocks({
           title={t(lang, "lp.mod.b.title")}
           body={t(lang, "lp.mod.b.body")}
           example={bEx}
+          loading={exLoading}
           href={
             bp
               ? `${consolePath("front", "book")}?symbol=${bp.symbol}&date=${bp.session_date}`
@@ -526,6 +541,7 @@ function ModuleBlocks({
           title={t(lang, "lp.mod.c.title")}
           body={t(lang, "lp.mod.c.body")}
           example={cEx}
+          loading={lifeLoading}
           href={
             life?.session_date
               ? `${consolePath("front", "pretrade")}?date=${life.session_date}`
@@ -539,6 +555,7 @@ function ModuleBlocks({
           title={t(lang, "lp.mod.tca.title")}
           body={t(lang, "lp.mod.tca.body")}
           example={tcaEx}
+          loading={exLoading}
           href={consolePath("back", "blotter", { orderId: String(tc?.order_id ?? SHOWCASE_ORDER) })}
           lang={lang}
         />
@@ -547,7 +564,16 @@ function ModuleBlocks({
   );
 }
 
-function TrustBlock({ lang, facts }: { lang: Lang; facts?: LandingFacts }) {
+function TrustBlock({
+  lang,
+  facts,
+  loading,
+}: {
+  lang: Lang;
+  facts?: LandingFacts;
+  loading: boolean;
+}) {
+  const none = t(lang, loading ? "state.loading" : "lp.noData");
   const lk = facts?.locks;
   const sev = facts?.dq?.by_severity || {};
   // An empty tally means no DQ rows were read, not a verified clean session.
@@ -562,14 +588,14 @@ function TrustBlock({ lang, facts }: { lang: Lang; facts?: LandingFacts }) {
           <dd>
             {lk?.total
               ? `${lk.match}/${lk.total} · ${lk.match === lk.total ? t(lang, "lp.locks.ok") : t(lang, "lp.locks.bad")}`
-              : t(lang, "lp.noData")}{" "}
+              : none}{" "}
             <Link href={consolePath("ops", "pipeline")}>{t(lang, "nav.pipeline")}</Link>
           </dd>
         </div>
         <div data-testid="lp-trust-hash">
           <dt>{t(lang, "lp.trust.hash")}</dt>
           <dd>
-            {hash ? <code title={hash}>{hash.slice(0, 12)}</code> : t(lang, "lp.noData")}{" "}
+            {hash ? <code title={hash}>{hash.slice(0, 12)}</code> : none}{" "}
             {hash ? <CopyButton lang={lang} text={hash} testId="lp-copy-hash" /> : null}
           </dd>
         </div>
@@ -589,7 +615,7 @@ function TrustBlock({ lang, facts }: { lang: Lang; facts?: LandingFacts }) {
                   .replace("{e}", String((sev.ERROR ?? 0) + (sev.CRITICAL ?? 0)))
                   .replace("{w}", String(sev.WARN ?? 0))
                   .replace("{i}", String(sev.INFO ?? 0))
-              : t(lang, "lp.noData")}{" "}
+              : none}{" "}
             <Link href={consolePath("ops", "dq")}>{t(lang, "nav.dq")}</Link>
           </dd>
         </div>
@@ -656,9 +682,21 @@ function MarketingPage({ lang }: { lang: Lang }) {
         <HeroLive lang={lang} example={ex.data?.body.data?.foreign_accum} loading={ex.isLoading} />
       </section>
       <ProofStrip lang={lang} facts={f} loading={facts.isLoading} />
-      <FlowDiagram lang={lang} data={l} facts={f} loading={life.isLoading} />
-      <ModuleBlocks lang={lang} ex={ex.data?.body.data} life={l} />
-      <TrustBlock lang={lang} facts={f} />
+      <FlowDiagram
+        lang={lang}
+        data={l}
+        facts={f}
+        loading={life.isLoading}
+        factsLoading={facts.isLoading}
+      />
+      <ModuleBlocks
+        lang={lang}
+        ex={ex.data?.body.data}
+        life={l}
+        exLoading={ex.isLoading}
+        lifeLoading={life.isLoading}
+      />
+      <TrustBlock lang={lang} facts={f} loading={facts.isLoading} />
       <Quickstart lang={lang} />
       <section className="uc-lp-closing" data-testid="lp-closing">
         <h2>{t(lang, "lp.closing.title")}</h2>
@@ -736,7 +774,7 @@ function PlainPage({ lang }: { lang: Lang }) {
       <section data-testid="lp-plain-health">
         <h2>{t(lang, "lp.plain.health")}</h2>
         <pre data-raw="true" translate="no">
-          {hs ? JSON.stringify(hs, null, 2) : health.isLoading ? "…" : t(lang, "lp.noData")}
+          {hs ? JSON.stringify(hs, null, 2) : t(lang, health.isLoading ? "state.loading" : "lp.noData")}
         </pre>
       </section>
       <section data-testid="lp-plain-pipeline">
@@ -746,7 +784,7 @@ function PlainPage({ lang }: { lang: Lang }) {
             ? t(lang, "lp.plain.locks")
                 .replace("{m}", String(lockMatch))
                 .replace("{t}", String(locks.length))
-            : t(lang, "lp.noData")}
+            : t(lang, pipe.isLoading ? "state.loading" : "lp.noData")}
         </p>
         <table className="uc-lp-table">
           <thead>

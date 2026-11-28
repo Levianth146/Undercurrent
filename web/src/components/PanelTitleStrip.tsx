@@ -29,6 +29,7 @@ export function PanelTitleStrip({
   configHash,
   stageHint,
   dqFlags,
+  pending,
 }: {
   lang: Lang;
   title: string;
@@ -39,6 +40,8 @@ export function PanelTitleStrip({
   configHash?: string | null;
   stageHint?: string | null;
   dqFlags?: string[] | null;
+  /** The panel's request is still in flight. */
+  pending?: boolean;
 }) {
   const runShort = shortRunId(runId);
   const qualityTip = configHash
@@ -61,7 +64,11 @@ export function PanelTitleStrip({
             {dateSlot}
           </span>
         ) : null}
-        <QualityTag quality={quality} stageHint={stageHint} dqFlags={dqFlags} lang={lang} />
+        {pending ? (
+          <span style={{ color: "var(--muted)" }}>{t(lang, "state.loading")}</span>
+        ) : (
+          <QualityTag quality={quality} stageHint={stageHint} dqFlags={dqFlags} lang={lang} />
+        )}
         <MetricTip lang={lang} tipKey="tip.quality" title={qualityTip} />
         <span
           title={runId || undefined}
@@ -77,7 +84,7 @@ export function PanelTitleStrip({
             maxWidth: 120,
           }}
         >
-          {runShort}
+          {pending ? "" : runShort}
         </span>
       </div>
       {descKey ? (

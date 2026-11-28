@@ -12,12 +12,12 @@ export const METHOD_HIGHLIGHTS: MethodHighlight[] = [
     title: { vi: "Mô-đun B — ví dụ", en: "Module B — case" },
     bullets: [
       {
-        vi: "VHM bán 60 600 · rút 201 900 cp (tường 228 200)",
-        en: "VHM ask 60,600 · pull 201,900 sh (wall 228,200)",
+        vi: "Rút lệnh: khối biến mất mà khớp hay dời giá không giải thích được",
+        en: "PULL: depth removed that neither trades nor a reprice explain",
       },
       {
-        vi: "2026-11-23 11:17:30 — rút ròng ~88% so với tường",
-        en: "2026-11-23 11:17:30 — net pull ~88% of wall",
+        vi: "Dời giá và rút lệnh loại trừ nhau trên cùng một tường",
+        en: "REPRICE and PULL are mutually exclusive on one wall",
       },
     ],
   },
@@ -26,12 +26,12 @@ export const METHOD_HIGHLIGHTS: MethodHighlight[] = [
     title: { vi: "Mô-đun C / chi phí — ví dụ", en: "Module C / TCA — case" },
     bullets: [
       {
-        vi: "Lệnh 42 VIC 10 tỷ: IS 14,01 vs 16,18–30,35 bps",
-        en: "Order 42 VIC 10bn: IS 14.01 vs 16.18–30.35 bps",
+        vi: "Dải dự báo từ mô hình căn bậc hai; cổng so với hạn mức cấu hình",
+        en: "Square-root forecast band; the gate checks configured limits",
       },
       {
-        vi: "Chi phí thực dưới giữa dải dự báo — phát lại vòng hở",
-        en: "IS below mid band — open-loop replay",
+        vi: "Phát lại vòng hở: so chi phí thực với dải dự báo",
+        en: "Open-loop replay: realised cost against the forecast band",
       },
     ],
   },

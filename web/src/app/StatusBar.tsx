@@ -7,6 +7,7 @@ import { formatClock, formatMarketTs } from "../format/time";
 import { isLiveStale } from "../format/stale";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
+import { whenLoaded } from "../format/pending";
 
 type DqData = {
   quality?: string;
@@ -121,6 +122,8 @@ export function StatusBar({
       }`
     : t(lang, "status.ssi");
 
+  const health = (text: string) => whenLoaded(lang, q.isLoading, text);
+
   return (
     <footer className="uc-status-bar" data-testid="status-bar">
       {disconnected ? (
@@ -129,46 +132,48 @@ export function StatusBar({
       <div className="uc-status-primary">
         <Chip
           label={t(lang, "status.mode")}
-          value={(() => {
-            const m = body?.mode;
-            if (!m) return "—";
-            const key = `status.mode.${String(m).toUpperCase()}`;
-            const lab = t(lang, key);
-            return lab !== key ? lab : String(m);
-          })()}
+          value={health(
+            (() => {
+              const m = body?.mode;
+              if (!m) return "—";
+              const key = `status.mode.${String(m).toUpperCase()}`;
+              const lab = t(lang, key);
+              return lab !== key ? lab : String(m);
+            })(),
+          )}
         />
         <Chip
           label={t(lang, "status.dq")}
-          value={String(sessionDq)}
+          value={whenLoaded(lang, dq.isLoading, String(sessionDq))}
           title={t(lang, "status.dq.full")}
           testId="status-dq"
         />
         <Chip
           label={t(lang, "status.asOf")}
-          value={asOfVal}
+          value={health(asOfVal)}
           title={`${t(lang, "status.asOf.full")}: ${formatMarketTs(dataTime)}`}
         />
         <Chip
           label={t(lang, "status.frames")}
-          value={neoVal}
+          value={whenLoaded(lang, dq.isLoading, neoVal)}
           title={neoTitle}
           testId="status-neo-frames"
         />
-        <Chip label={t(lang, "status.ssi")} value={ssiVal} title={ssiTitle} />
+        <Chip label={t(lang, "status.ssi")} value={health(ssiVal)} title={ssiTitle} />
         <Chip
           label={t(lang, "status.latency")}
-          value={rtt}
+          value={health(rtt)}
           title={t(lang, "status.latency.full")}
           testId="status-latency"
         />
         <Chip
           label={t(lang, "status.hash")}
-          value={hash8}
+          value={health(hash8)}
           title={data?.engine_config_hash || undefined}
         />
       </div>
       <div className="uc-status-secondary" aria-hidden={false}>
-        <Chip label={t(lang, "status.lastRefresh")} value={refreshed} />
+        <Chip label={t(lang, "status.lastRefresh")} value={health(refreshed)} />
         <span className="uc-status-clock">{clock}</span>
       </div>
       <span

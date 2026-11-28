@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
 import { formatBps } from "../../format/bps";
 import { formatPct } from "../../format/pct";
+import { tidyPercent, tidySummary } from "./summaryText";
 import {
   useChartColors,
   chartGrid,
@@ -165,7 +166,7 @@ export function BatchEvalPanel({
   }, [bias, buckets, coverage, d, lang]);
 
   const biasChart = useMemo(() => {
-    const names = buckets.map((b) => String(b.name || b.bucket || ""));
+    const names = buckets.map((b) => tidyPercent(String(b.name || b.bucket || "")));
     const vals = buckets.map((b) => Number(b.bias_bps ?? b.bias ?? 0));
     return {
       backgroundColor: "transparent",
@@ -178,7 +179,8 @@ export function BatchEvalPanel({
       xAxis: {
         type: "category" as const,
         data: names,
-        axisLabel: { ...categoryAxisLabel(colors), rotate: 0 },
+        // every bucket is labelled; none may be dropped to avoid overlap
+        axisLabel: { ...categoryAxisLabel(colors), rotate: 0, interval: 0, hideOverlap: false },
       },
       yAxis: valueAxis(colors, lang, "bps", {
         splitLine: { lineStyle: { color: colors.grid } },
@@ -203,6 +205,7 @@ export function BatchEvalPanel({
         quality={q.data?.body.quality || list.data?.body.quality}
         runId={q.data?.body.run_id || selected || undefined}
         configHash={q.data?.body.engine_config_hash}
+        pending={list.isLoading || q.isLoading}
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {!list.isLoading && runs.length === 0 ? (
@@ -324,13 +327,13 @@ export function BatchEvalPanel({
               data-testid="batch-conclusion"
               style={{ margin: 0, fontFamily: "var(--font-ui)", fontSize: 12, color: "var(--text)" }}
             >
-              {conclusion}
+              {tidySummary(conclusion)}
             </p>
           ) : null}
           {buckets.length ? (
-            <>
+            <div className="uc-batch-buckets">
               <table
-                style={{ borderCollapse: "collapse", width: "100%" }}
+                style={{ borderCollapse: "collapse", width: "100%", alignSelf: "start" }}
                 data-testid="batch-buckets"
               >
                 <thead>
@@ -346,7 +349,7 @@ export function BatchEvalPanel({
                 </thead>
                 <tbody>
                   {buckets.slice(0, 40).map((b) => {
-                    const name = String(b.name || b.bucket || "—");
+                    const name = tidyPercent(String(b.name || b.bucket || "—"));
                     return (
                       <tr key={name}>
                         <td style={{ borderBottom: "1px solid var(--grid)", padding: 4 }}>
@@ -380,7 +383,6 @@ export function BatchEvalPanel({
               <div
                 className="uc-chart-host"
                 data-testid="batch-bias-chart"
-                style={{ flex: "1 1 220px", minHeight: 200 }}
               >
                 <ChartFrame
                   lang={lang}
@@ -390,7 +392,7 @@ export function BatchEvalPanel({
                   exportName="batch-bias-by-bucket"
                 />
               </div>
-            </>
+            </div>
           ) : null}
         </div>
       ) : null}

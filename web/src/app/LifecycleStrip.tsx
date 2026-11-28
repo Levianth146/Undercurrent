@@ -96,7 +96,9 @@ export function LifecycleStrip({
                 title={label}
               >
                 <span className="uc-lifecycle-step-label">{t(lang, `lifecycle.${id}`)}</span>
-                {status === "ok" ? (
+                {loading ? (
+                  <span className="uc-lifecycle-missing">{t(lang, "state.loading")}</span>
+                ) : status === "ok" ? (
                   <span className="uc-lifecycle-ok">✓</span>
                 ) : status === "na" ? (
                   <span className="uc-lifecycle-missing" aria-hidden="true">—</span>

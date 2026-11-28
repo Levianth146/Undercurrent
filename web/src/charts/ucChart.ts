@@ -427,6 +427,16 @@ export function markLineLabelStyle(colors: ChartColors) {
   };
 }
 
+/**
+ * Expose a mounted chart on its DOM node: PNG export from the menu bar, and e2e checks of
+ * canvas text and axis ranges. Every ECharts instance must be registered.
+ */
+export function registerChart(chart: { getDom: () => HTMLElement }): void {
+  const dom = chart.getDom() as HTMLElement & { __ucEcharts?: unknown };
+  dom.__ucEcharts = chart;
+  dom.setAttribute("data-uc-echarts", "1");
+}
+
 export function exportChartPng(chart: { getDataURL?: (o: object) => string } | null, name: string) {
   if (!chart?.getDataURL) return;
   const url = chart.getDataURL({

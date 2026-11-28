@@ -18,6 +18,8 @@ export type QuickReadPayload =
   | undefined;
 
 export type QuickReadStat = {
+  /** Stats sharing a group render as one headed list; groups never interleave. */
+  group?: string;
   label: string;
   value: string;
   /** Optional magnitude for a mini bar (0..barMax). */
@@ -63,6 +65,50 @@ function pick(
   const b = (payload as Record<string, string | undefined>)[keys[1]];
   if (lang === "en") return a || b || "";
   return b || a || "";
+}
+
+function StatRow({ s }: { s: QuickReadStat }) {
+  const max = s.barMax && s.barMax > 0 ? s.barMax : 0;
+  const pct =
+    max > 0 && s.bar != null && Number.isFinite(s.bar)
+      ? Math.min(100, (Math.abs(s.bar) / max) * 100)
+      : 0;
+  const tone = s.tone || "accent";
+  const barColor =
+    tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--accent)";
+  return (
+    <div className="uc-qr-stat">
+      {s.label ? <span className="uc-qr-stat-label">{s.label}</span> : null}
+      <span className="uc-qr-stat-value-wrap">
+        {max > 0 ? (
+          <i className="uc-qr-stat-bar" style={{ width: `${pct}%`, background: barColor }} />
+        ) : null}
+        <span className="uc-qr-stat-value">{s.value}</span>
+      </span>
+    </div>
+  );
+}
+
+function Stats({ stats }: { stats: QuickReadStat[] }) {
+  const groups = new Map<string, QuickReadStat[]>();
+  for (const s of stats) {
+    const key = s.group ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), s]);
+  }
+  const rows = (list: QuickReadStat[]) =>
+    list.map((s, i) => <StatRow key={`${s.label}-${s.value}-${i}`} s={s} />);
+  return (
+    <div className="uc-quick-read-stats" data-testid="quick-read-stats">
+      {groups.has("")
+        ? rows(stats)
+        : [...groups].map(([name, list]) => (
+            <div key={name} className="uc-qr-group" data-qr-group={name}>
+              <span className="uc-qr-group-head">{name}</span>
+              {rows(list)}
+            </div>
+          ))}
+    </div>
+  );
 }
 
 export function QuickRead({
@@ -142,31 +188,7 @@ export function QuickRead({
   return (
     <div className="uc-quick-read" data-testid="quick-read">
       <div className="uc-quick-read-main">{body}</div>
-      {stats && stats.length ? (
-        <div className="uc-quick-read-stats" data-testid="quick-read-stats">
-          {stats.map((s, i) => {
-            const max = s.barMax && s.barMax > 0 ? s.barMax : 0;
-            const pct =
-              max > 0 && s.bar != null && Number.isFinite(s.bar)
-                ? Math.min(100, (Math.abs(s.bar) / max) * 100)
-                : 0;
-            const tone = s.tone || "accent";
-            const barColor =
-              tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--accent)";
-            return (
-              <div key={`${s.label}-${s.value}-${i}`} className="uc-qr-stat">
-                <span className="uc-qr-stat-label">{s.label}</span>
-                <span className="uc-qr-stat-value-wrap">
-                  {max > 0 ? (
-                    <i className="uc-qr-stat-bar" style={{ width: `${pct}%`, background: barColor }} />
-                  ) : null}
-                  <span className="uc-qr-stat-value">{s.value}</span>
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+      {stats && stats.length ? <Stats stats={stats} /> : null}
     </div>
   );
 }

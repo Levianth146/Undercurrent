@@ -9,6 +9,7 @@ import { severityTone } from "../../components/SeverityTag";
 import type { Lang } from "../../state/prefs";
 import { formatClock } from "../../format/time";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { PanelState } from "../../components/PanelState";
 
 export type AlertRow = {
   ts?: string;
@@ -295,7 +296,9 @@ export function AlertsFeed({
           </select>
         </label>
       </div>
-      {filtered.length === 0 ? (
+      {foreign.isLoading || book.isLoading ? (
+        <PanelState lang={lang} kind="loading" />
+      ) : filtered.length === 0 ? (
         <div style={{ color: "var(--muted)", marginTop: 4, fontFamily: "var(--font-ui)" }}>
           {t(lang, "overview.alertsEmpty")}
         </div>

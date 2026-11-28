@@ -8,13 +8,9 @@ a retail quote board.
 > On one screen you see foreign money building quietly, liquidity walls vanishing, and
 > the true cost of a large order before you click send.
 
-Current demo corpus:
+<!-- data-facts -->
 
-- **6 trading sessions** **2026-11-16 … 2026-11-23** (weekends excluded; **24 Nov**
-  is a market holiday — no session).
-- **~1.2–1.9M frames/day** on cash equities (session **18 Nov**: ingest =
-  **1,541,234** frames).
-- **32 cash symbols** plus **VN30F** (futures get book metrics, not §B11 traps).
+Indices carry a book but never trigger a liquidity trap.
 
 Analytics, alerts, risk, and execution numbers are **NEO-primary**; SSI supplies daily
 bars and reconciliation only — never silent intraday backfill.
@@ -107,13 +103,11 @@ $h$.
 2. Winsorize and update CUSUM $S^+$, $S^-$ (session reset).
 3. Classify STEALTH vs AGGRESSIVE; cooldown unless severity escalates.
 
-**Real case — VPB, STEALTH_ACCUMULATION:** Session **2026-11-18**, **14:24** ICT —
-$z_A \approx +112.09$, $\Delta NFV \approx +5.57$ billion VND, CUSUM run **$h = 4$**
-bars. Stealth accumulation: $|R_{run}|$ stays small vs an aggressive window but $S^+$
-crossed threshold.
+**Real case** — see the “Worked examples (from database)” block on this page; a symbol with a
+two-sided signal is not used as an accumulation example.
 
-**How to read Foreign Radar:** VPB rises in the STEALTH tier; $\Delta NFV$ chart stays
-positive; badge `STEALTH_ACCUMULATION`; compare $z_A$ to baseline median/MAD bands.
+**How to read Foreign Radar:** an accumulating symbol rises in the STEALTH tier; its
+$\Delta NFV$ chart stays positive; compare $z_A$ with the baseline median/MAD bands.
 Cooldown does not block STEALTH → AGGRESSIVE escalation.
 
 **Limits:** Fewer than {{analytics.baseline.min_sessions}} clean sessions → pooled warmup;
@@ -161,14 +155,9 @@ by aggressive **REPRICE** → **PULL**.
 3. Within {{analytics.book.pull_max_seconds}} s: try REPRICE first, PULL on the residual.
 4. Tag `at_touch` when the wall was at the best price; STALE_BOOK drops A→B→A flicker.
 
-**PULL case — VHM:** **2026-11-23** **11:17:30**, ASK **60,600** — **net_cancel**
-**201,900** shares on **wall_qty_t0** **228,200** (~88% gross drop, no qualifying
-REPRICE). Book Terrain: PULL event in warn styling; `net_cancel` is depth yanked not
-explained by trade or reprice.
-
-**REPRICE case (not a trap) — FPT:** BID **44,150** at **10:12:53** — quantity reappears
-at **44,200**, **moved_qty** **104,900** shares; small `cancelled_net` because most size
-**moved aggressively**, not phantom pull.
+**Real case** — pull figures come from the database (the “Worked examples” block). A PULL is
+depth removed that neither trades nor a reprice explain; in a REPRICE the quantity reappears
+at a more aggressive price.
 
 **Console reading:** PULL = liquidity yank; REPRICE = aggressive reprice; `at_touch`
 highlights best-price risk. Recent pull before pre-trade → `VISIBLE_DEPTH_UNRELIABLE`
@@ -209,10 +198,8 @@ $\sigma_d$ for the forecast band; gate against `configs/limits.yaml`.
 3. Schedule slots with $\rho = {{limits.participation_rate}}$; EV volume from 1‑min baselines.
 4. Checks: notional, participation vs ADV, weight, HHI, top‑3, liquidity days.
 
-**TCA case — order 42 VIC 10B VND:** Realized **IS 14.01 bps** vs pre-trade `impact_bps`
-forecast **[16.18 – 30.35]** bps (same bronze/config in lock). IS **below** the band
-midpoint — typical **open-loop** bias: replay does not push prices after your simulated
-order.
+**TCA case** — one simulated order and its realised cost come from the database (the
+“Worked examples” block); replay is open-loop, so prices do not move after the simulated order.
 
 **Console:** Pre-trade band and limit flags; post-sim TCA table (IS, delay, arrival, fee)
 against the §C impact range.
@@ -270,7 +257,7 @@ The console always shows `run_id`, `config_hash`, and quality — never hides de
 ## 9. Honest limits
 
 1. **NEO three-level book** — snapshots, not order-by-order; no iceberg or off-window depth.
-2. **Intraday history** on demo from **2026-11-16**; long baselines need SSI daily bars.
+2. **Intraday history** starts at the first collected session (see the introduction); long baselines need SSI daily bars.
 3. **STALE_BOOK / echo / level-shift guards** — fewer false PULLs, not proof against spoofing.
 4. **MULTI_LEVEL_PULL** — experimental, **off** by default; not fed into §B11 traps.
 5. **Open-loop simulation** — biases realized IS **low** vs square-root forecast.

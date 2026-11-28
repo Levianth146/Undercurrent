@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { axisSpan } from "../../charts/axisRange";
 import { apiGet } from "../../api/client";
 import { ChartFrame } from "../../components/ChartFrame";
 import { t } from "../../i18n";
@@ -61,6 +62,11 @@ export function PretradeCostCurve({
     const warn = Number(d?.warn_notional_vnd || 0) / 1e9;
     const reject = Number(d?.reject_notional_vnd || 0) / 1e9;
     const cur = currentNotional ? Number(currentNotional) / 1e9 : null;
+    // Log axis: keep the usual 1–50bn window, widened for any point or limit outside it.
+    const [xMin, xMax] = axisSpan(
+      [...xs, warn, reject, cur].filter((v) => v != null && v > 0),
+      [1, 50],
+    );
     const notionalUnit = lang === "en" ? "bn VND" : "tỷ VND";
     const loName = t(lang, "pretrade.impactLo");
     const hiName = t(lang, "pretrade.impactHi");
@@ -162,8 +168,8 @@ export function PretradeCostCurve({
         nameGap: 28,
         nameTextStyle: { color: colors.muted, fontSize: 10 },
         axisLabel: categoryAxisLabel(colors),
-        min: 1,
-        max: 50,
+        min: xMin,
+        max: xMax,
       },
       yAxis: [
         valueAxis(colors, lang, "bps", {
@@ -191,6 +197,7 @@ export function PretradeCostCurve({
       title={t(lang, "pretrade.costCurve")}
       option={option}
       fill
+      loading={q.isLoading}
       exportName={`pretrade-cost-${symbol}`}
     />
   );

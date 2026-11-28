@@ -7,7 +7,8 @@ import { formatPrice } from "../../format/price";
 import { formatVnd } from "../../format/vnd";
 import { formatQty } from "../../format/qty";
 import { formatPct } from "../../format/pct";
-import { useChartColors } from "../../charts/ucChart";
+import { registerChart, useChartColors } from "../../charts/ucChart";
+import { PanelState } from "../../components/PanelState";
 
 type Chip = {
   symbol?: string;
@@ -50,6 +51,7 @@ function Spark({ values, dir }: { values: number[]; dir: Direction }) {
     <ReactECharts
       style={{ height: 28, width: "100%" }}
       opts={{ renderer: "canvas" }}
+      onChartReady={registerChart}
       option={{
         animation: false,
         grid: { left: 0, right: 0, top: 2, bottom: 2 },
@@ -97,6 +99,14 @@ export function MarketStrip({
   const breadth = q.data?.body.data?.breadth || {};
   const tiles = q.data?.body.data?.session_tiles || {};
   const foreignNet = tiles.foreign_net_vnd != null ? Number(tiles.foreign_net_vnd) : null;
+
+  if (q.isLoading) {
+    return (
+      <div className="uc-market-strip" data-testid="market-strip">
+        <PanelState lang={lang} kind="loading" />
+      </div>
+    );
+  }
 
   return (
     <div className="uc-market-strip" data-testid="market-strip">

@@ -5,7 +5,7 @@ import type { EChartsType } from "echarts";
 import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
 import type { Lang } from "../../state/prefs";
-import { useChartColors, exportChartPng } from "../../charts/ucChart";
+import { useChartColors, exportChartPng, registerChart } from "../../charts/ucChart";
 import {
   buildGridHeatmapOption,
   buildSurface3DOption,
@@ -155,6 +155,7 @@ export function PretradeCostSurface({
             option={option}
             onChartReady={(c: EChartsType) => {
               chartRef.current = c;
+              registerChart(c);
               c.resize();
             }}
           />

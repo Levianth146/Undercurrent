@@ -26,6 +26,7 @@ import {
 } from "../../charts/ucChart";
 import { resolveForecastBps } from "./orderDetailModel";
 import { isChartYRange } from "./isChartYRange";
+import { whenLoaded } from "../../format/pending";
 
 export { formatBpsTick, isChartYRange } from "./isChartYRange";
 
@@ -469,6 +470,7 @@ export function BlotterPanel({
         quality={list.data?.body.quality}
         runId={list.data?.body.run_id}
         configHash={list.data?.body.engine_config_hash}
+        pending={list.isLoading}
       />
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
 
@@ -499,6 +501,7 @@ export function BlotterPanel({
           <AgGridReact<OrderRow>
             theme={theme}
             rowData={rows}
+            loading={list.isLoading}
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
             localeText={gridLocaleText(lang)}
@@ -555,26 +558,38 @@ export function BlotterPanel({
         >
           <strong style={{ fontFamily: "var(--font-ui)" }}>{t(lang, "blotter.summary")}</strong>
           <span>
-            {t(lang, "blotter.ordersN")}: {summary.n}
+            {t(lang, "blotter.ordersN")}: {whenLoaded(lang, list.isLoading, String(summary.n))}
           </span>
           <span>
             {t(lang, "blotter.avgIs")}:{" "}
-            {summary.avgIs == null ? "—" : formatBps(summary.avgIs, lang)}
+            {whenLoaded(
+              lang,
+              list.isLoading,
+              summary.avgIs == null ? "—" : formatBps(summary.avgIs, lang),
+            )}
           </span>
           <span data-testid="blotter-summary-band">
             {id
               ? t(lang, "blotter.forecastBandOrder").replace("{id}", id)
               : t(lang, "blotter.forecastBand")}
             :{" "}
-            {orderBand.bandLo == null || orderBand.bandHi == null
-              ? "—"
-              : `${formatBps(orderBand.bandLo, lang)} … ${formatBps(orderBand.bandHi, lang)}`}
+            {whenLoaded(
+              lang,
+              list.isLoading || detail.isLoading,
+              orderBand.bandLo == null || orderBand.bandHi == null
+                ? "—"
+                : `${formatBps(orderBand.bandLo, lang)} … ${formatBps(orderBand.bandHi, lang)}`,
+            )}
           </span>
           <span>
             {t(lang, "blotter.refusedShare")}:{" "}
-            {summary.refusedShare == null
-              ? "—"
-              : formatPct(summary.refusedShare, lang, { asFraction: true, digits: 1 })}
+            {whenLoaded(
+              lang,
+              list.isLoading,
+              summary.refusedShare == null
+                ? "—"
+                : formatPct(summary.refusedShare, lang, { asFraction: true, digits: 1 }),
+            )}
           </span>
         </div>
       </div>
@@ -598,14 +613,17 @@ export function BlotterPanel({
           lang={lang}
           title={t(lang, "blotter.isVsForecast")}
           option={isChartOpt}
+          loading={list.isLoading}
           fill
           exportName="blotter-is-forecast"
         />
       </div>
 
       {/* 3 — OrderDetail fills remaining; fills chart ≥ 300px */}
-      {id && fillsQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
-      {id && !fillsQ.isLoading ? (
+      {id && (fillsQ.isLoading || detail.isLoading) ? (
+        <PanelState lang={lang} kind="loading" />
+      ) : null}
+      {id && !fillsQ.isLoading && !detail.isLoading ? (
         <div
           data-uc-section="blotter-order-detail"
           data-testid="blotter-order-detail"

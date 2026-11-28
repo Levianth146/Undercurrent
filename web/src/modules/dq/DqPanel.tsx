@@ -23,6 +23,8 @@ import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 import { fitAgGridToViewport } from "../../utils/fitAgGrid";
 import { displaySymbol } from "../../format/symbolDisplay";
 import { dqIssueSentence, isTechnicalIssue } from "./dqCatalog";
+import { latencyBins } from "./latencyBins";
+import { whenLoaded } from "../../format/pending";
 
 type Issue = { issue_type?: string; severity?: string; count?: number; n?: number };
 
@@ -320,11 +322,7 @@ export function DqPanel({
   const histOpt = useMemo(() => {
     const p99 = Number(kpi.p99_ms ?? 0);
     const xMax = p99 > 0 ? p99 * 1.3 : undefined;
-    const rows = (d?.latency_histogram || []).filter((r) => {
-      if (xMax == null) return true;
-      const hi = Number(r.hi_ms ?? r.lo_ms ?? 0);
-      return hi <= xMax;
-    });
+    const bins = latencyBins(d?.latency_histogram || [], xMax);
     return {
       backgroundColor: "transparent",
       animation: false,
@@ -332,9 +330,8 @@ export function DqPanel({
       tooltip: monoTooltip(colors),
       xAxis: {
         type: "category" as const,
-        data: rows.map((r) => `${r.lo_ms ?? 0}`),
+        data: bins.map((b) => b.label),
         axisLabel: categoryAxisLabel(colors),
-        max: rows.length > 0 ? rows.length - 1 : undefined,
       },
       yAxis: valueAxis(colors, lang, "count", {
         splitLine: { lineStyle: { color: colors.grid } },
@@ -342,7 +339,7 @@ export function DqPanel({
       series: [
         {
           type: "bar" as const,
-          data: rows.map((r) => r.n ?? 0),
+          data: bins.map((b) => b.n),
           itemStyle: { color: colors.accent },
           barMaxWidth: 14,
         },
@@ -425,6 +422,7 @@ export function DqPanel({
         descKey="panel.desc.dq"
         dateSlot={date}
         quality={q.data?.body.quality || d?.quality}
+        pending={q.isLoading}
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div className="uc-dq-top-row" data-uc-section="dq-issues-kpi">
@@ -455,7 +453,7 @@ export function DqPanel({
                 {main.length === 0 ? (
                   <tr>
                     <td colSpan={2} style={{ color: "var(--muted)" }}>
-                      {t(lang, "state.noData")}
+                      {whenLoaded(lang, q.isLoading, t(lang, "state.noData"))}
                     </td>
                   </tr>
                 ) : null}
@@ -494,7 +492,7 @@ export function DqPanel({
             {kpiItems.map((it) => (
               <div key={it.key} className="uc-dq-kpi-item" title={it.tip || it.label}>
                 <dt>{it.label}</dt>
-                <dd className="uc-num">{it.value}</dd>
+                <dd className="uc-num">{whenLoaded(lang, q.isLoading, it.value)}</dd>
               </div>
             ))}
           </dl>
@@ -510,6 +508,7 @@ export function DqPanel({
             lang={lang}
             title={t(lang, "dq.latencyHist")}
             option={histOpt}
+            loading={q.isLoading}
             fill
             exportName={`dq-latency-${date}`}
           />
@@ -519,6 +518,7 @@ export function DqPanel({
             lang={lang}
             title={t(lang, "dq.framesPerMin")}
             option={fpmOpt}
+            loading={q.isLoading}
             fill
             exportName={`dq-fpm-${date}`}
           />
@@ -534,6 +534,7 @@ export function DqPanel({
           lang={lang}
           title={t(lang, "dq.trend")}
           option={trendOpt}
+          loading={trend.isLoading}
           fill
           exportName="dq-trend"
         />
@@ -554,6 +555,7 @@ export function DqPanel({
         <AgGridReact<SymRow>
           theme={theme}
           rowData={d?.per_symbol || []}
+          loading={q.isLoading}
           columnDefs={symCols}
           defaultColDef={gridDefaultColDef}
           localeText={gridLocaleText(lang)}

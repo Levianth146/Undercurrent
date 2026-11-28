@@ -23,3 +23,14 @@ export function formatVnd(n: number | string | null | undefined, lang: Lang): st
   }
   return Math.round(v).toLocaleString(loc);
 }
+
+/**
+ * Full integer VND for grid columns whose header carries "(VND)": one format for every row,
+ * so rows never mix "12,1 tỷ" with "306.600.000".
+ */
+export function formatVndFull(n: number | string | null | undefined, lang: Lang): string {
+  if (n === null || n === undefined || n === "") return "—";
+  const v = typeof n === "string" ? Number(n) : n;
+  if (!Number.isFinite(v)) return String(n);
+  return Math.round(v).toLocaleString(lang === "vi" ? "vi-VN" : "en-US");
+}

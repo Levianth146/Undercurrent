@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { FIXED_SLOTS, snapSlot } from "../state/slot";
 import { SessionDatePicker } from "./SessionDatePicker";
+import { whenLoaded } from "../format/pending";
 
 type ContextData = {
   session_date?: string;
@@ -77,7 +78,7 @@ export function ContextBar({
   const todayValue = data?.today?.code ? t(lang, `context.today.${data.today.code}`) : "—";
   const phaseCode = data?.slot_phase?.code;
   const phaseValue = q.isLoading
-    ? "—"
+    ? ""
     : phaseCode
       ? t(lang, `phase.${phaseCode}`)
       : t(lang, "phase.none");
@@ -87,6 +88,8 @@ export function ContextBar({
   const freshAt = data?.freshness?.last_ingest_at
     ? formatClockHm(data.freshness.last_ingest_at)
     : "—";
+
+  const wait = (text: string) => whenLoaded(lang, q.isLoading, text);
 
   return (
     <div className="uc-context-bar" data-testid="context-bar">
@@ -111,20 +114,24 @@ export function ContextBar({
       </button>
       <Chip
         label={t(lang, "context.slotPhase")}
-        value={phaseValue}
+        value={wait(phaseValue)}
         testId="context-slot-phase"
       />
-      <Chip label={`${todayLabel}:`} value={todayValue} testId="context-market" />
+      <Chip
+        label={q.isLoading ? t(lang, "context.todayPending") : `${todayLabel}:`}
+        value={wait(todayValue)}
+        testId="context-market"
+      />
       <Chip
         label={t(lang, "context.hash")}
-        value={hash}
+        value={wait(hash)}
         title={data?.engine_config_hash || undefined}
         testId="context-hash"
         wideOnly
       />
       <Chip
         label={t(lang, "context.freshness")}
-        value={`${freshSession} ${freshAt}`}
+        value={wait(`${freshSession} ${freshAt}`)}
         title={`${t(lang, "context.freshness.tip")}: ${formatMarketTs(data?.freshness?.last_ingest_at || null)}`}
         testId="context-freshness"
       />

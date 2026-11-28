@@ -27,8 +27,6 @@ body,
 .uc-app-workspace {
   flex: 1 1 auto;
   min-height: 0;
-  height: calc(100vh - var(--uc-header-h) - var(--uc-status-h));
-  max-height: calc(100vh - var(--uc-header-h) - var(--uc-status-h));
   display: flex;
   overflow: hidden;
 }
@@ -978,7 +976,8 @@ html.uc-doc-scroll #root {
 .uc-risk-layout {
   flex: 1;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* the left column holds the five-column A/B alert table */
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
   grid-template-rows: 1fr 1fr;
   gap: 8px;
   padding: 4px 8px 8px;
@@ -1694,12 +1693,13 @@ html.uc-doc-scroll #root {
 }
 
 .uc-status-bar {
-  height: var(--uc-status-h);
-  flex: 0 0 var(--uc-status-h);
+  min-height: var(--uc-status-h);
+  flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px;
+  column-gap: var(--sp-2);
+  padding: 0 var(--sp-2);
   border-top: 1px solid var(--grid);
   background: var(--panel);
   font-size: 11px;
@@ -1710,18 +1710,19 @@ html.uc-doc-scroll #root {
 
 .uc-status-primary {
   display: inline-flex;
+  flex-wrap: wrap;
+  min-height: 22px;
   align-items: center;
   gap: 10px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .uc-status-secondary {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
+  flex: 1 0 auto;
   justify-content: flex-end;
 }
 
@@ -1752,17 +1753,15 @@ html.uc-doc-scroll #root {
   flex-shrink: 0;
 }
 
+/* Shares the row when it fits, otherwise takes a second line. Never truncated. */
 .uc-status-disclaimer {
+  flex: 0 0 auto;
+  margin-left: auto;
   color: var(--muted);
   font-size: 10px;
+  line-height: 14px;
   font-family: var(--font-ui);
-  max-width: 240px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 0 1 auto;
-  margin-left: 4px;
+  white-space: normal;
 }
 
 .uc-market-strip {
@@ -2305,6 +2304,53 @@ html.uc-doc-scroll #root {
 
 .uc-lp-skip:focus-visible {
   top: var(--sp-2);
+}
+
+.uc-chart-body {
+  position: relative;
+}
+
+.uc-chart-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+/* Batch eval: table beside the chart so the whole plot and its x labels fit at 600px */
+.uc-batch-buckets {
+  display: grid;
+  grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr);
+  gap: var(--sp-3);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.uc-batch-buckets > .uc-chart-host {
+  flex: none;
+  height: 260px;
+  min-height: 260px;
+}
+
+@media (max-width: 899px) {
+  .uc-batch-buckets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Headed stat lists (strongest buy / sell): one column each, never interleaved */
+.uc-qr-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.uc-qr-group-head {
+  color: var(--muted);
+  font-weight: 600;
 }
 
 /* Switch (landing Marketing Mode) */

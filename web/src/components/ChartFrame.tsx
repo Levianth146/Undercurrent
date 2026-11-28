@@ -3,7 +3,7 @@ import ReactECharts from "echarts-for-react";
 import type { EChartsType } from "echarts";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
-import { exportChartPng } from "../charts/ucChart";
+import { exportChartPng, registerChart } from "../charts/ucChart";
 
 export function ChartFrame({
   lang,
@@ -15,6 +15,7 @@ export function ChartFrame({
   onChartReady,
   onClick,
   exportName,
+  loading,
 }: {
   lang: Lang;
   title: string;
@@ -27,6 +28,7 @@ export function ChartFrame({
   onChartReady?: (c: EChartsType) => void;
   onClick?: (params: { data?: unknown; componentType?: string; seriesType?: string }) => void;
   exportName?: string;
+  loading?: boolean;
 }) {
   const chartRef = useRef<EChartsType | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -70,8 +72,17 @@ export function ChartFrame({
       <div
         ref={wrapRef}
         className={fill ? "uc-chart-body" : undefined}
-        style={fill ? { flex: 1, minHeight: 220, width: "100%" } : { height }}
+        style={
+          fill
+            ? { flex: 1, minHeight: 220, width: "100%" }
+            : { height, position: "relative" }
+        }
       >
+        {loading ? (
+          <div className="uc-chart-loading" role="status">
+            {t(lang, "state.loading")}
+          </div>
+        ) : null}
         <ReactECharts
           style={{ height: fill ? "100%" : height, width: "100%" }}
           notMerge
@@ -86,9 +97,7 @@ export function ChartFrame({
           }
           onChartReady={(c: EChartsType) => {
             chartRef.current = c;
-            const dom = c.getDom() as HTMLElement & { __ucEcharts?: EChartsType };
-            dom.__ucEcharts = c;
-            dom.setAttribute("data-uc-echarts", "1");
+            registerChart(c);
             if (group && typeof c.group !== "undefined") {
               c.group = group;
             }

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeSlug from "rehype-slug";
+import { MethodDataFacts } from "./MethodDataFacts";
 import GithubSlugger from "github-slugger";
 import "katex/dist/katex.min.css";
 import { apiGet } from "../../api/client";
@@ -15,6 +16,7 @@ import { fillThresholds } from "../../content/thresholds";
 import viMd from "../../../content/method.vi.md?raw";
 import enMd from "../../../content/method.en.md?raw";
 import { highlightForSection } from "./methodHighlights";
+import { PanelState } from "../../components/PanelState";
 import "./MethodPanel.css";
 
 type MethodExamples = {
@@ -45,6 +47,8 @@ type MethodExamples = {
     impact_bps?: number[] | null;
   } | null;
 };
+
+const DATA_FACTS_MARKER = "<!-- data-facts -->";
 
 const DETAILS_RE =
   /<details>\s*<summary>([\s\S]*?)<\/summary>\s*([\s\S]*?)<\/details>/gi;
@@ -132,12 +136,14 @@ function MethodExamplesBlock({
     );
   }
   if (bp?.symbol) {
+    // The SSI ticker must not read as the SSI data source.
+    const symbolName = bp.symbol === "SSI" ? t(lang, "lp.mod.b.symSsi") : bp.symbol;
     const nc = bp.net_cancel != null ? Number(bp.net_cancel).toLocaleString(lang === "en" ? "en-US" : "vi-VN") : "—";
     const wq = bp.wall_qty_t0 != null ? Number(bp.wall_qty_t0).toLocaleString(lang === "en" ? "en-US" : "vi-VN") : "—";
     lines.push(
       lang === "en"
-        ? `B — ${bp.symbol} ${bp.ts_hcm} ${bp.side} @ ${bp.px}: pull ${nc} sh on wall ${wq}.`
-        : `B — ${bp.symbol} ${bp.ts_hcm} ${t(lang, `lp.side.${bp.side}`)} giá ${Number(bp.px).toLocaleString("vi-VN")}: rút ${nc} cp trên tường ${wq}.`,
+        ? `B — ${symbolName} ${bp.ts_hcm} ${bp.side} @ ${bp.px}: pull ${nc} sh on wall ${wq}.`
+        : `B — ${symbolName} ${bp.ts_hcm} ${t(lang, `lp.side.${bp.side}`)} giá ${Number(bp.px).toLocaleString("vi-VN")}: rút ${nc} cp trên tường ${wq}.`,
     );
   }
   if (tc?.order_id != null) {
@@ -230,7 +236,13 @@ export function MethodPanel({ lang }: { lang: Lang }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }} data-testid="method-panel">
-      <PanelTitleStrip lang={lang} title={t(lang, "method.title")} descKey="panel.desc.method" quality="OK" />
+      <PanelTitleStrip
+        lang={lang}
+        title={t(lang, "method.title")}
+        descKey="panel.desc.method"
+        quality="OK"
+        pending={examplesQ.isLoading}
+      />
       <div className="method-shell">
         {toc.length > 0 ? (
           <nav className="method-toc" aria-label={t(lang, "method.toc")}>
@@ -251,10 +263,17 @@ export function MethodPanel({ lang }: { lang: Lang }) {
           </nav>
         ) : null}
         <article ref={articleRef} className="method-body">
+          {examplesQ.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
           <MethodExamplesBlock lang={lang} data={examples} />
           {segments.map((seg, i) =>
             seg.type === "markdown" ? (
-              <MethodMarkdown key={`md-${i}`} text={seg.text} />
+              // The data-facts marker is filled from the API, between the markdown around it.
+              seg.text.split(DATA_FACTS_MARKER).map((text, j) => (
+                <Fragment key={`md-${i}-${j}`}>
+                  {j > 0 ? <MethodDataFacts lang={lang} /> : null}
+                  <MethodMarkdown text={text} />
+                </Fragment>
+              ))
             ) : (
               <details key={`det-${i}`} className="method-details">
                 <summary>{seg.summary}</summary>

@@ -10,6 +10,7 @@ import { gridLocaleText, stageLabel } from "../../i18n/labels";
 import { moduleLabel } from "../../i18n/moduleLabels";
 import type { Lang } from "../../state/prefs";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
+import { shortHash } from "../../format/hash";
 import { formatMarketTs } from "../../format/time";
 
 type StageRow = {
@@ -35,8 +36,6 @@ type PipelineData = {
   locks?: LockRow[];
 };
 
-const SHORT = 10;
-
 function dm(iso: string): string {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 }
@@ -51,7 +50,7 @@ function lockName(lang: Lang, r: LockRow): string {
 
 function HashCell({ value, lang }: { value: string | null | undefined; lang: Lang }) {
   if (!value) return <span>—</span>;
-  const short = value.length > SHORT ? value.slice(0, SHORT) : value;
+  const short = shortHash(value);
   return (
     <span title={value}>
       <code>{short}</code>
@@ -100,7 +99,7 @@ export function PipelinePanel({ lang, refreshKey }: { lang: Lang; refreshKey: nu
       {
         field: "input_fingerprint",
         headerName: t(lang, "pipeline.fingerprint"),
-        width: 180,
+        width: 164,
         cellRenderer: (p: ICellRendererParams<StageRow>) => (
           <HashCell value={p.value as string | undefined} lang={lang} />
         ),
@@ -165,6 +164,7 @@ export function PipelinePanel({ lang, refreshKey }: { lang: Lang; refreshKey: nu
         descKey="panel.desc.pipeline"
         quality={q.data?.body.quality}
         configHash={data?.engine_config_hash}
+        pending={q.isLoading}
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {q.isError ? <PanelState lang={lang} kind="error" /> : null}

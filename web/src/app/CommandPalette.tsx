@@ -186,7 +186,11 @@ export function CommandPalette({
             </li>
           ))}
           {!items.length ? (
-            <li className="uc-cmdk-empty">{t(lang, "cmdk.empty")}</li>
+            <li className="uc-cmdk-empty">
+              {symbols.isLoading || sessions.isLoading || orders.isLoading
+                ? t(lang, "state.loading")
+                : t(lang, "cmdk.empty")}
+            </li>
           ) : null}
         </ul>
         <div className="uc-cmdk-hint">{t(lang, "cmdk.hint")}</div>

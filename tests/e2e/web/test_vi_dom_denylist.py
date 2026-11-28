@@ -31,6 +31,48 @@ _TICKERS = {
 
 SLOTS = (("2026-11-19", "14:25"), ("2026-11-25", "10:30"))
 
+# Text drawn on canvas is invisible to the DOM: read it from each chart's resolved option.
+# Every ECharts root must be registered (registerChart), or the scan would silently skip it.
+_CHART_STRINGS_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll('[_echarts_instance_]')) {
+    const chart = el.__ucEcharts;
+    if (!chart) {
+      const host = el.closest('[data-testid]');
+      out.push(`UNREGISTERED ${host ? host.dataset.testid : '?'}`);
+      continue;
+    }
+    if (chart.isDisposed()) continue;
+    const opt = chart.getOption();
+    const push = (v) => { if (typeof v === 'string' && v) out.push(v); };
+    const named = (v) => push(v && typeof v === 'object' ? v.name : v);
+    for (const key of ['title', 'xAxis', 'yAxis', 'xAxis3D', 'yAxis3D', 'zAxis3D']) {
+      for (const part of opt[key] || []) {
+        push(part.name);
+        push(part.text);
+        (part.data || []).forEach((d) => push(d && typeof d === 'object' ? d.value : d));
+      }
+    }
+    for (const legend of opt.legend || []) (legend.data || []).forEach(named);
+    for (const vm of opt.visualMap || []) (vm.text || []).forEach(push);
+    for (const series of opt.series || []) {
+      push(series.name);
+      for (const mark of ['markLine', 'markPoint', 'markArea']) {
+        ((series[mark] || {}).data || []).flat().forEach((d) => push(d && d.name));
+      }
+      (series.data || []).forEach((d) => {
+        if (d && typeof d === 'object' && !Array.isArray(d)) push(d.name);
+      });
+    }
+  }
+  return [...new Set(out)];
+}"""
+
+
+def _chart_text(page) -> str:
+    return "\n".join(page.evaluate(_CHART_STRINGS_JS))
+
+
 # Method page: English gloss in parentheses at first mention only
 _GLOSSES = ("(demo)", "(bar)", "(tick)", "(bronze)", "(silver)", "(console)", "(baseline)")
 
@@ -78,6 +120,12 @@ def test_vi_full_dom_denylist(web_base_url: str) -> None:
             for mid in MODULES:
                 _prepare_module(page, mid)
                 page.wait_for_timeout(300)
+                chart_txt = _chart_text(page)
+                if "UNREGISTERED" in chart_txt:
+                    hits.append(f"{date} {mid}: chart not registered: {chart_txt}")
+                cm = DENY.search(_scrub(chart_txt.replace("UNREGISTERED", "")))
+                if cm:
+                    hits.append(f"{date} {slot} {mid} chart: {cm.group(0)!r}")
                 txt = _scrub(_dom_text(page))
                 m = DENY.search(txt)
                 if m:

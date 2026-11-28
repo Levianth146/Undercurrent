@@ -174,7 +174,7 @@ export function SymbolCombobox({
       ) : null}
       {open && draft && !matches.length ? (
         <div className="uc-combobox-list uc-combobox-empty" style={pos} role="status">
-          {t(lang, "symbol.none")}
+          {t(lang, q.isLoading ? "state.loading" : "symbol.none")}
         </div>
       ) : null}
     </span>

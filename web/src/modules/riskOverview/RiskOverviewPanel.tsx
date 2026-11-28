@@ -133,14 +133,14 @@ export function RiskOverviewPanel({
       {
         field: "as_of",
         headerName: t(lang, "risk.time"),
-        width: 72,
+        width: 60,
         valueFormatter: (p) => formatClockHm(p.value as string),
       },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 64 },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 56 },
       {
         field: "side",
         headerName: t(lang, "col.side"),
-        width: 64,
+        width: 60,
         valueFormatter: (p) => t(lang, `order.side.${String(p.value || "").toUpperCase()}`),
       },
       {
@@ -178,27 +178,27 @@ export function RiskOverviewPanel({
       {
         field: "ts",
         headerName: t(lang, "risk.time"),
-        width: 72,
+        width: 56,
         valueFormatter: (p) => formatClockHm(p.value as string),
       },
-      { field: "symbol", headerName: t(lang, "col.symbol"), width: 64 },
+      { field: "symbol", headerName: t(lang, "col.symbol"), width: 56 },
       {
         field: "module",
         headerName: t(lang, "risk.module"),
-        width: 100,
+        width: 108,
         valueFormatter: (p) => t(lang, `risk.alertModule.${String(p.value)}`),
       },
       {
         field: "alert_type",
         headerName: t(lang, "risk.alertType"),
         flex: 1,
-        minWidth: 120,
+        minWidth: 128,
         valueFormatter: (p) => alertTypeLabel(lang, p.value as string),
       },
       {
         field: "severity",
         headerName: t(lang, "risk.severity"),
-        width: 100,
+        width: 104,
         cellClass: (p) => `uc-lv uc-lv-${severityTone(p.value as string, "alert")}`,
         valueFormatter: (p) => severityLabel(lang, p.value as string, "alert"),
       },
@@ -265,6 +265,7 @@ export function RiskOverviewPanel({
         dateSlot={`${date} · ${slot}`}
         quality={q.data?.body.quality}
         configHash={q.data?.body.engine_config_hash}
+        pending={q.isLoading}
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       {q.isError ? <PanelState lang={lang} kind="error" /> : null}

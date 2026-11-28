@@ -47,10 +47,12 @@ export function ForeignRankingGrid({
   lang,
   rows,
   onSelect,
+  loading,
 }: {
   lang: Lang;
   rows: ForeignRankRow[];
   onSelect?: (symbol: string) => void;
+  loading?: boolean;
 }) {
   const theme = useMemo(() => buildGridTheme("quartz"), []);
   const maxS = useMemo(() => {
@@ -205,6 +207,7 @@ export function ForeignRankingGrid({
         <AgGridReact<ForeignRankRow>
           theme={theme}
           rowData={rows}
+          loading={loading}
           columnDefs={cols}
           defaultColDef={{ ...gridDefaultColDef, resizable: true }}
           localeText={gridLocaleText(lang)}

@@ -7,10 +7,11 @@ import { PanelTitleStrip } from "../../components/PanelTitleStrip";
 import { PanelState } from "../../components/PanelState";
 import { ChartFrame } from "../../components/ChartFrame";
 import { WeightBar } from "../../components/WeightBar";
+import { axisMax } from "../../charts/axisRange";
 import { t } from "../../i18n";
 import { gridLocaleText } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
-import { formatVnd } from "../../format/vnd";
+import { formatVnd, formatVndFull } from "../../format/vnd";
 import { formatQty } from "../../format/qty";
 import { formatPrice } from "../../format/price";
 import { formatPct } from "../../format/pct";
@@ -24,6 +25,7 @@ import {
   monoTooltip,
   valueAxis,
 } from "../../charts/ucChart";
+import { whenLoaded } from "../../format/pending";
 
 type Holding = {
   symbol?: string;
@@ -157,7 +159,11 @@ export function PortfolioPanel({
           formatter: (v: number) => `${(v * 100).toFixed(0)}%`,
         },
         splitLine: { lineStyle: { color: colors.grid } },
-        max: 0.4,
+        min: 0,
+        max: axisMax(
+          pts.flatMap((pt) => symList.map((sym) => (pt[sym] == null ? null : Number(pt[sym])))),
+          [warn, reject],
+        ),
       },
       series: symList.map((sym, idx) => ({
         name: sym,
@@ -193,7 +199,7 @@ export function PortfolioPanel({
         flex: 1,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
+        valueFormatter: (p) => formatVndFull(p.value as string | null | undefined, lang),
       },
     ],
     [lang],
@@ -250,7 +256,7 @@ export function PortfolioPanel({
           if (k === "T+2_pending") return null;
           return p.data?.cash_vnd;
         },
-        valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
+        valueFormatter: (p) => formatVndFull(p.value as string | null | undefined, lang),
       },
       {
         field: "settle_on",
@@ -298,13 +304,13 @@ export function PortfolioPanel({
       },
       {
         field: "mtm_vnd",
-        headerName: t(lang, "portfolio.mtm"),
+        headerName: t(lang, "portfolio.mtm.full"),
         headerTooltip: tip("portfolio.mtm", "portfolio.mtm.full"),
         width: 110,
         minWidth: 100,
         type: "rightAligned",
         cellClass: "uc-num",
-        valueFormatter: (p) => formatVnd(p.value as string | null | undefined, lang),
+        valueFormatter: (p) => formatVndFull(p.value as string | null | undefined, lang),
       },
       {
         field: "weight",
@@ -413,6 +419,7 @@ export function PortfolioPanel({
         quality={q.data?.body.quality}
         runId={q.data?.body.run_id}
         configHash={q.data?.body.engine_config_hash}
+        pending={q.isLoading}
       />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div
@@ -429,10 +436,10 @@ export function PortfolioPanel({
           {snapLabel}
         </span>
         <span>
-          {t(lang, "portfolio.cash")}: {formatVnd(cash, lang)}
+          {t(lang, "portfolio.cash")}: {whenLoaded(lang, q.isLoading, formatVnd(cash, lang))}
         </span>
         <span>
-          {t(lang, "portfolio.nav")}: {formatVnd(d?.nav_vnd, lang)}
+          {t(lang, "portfolio.nav")}: {whenLoaded(lang, q.isLoading, formatVnd(d?.nav_vnd, lang))}
         </span>
         <span style={{ color: "var(--muted)", fontFamily: "var(--font-ui)" }}>
           {t(lang, "portfolio.weightLimits")}
@@ -458,6 +465,7 @@ export function PortfolioPanel({
           <AgGridReact<Holding>
             theme={theme}
             rowData={holdings}
+            loading={q.isLoading}
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
             localeText={gridLocaleText(lang)}
@@ -483,7 +491,9 @@ export function PortfolioPanel({
           </strong>
           <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
             {weightBars.length === 0 ? (
-              <span style={{ color: "var(--muted)" }}>{t(lang, "state.noData")}</span>
+              <span style={{ color: "var(--muted)" }}>
+                {whenLoaded(lang, q.isLoading, t(lang, "state.noData"))}
+              </span>
             ) : (
               weightBars.map((w) => (
                 <div key={w.symbol} style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -504,6 +514,7 @@ export function PortfolioPanel({
             lang={lang}
             title={t(lang, "portfolio.navHistory")}
             option={navOpt}
+            loading={analysis.isLoading}
             fill
             exportName="portfolio-nav"
           />
@@ -513,6 +524,7 @@ export function PortfolioPanel({
             lang={lang}
             title={t(lang, "portfolio.weightHistory")}
             option={weightOpt}
+            loading={analysis.isLoading}
             fill
             exportName="portfolio-weights"
           />
@@ -532,10 +544,10 @@ export function PortfolioPanel({
             <AgGridReact
               theme={theme}
               rowData={a?.latest_pnl || []}
+              loading={analysis.isLoading}
               columnDefs={pnlCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
             />
           </div>
         </div>
@@ -547,10 +559,10 @@ export function PortfolioPanel({
             <AgGridReact
               theme={theme}
               rowData={(a?.cash_ledger || []).slice(-40)}
+              loading={analysis.isLoading}
               columnDefs={ledgerCols}
               defaultColDef={gridDefaultColDef}
               localeText={gridLocaleText(lang)}
-              overlayNoRowsTemplate={`<span style="padding:8px;color:var(--muted)">${t(lang, "state.noData")}</span>`}
             />
           </div>
         </div>
@@ -576,7 +588,8 @@ export function PortfolioPanel({
         </>
       ) : (
         <div className="uc-empty-one-line">
-          {t(lang, "portfolio.settlementCal")}: {t(lang, "state.noData")}
+          {t(lang, "portfolio.settlementCal")}:{" "}
+          {whenLoaded(lang, q.isLoading, t(lang, "state.noData"))}
         </div>
       )}
     </div>

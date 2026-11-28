@@ -97,6 +97,8 @@ export function ForeignPanel({
   }[];
   const colors = useChartColors();
   const chartOption = useMemo(() => {
+    const netName = t(lang, "chart.net");
+    const alertName = t(lang, "chart.alert");
     const { min: xMin, max: xMax } = sessionTimeBounds(date);
     const { net, sPos, sNeg, alertPts } = mapForeignSeriesPoints(points);
     const zoom = timeDataZoom({ right: 48 }).map((z) => ({ ...z, start: 0, end: 100 }));
@@ -106,16 +108,16 @@ export function ForeignPanel({
       grid: chartGrid({ bottom: 56, right: 48 }),
       tooltip: {
         ...monoTooltip(colors, lang, {
-          net: "vnd",
+          [netName]: "vnd",
           "S+": "ratio",
           "S−": "ratio",
-          alert: "count",
+          [alertName]: "count",
         }),
         confine: true,
       },
       axisPointer: { link: [{ xAxisIndex: "all" as const }] },
       dataZoom: zoom,
-      legend: chartLegend(colors, ["net", "S+", "S−", "alert"]),
+      legend: chartLegend(colors, [netName, "S+", "S−", alertName]),
       xAxis: {
         type: "time" as const,
         min: xMin,
@@ -137,7 +139,7 @@ export function ForeignPanel({
       ],
       series: [
         {
-          name: "net",
+          name: netName,
           type: "bar" as const,
           yAxisIndex: 0,
           data: net,
@@ -161,7 +163,7 @@ export function ForeignPanel({
           lineStyle: { width: 1.5, color: colors.down },
         },
         {
-          name: "alert",
+          name: alertName,
           type: "scatter" as const,
           yAxisIndex: 0,
           data: alertPts,
@@ -185,6 +187,7 @@ export function ForeignPanel({
         configHash={ranking.data?.body.engine_config_hash}
         stageHint={ranking.data?.body.stage_hint}
         dqFlags={ranking.data?.body.dq_flags}
+        pending={ranking.isLoading}
       />
       <QuickRead
         lang={lang}
@@ -207,18 +210,20 @@ export function ForeignPanel({
                   maximumFractionDigits: 1,
                 });
           const stats: QuickReadStat[] = [];
-          byBuy.forEach((r, i) => {
+          byBuy.forEach((r) => {
             stats.push({
-              label: i === 0 ? t(lang, "foreign.topBuy") : " ",
+              group: t(lang, "foreign.topBuy"),
+              label: "",
               value: `${r.symbol} ${fmtS(r.s_pos)}`,
               bar: Number(r.s_pos) || 0,
               barMax: maxBuy,
               tone: "up",
             });
           });
-          bySell.forEach((r, i) => {
+          bySell.forEach((r) => {
             stats.push({
-              label: i === 0 ? t(lang, "foreign.topSell") : " ",
+              group: t(lang, "foreign.topSell"),
+              label: "",
               value: `${r.symbol} ${fmtS(r.s_neg)}`,
               bar: Number(r.s_neg) || 0,
               barMax: maxSell,
@@ -235,7 +240,12 @@ export function ForeignPanel({
         data-uc-section="foreign-ranking"
         style={{ flex: "1 1 40%", minHeight: 160, width: "100%" }}
       >
-        <ForeignRankingGrid lang={lang} rows={rows} onSelect={setSymbol} />
+        <ForeignRankingGrid
+          lang={lang}
+          rows={rows}
+          loading={ranking.isLoading}
+          onSelect={setSymbol}
+        />
       </div>
       {symbol ? (
         <div
@@ -274,6 +284,7 @@ export function ForeignPanel({
                   : `${symbol} · ${t(lang, "foreign.chart")}`
               }
               option={chartOption}
+              loading={series.isLoading}
               fill
               group="foreign-module"
               exportName={`foreign-${symbol}-${date}`}
@@ -289,7 +300,9 @@ export function ForeignPanel({
             data-testid="foreign-alerts"
           >
             <strong>{t(lang, "foreign.alerts")}</strong>
-            {alerts.length === 0 ? (
+            {ranking.isLoading ? (
+              <div style={{ color: "var(--muted)" }}>{t(lang, "state.loading")}</div>
+            ) : alerts.length === 0 ? (
               <div style={{ color: "var(--muted)" }}>{t(lang, "overview.alertsEmpty")}</div>
             ) : (
               <ul style={{ margin: "4px 0", paddingLeft: 16 }}>

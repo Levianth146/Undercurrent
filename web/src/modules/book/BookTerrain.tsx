@@ -4,9 +4,10 @@ import ReactECharts from "echarts-for-react";
 import type { EChartsType } from "echarts";
 import { apiGet } from "../../api/client";
 import { t } from "../../i18n";
+import { alertTypeLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { formatClockHm } from "../../format/time";
-import { categoryAxisLabel, useChartColors, exportChartPng } from "../../charts/ucChart";
+import { categoryAxisLabel, useChartColors, exportChartPng, registerChart } from "../../charts/ucChart";
 import {
   buildGridHeatmapOption,
   buildSurface3DOption,
@@ -53,7 +54,10 @@ function terrainGrid(data: TerrainPayload | undefined): Grid2D {
   };
 }
 
-function markerPoints(data: TerrainPayload | undefined): { x: number; y: number; name?: string }[] {
+function markerPoints(
+  data: TerrainPayload | undefined,
+  lang: Lang,
+): { x: number; y: number; name?: string }[] {
   const markers = data?.markers || [];
   const times = data?.times || [];
   const prices = data?.prices || [];
@@ -93,7 +97,7 @@ function markerPoints(data: TerrainPayload | undefined): { x: number; y: number;
     out.push({
       x: xi,
       y: yi,
-      name: `${m.kind}${m.event_id != null ? ` #${m.event_id}` : ""}`,
+      name: `${alertTypeLabel(lang, m.kind)}${m.event_id != null ? ` #${m.event_id}` : ""}`,
     });
   }
   return out;
@@ -126,7 +130,7 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
   });
 
   const grid = useMemo(() => terrainGrid(q.data?.body.data), [q.data]);
-  const marks = useMemo(() => markerPoints(q.data?.body.data), [q.data]);
+  const marks = useMemo(() => markerPoints(q.data?.body.data, lang), [q.data, lang]);
 
   const option = useMemo(() => {
     if (!grid.xLabels.length || !grid.yLabels.length) {
@@ -187,6 +191,7 @@ export function BookTerrain({ lang, date, symbol }: { lang: Lang; date: string; 
             option={option}
             onChartReady={(c: EChartsType) => {
               chartRef.current = c;
+              registerChart(c);
               c.resize();
             }}
           />

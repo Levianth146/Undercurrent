@@ -12,6 +12,8 @@ const PARAMS = {
   selectedRowBackgroundColor: "var(--hover)",
   chromeBackgroundColor: "var(--panel)",
   accentColor: "var(--accent)",
+  // "inherit" keeps native scrollbars on the page's color-scheme (tokens.css).
+  browserColorScheme: "inherit",
   fontFamily: "var(--font-ui)",
   fontSize: 12,
   headerFontSize: 12,

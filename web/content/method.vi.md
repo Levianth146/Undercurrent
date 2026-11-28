@@ -8,12 +8,9 @@ tổng hợp trên bảng giá thường.
 > Cùng một màn hình, bạn thấy dòng nước ngoài tích lũy âm thầm, tường thanh khoản biến
 > mất, và chi phí thực của một lệnh lớn trước khi bấm gửi.
 
-Dữ liệu thử nghiệm (demo) hiện có:
+<!-- data-facts -->
 
-- **6 phiên giao dịch** liên tiếp **2026-11-16 … 2026-11-23** (nghỉ cuối tuần;
-  **24/11** là ngày nghỉ lễ, không có phiên).
-- **~1,2–1,9 triệu khung/ngày** trên mã cơ sở (phiên **18/11**: khoảng **1,5 triệu** khung).
-- **32 mã** HOSE/HNX cộng hợp đồng chỉ số (có sổ, không kích hoạt bẫy thanh khoản).
+Chỉ số có sổ lệnh nhưng không kích hoạt bẫy thanh khoản.
 
 Mọi số phân tích, cảnh báo, rủi ro và thực thi lấy từ **NEO** (nguồn chính); **SSI**
 (nguồn phụ) chỉ bổ sung nến (bar) ngày và đối soát — không thay thế dữ liệu trong ngày khi thiếu luồng dữ liệu.
@@ -205,7 +202,7 @@ giá trị khớp trung bình và biến động ngày cho dải dự báo; cổ
 3. Lập lịch phút với tỷ lệ tham gia mặc định.
 4. Kiểm tra giá trị lệnh, tỷ lệ so với trung bình, tỷ trọng, tập trung danh mục, ngày thanh khoản.
 
-**Ví dụ thực** — lệnh mô phỏng VIC 10 tỷ và chi phí thực lấy từ cơ sở dữ liệu
+**Ví dụ thực** — một lệnh mô phỏng và chi phí thực của nó lấy từ cơ sở dữ liệu
 (khối “Ví dụ từ dữ liệu”).
 
 **Đọc trên bảng điều khiển:** Dải trước lệnh và cờ hạn mức; sau mô phỏng, bảng chi phí: điểm
@@ -264,7 +261,7 @@ Bảng điều khiển luôn hiện mã chạy và trạng thái chất lượng
 ## 9. Giới hạn trung thực
 
 1. **Sổ ba mức** — ảnh chụp, không từng lệnh; không thấy lệnh ẩn hay khối ngoài cửa sổ.
-2. **Lịch sử trong ngày** của dữ liệu thử nghiệm từ **16/11/2026**; nền so sánh dài hạn phụ thuộc nến ngày nguồn phụ.
+2. **Lịch sử trong ngày** chỉ có từ phiên đầu tiên đã thu (xem mục Giới thiệu); nền so sánh dài hạn phụ thuộc nến ngày nguồn phụ.
 3. **Sổ cũ / nhiễu** — bộ lọc giảm cảnh báo giả nhưng không triệt hết.
 4. **Rút đa mức** — thử nghiệm, **tắt** mặc định; không nuôi bẫy.
 5. **Mô phỏng vòng hở** — chi phí thực thường thấp hơn dự báo.
