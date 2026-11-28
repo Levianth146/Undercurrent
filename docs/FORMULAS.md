@@ -32,9 +32,36 @@ Configured in `configs/market_rules.yaml`; prefer session status from NEO when a
 Bars on a fixed grid of length Δ ∈ {15 s, 60 s}, aligned to the local clock, only inside CONT phases. A bar `b` covers `(start_b, end_b]`.
 - `last_b` = last trade price in bar (carry forward if none, flag `no_trade`).
 - `mid_b` = mid of the last valid book in bar.
-- `vol_b = cumvol(end_b) − cumvol(end_{b−1})`; `val_b` analogous. Negative ⇒ DQ `CUM_RESET`, bar value = None.
+- `vol_b = cumvol(end_b) − cumvol(end_{b−1})`; `val_b` analogous, where `cumvol` is the
+  monotone series of §0.4a. A real reset (§0.4a) ⇒ DQ `CUM_RESET`, bar flag `CUM_RESET`, bar
+  vol / val / foreign flows = None.
 - Book stats in bar: time-weighted mean of `spread_ticks`, `depth_bid_vnd`, `depth_ask_vnd`, `obi` (weights = seconds the snapshot was in force inside the bar).
 - `slot(b)` = minutes since session open of CONT phase (AM slots 0–134, PM slots 135–224 for HOSE).
+
+### §0.4a Cumulative counters (`bars-v2`)
+Counters: `totalTradingVolume`, `totalTradingValue`, `foreignBuyVolume`, `foreignSellVolume`,
+each per symbol and session, over the accepted frames (§B5: `STALE_REGRESS` already drops
+frames whose total volume went backwards).
+- **Monotone series:** `C(t)` = highest value seen up to `t` (running maximum, causal). A lower
+  value is a stale replica frame: it adds no flow, and its recovery is not counted again.
+- **Real reset** happens only at session start (state is per session date), or when a counter
+  stays below `C` for **both** ≥ `counter_reset.min_low_frames` consecutive frames **and**
+  ≥ `counter_reset.min_low_sec` seconds (defaults 20 and 60 s, `configs/dq.yaml`). At the
+  confirming frame `C` restarts from the current value, with DQ `CUM_RESET`. A return to `C`
+  clears the count. Evidence for the defaults (accepted frames, 2026-11-16 → 27, 9 sessions):
+  only the two foreign volume counters dipped; every dip recovered; no dip had both ≥ 2
+  frames and ≥ 0.11 s; the longest had 10 frames; single-frame dips lasted up to 18.9 s.
+  The rule is pinned per bars logic version (`dq.yaml` is not part of `config_hash`).
+- **Booking:** a bar's flow is the change of `C` since the last booked continuous-phase frame.
+  Changes before the market's first continuous frame (ATO) are the seed and are not booked.
+  Changes published during the lunch break are booked in the first afternoon bar that has a
+  frame of that symbol. Changes after the last continuous frame (ATC, put-through, close)
+  are not in any bar. A counter's first non-null value is a seed.
+- Each counter is booked **on its own**: NEO leaves one foreign side NULL until it first
+  trades, and that must not hold back the other side.
+- Hence, per symbol and session, `Σ_b flow_b` = (last value in continuous trading) − (value
+  when continuous trading opened, or the first value seen), for 15 s and 60 s bars alike.
+  Foreign VND per increment = `Δshares × last price` of the frame that raised `C`.
 
 ### §0.5 Robust statistics (pure functions in `analytics/stats.py`)
 - `median`, `MAD(x) = median(|x − median(x)|)`.
@@ -70,8 +97,9 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   `ΔFSVol_b` analogous; interval VWAP =
   `Δ totalTradingValue / Δ totalTradingVolume` when Δvolume > 0;
   `ΔFB_b = ΔFBVol_b · VWAP_b`, `ΔFS_b = ΔFSVol_b · VWAP_b` (VND);
-  `ΔNFV_b = ΔFB_b − ΔFS_b`. Negative increments of cumulative volume fields ⇒
-  DQ `CUM_RESET` and the affected bar increment is None (not clamped to 0).
+  `ΔNFV_b = ΔFB_b − ΔFS_b`. Increments come from the monotone series of §0.4a
+  (`bars-v2`): a short dip is not a reset and never gives a negative increment. A real
+  reset ⇒ DQ `CUM_RESET` and the affected bar increment is None.
 - §A2 Foreign share of trading: `FShare_b = (ΔFB_b + ΔFS_b) / (val_b + ε)`; None if `val_b = 0`.
 - §A3 Flow surprise: `zA_b = rz(ΔNFV_b | Baseline(ΔNFV, slot))` with
   `s_floor = s_floor_vnd` (config, default 50,000,000 VND; provenance: quiet-minute
@@ -109,6 +137,9 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - **UI display severity** uses labelled-side CUSUM / `h` (not `max(S⁺, S⁻)`).
     Generic `ACCUMULATION`/`DISTRIBUTION` engine severity = INFO; STEALTH/AGGRESSIVE keep §A10.
 - §A7 Room utilization: `RU = 1 − room_remaining / room_total` (None if total ≤ 0). Context flag `ROOM_TIGHT` if `RU ≥ 0.95` (buy-side constrained; accumulation signal less meaningful).
+  **As of the bar** (`foreign-flow-v6`): for bar `b`, both room values are the latest ones from
+  updates of the same session received strictly before `end_b`. Before the first update `RU` is
+  None (no flag); a prior session's value is never used.
 - §A8 Session-level net foreign value `NFV_d` (VND). NEO value fields are **not** used (they oscillate, NEO_FIELDS §5.11):
   - finished session: `NFV_d = foreign_buy_val_d − foreign_sell_val_d` from SSI `ref.daily_bar`;
   - current session (provisional): `NFV_d = Σ_b ΔNFV_b + Seed_d`, where `Seed_d = (seed_buy_vol − seed_sell_vol) · VWAP_first`, `VWAP_first` = interval VWAP of the first bar after the seed (NEO_FIELDS §5.13); flag `PROVISIONAL`.
@@ -119,6 +150,12 @@ Inputs per snapshot: cumulative intraday `FBV, FSV` (shares), `FBVal, FSVal` (VN
   - Cold start: if fewer than 5 prior sessions, the §0.6 baseline is replaced by prior-session bars pooled ∪ bars of the same session strictly before `b` (expanding window), min 30 points, flag `WARMUP_SAME_SESSION`; alert severity capped at INFO.
   - `σ_1m(slot)` fallback when prior-session bars are insufficient: `σ_d / √225` (σ_d = robust std of daily log returns on adjusted SSI closes, 60 sessions), flag `SIGMA_FROM_DAILY`. Missing daily history → `NO_SIGMA` (no classification; never σ=0).
 - §A10 Alerts:
+  - **Explanation futures context** (context only, never a trigger; `foreign-flow-v6`): front-month
+    foreign net in contracts and VND from the open, `Σ(ΔFB − ΔFS)` over its **60 s** bars with
+    `end ≤ end_b`, where `b` is the explanation's own bar (`data_time_hcm`). One bar resolution
+    only. With `bars-v2` (§0.4a) this equals the change of the contract's cumulative counters
+    from the start of continuous trading to `end_b`; a bar nulled by a real reset adds nothing.
+    None before the first bar.
   - **Hysteresis:** a classification alert is emitted only after the candidate **direction**
     (accumulation vs distribution) holds for ≥ `alert_min_hold_bars` consecutive 1-minute
     bars (config, default 3). The stored/displayed sub-class is the **latest** bar's

@@ -20,9 +20,11 @@ from undercurrent.bars.instruments import spec_for_symbol
 from undercurrent.common.clock import EventClock
 from undercurrent.common.profile import StageTimer
 from undercurrent.common.settings import get_settings
+from undercurrent.common.versions import MODULE_LOGIC_VERSION
 from undercurrent.engine.book_integrity_module import BookIntegrityModule
 from undercurrent.engine.foreign_flow_module import ForeignFlowModule
 from undercurrent.engine.futures_context import build_futures_context
+from undercurrent.engine.room_asof import RoomAsOf
 from undercurrent.engine.run_id import (
     HASH_SCHEME,
     bars_hash,
@@ -281,7 +283,6 @@ def persist_sim_results(
     ``SimResultDrift`` raised before any write; bumped logic / legacy / new config
     partition → fills replaced per (order_id, config_hash) and TCA stamped with ``meta``.
     """
-    from undercurrent.common.versions import MODULE_LOGIC_VERSION
     from undercurrent.execution import sim_immutability as imm
     from undercurrent.execution.replay_semantics import replace_sim_fills_for_config
     from undercurrent.store import repositories as repos
@@ -560,6 +561,30 @@ def _parse_modules(raw: str) -> set[str]:
     return parts or allowed
 
 
+def _can_reuse_bars(
+    prior: dict[str, Any] | None, *, bronze_fp: str, cfg: str, omit_bars: bool
+) -> bool:
+    """Stored bars may stand in for a rebuild only if the same bars logic built them,
+    and (unless bars are not requested) from the same bronze and config."""
+    if prior is None:
+        return False
+    oh = prior.get("output_hashes") or {}
+    if isinstance(oh, str):
+        try:
+            oh = json.loads(oh)
+        except json.JSONDecodeError:
+            return False
+    if oh.get("bars_logic") != MODULE_LOGIC_VERSION["bars"]:
+        return False
+    if omit_bars:
+        return True
+    return (
+        prior.get("status") == "ok"
+        and oh.get("bronze_neo_fp") == bronze_fp
+        and oh.get("config_hash") == cfg
+    )
+
+
 def run_engine(args: argparse.Namespace) -> int:
     settings = get_settings()
     root = Path(args.bronze_root) if args.bronze_root else Path(settings.bronze_dir)
@@ -602,19 +627,9 @@ def run_engine(args: argparse.Namespace) -> int:
                 if n_existing > 0:
                     omit_bars = "bars" not in modules
                     prior = get_stage_run(conn0, session_date=d, stage="engine")
-                    prior_ok = prior is not None and prior.get("status") == "ok"
-                    oh = (prior or {}).get("output_hashes") or {}
-                    if isinstance(oh, str):
-                        try:
-                            oh = json.loads(oh)
-                        except json.JSONDecodeError:
-                            oh = {}
-                    same_inputs = (
-                        prior_ok
-                        and oh.get("bronze_neo_fp") == bronze_fp
-                        and oh.get("config_hash") == chash
-                    )
-                    if omit_bars or same_inputs:
+                    if _can_reuse_bars(
+                        prior, bronze_fp=bronze_fp, cfg=chash, omit_bars=omit_bars
+                    ):
                         reused_dicts = load_bars_for_config(
                             conn0, session_date=d, config_hash=chash
                         )
@@ -724,7 +739,7 @@ def run_engine(args: argparse.Namespace) -> int:
     last_ts: datetime | None = None
     book_in_cont = False
     inferred: set[str] = set()
-    room_asof: dict[str, tuple[float | None, float | None]] = {}
+    room = RoomAsOf()  # §A7: read per bar after the stream, so updates keep their time
 
     def on_accepted(**kwargs: Any) -> None:
         nonlocal last_ts, book_in_cont
@@ -735,11 +750,7 @@ def run_engine(args: argparse.Namespace) -> int:
             rr = getattr(foreign, "room_remaining", None)
             rt = getattr(foreign, "room_total", None)
             if rr is not None or rt is not None:
-                prev = room_asof.get(foreign.symbol, (None, None))
-                room_asof[foreign.symbol] = (
-                    float(rr) if rr is not None else prev[0],
-                    float(rt) if rt is not None else prev[1],
-                )
+                room.observe(foreign.symbol, foreign.recv_ts, remaining=rr, total=rt)
         if quote is not None:
             inferred.add(quote.symbol)
             if build_bars:
@@ -908,7 +919,7 @@ def run_engine(args: argparse.Namespace) -> int:
     print(
         f"bronze_neo_fp={bronze_fp} config_hash={chash} "
         f"bar_reuse={int(reuse_bars)} modules={','.join(sorted(modules))} "
-        f"hash_scheme={HASH_SCHEME}"
+        f"hash_scheme={HASH_SCHEME} bars_logic={MODULE_LOGIC_VERSION['bars']}"
     )
 
     n_hpg = sum(1 for r in ordered if r.symbol == "HPG")
@@ -937,7 +948,7 @@ def run_engine(args: argparse.Namespace) -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"sigma_d load warning: {exc}", file=sys.stderr)
 
-        fut_ctx = build_futures_context(
+        futures = build_futures_context(
             session_date=d,
             bronze_root=root,
             universe_futures=fus_norm,
@@ -949,8 +960,8 @@ def run_engine(args: argparse.Namespace) -> int:
             run_id=run_id,
             analytics=analytics,
             sigma_d_by_symbol=sigma_d,
-            room_asof=room_asof,
-            futures_context=fut_ctx,
+            room=room,
+            futures=futures,
         )
         ff.process_bars(ordered)
         mahash = metrics_alerts_hash(ff.metrics, ff.alerts)
@@ -1182,7 +1193,6 @@ def run_engine(args: argparse.Namespace) -> int:
     sim_drift: list[dict[str, Any]] = []
     if want_sim:
         timer.begin("sim")
-        from undercurrent.common.versions import MODULE_LOGIC_VERSION
         from undercurrent.execution.sim_immutability import SimResultDrift
         from undercurrent.execution.sim_immutability import result_key as _sim_key
 

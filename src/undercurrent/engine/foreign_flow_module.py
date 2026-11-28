@@ -38,6 +38,8 @@ from undercurrent.analytics.foreign_flow import (
     sigma_from_daily,
 )
 from undercurrent.bars.builder import BarRow
+from undercurrent.engine.futures_context import FuturesContextSeries
+from undercurrent.engine.room_asof import RoomAsOf
 
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 NO_SIGMA = "NO_SIGMA"
@@ -73,8 +75,6 @@ class SymbolAState:
     dnfv_history: list[float] = field(default_factory=list)
     fshare_history: list[float] = field(default_factory=list)
     mid_history: list[float] = field(default_factory=list)
-    room_remaining: float | None = None
-    room_total: float | None = None
     last_result: BarMetricResult | None = None
     max_abs_z: float = 0.0
     max_s_pos: float = 0.0
@@ -110,8 +110,8 @@ class ForeignFlowModule:
     prior_dnfv_by_slot: dict[tuple[str, int], list[float]] = field(default_factory=dict)
     prior_fshare_by_slot: dict[tuple[str, int], list[float]] = field(default_factory=dict)
     sigma_d_by_symbol: dict[str, float] = field(default_factory=dict)
-    room_asof: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
-    futures_context: FuturesContext = field(default_factory=FuturesContext)
+    room: RoomAsOf = field(default_factory=RoomAsOf)
+    futures: FuturesContextSeries | None = None
     z_a_day_by_symbol: dict[str, float | None] = field(default_factory=dict)
     _states: dict[str, SymbolAState] = field(default_factory=dict)
     metrics: list[dict[str, Any]] = field(default_factory=list)
@@ -168,12 +168,7 @@ class ForeignFlowModule:
         )
         fs = None if missing else fshare(bar.f_buy_val, bar.f_sell_val, bar.val)
 
-        rr, rt = self.room_asof.get(bar.symbol, (None, None))
-        if rr is not None:
-            st.room_remaining = rr
-        if rt is not None:
-            st.room_total = rt
-        ru = room_utilization(st.room_remaining, st.room_total)
+        ru = room_utilization(*self.room.at(bar.symbol, bar.bar_end))
         is_room_tight = room_tight(ru, threshold=room_thr)
 
         warmup: list[str] = []
@@ -343,7 +338,9 @@ class ForeignFlowModule:
             ),
             data_time_hcm=data_hcm,
             quality_flags=flags,
-            futures_context=self.futures_context,
+            futures_context=(
+                FuturesContext() if self.futures is None else self.futures.at(bar.bar_end)
+            ),
             warmup=warmup,
             suppress_reason=NO_SIGMA if no_sigma else None,
             absorption=absorp,
