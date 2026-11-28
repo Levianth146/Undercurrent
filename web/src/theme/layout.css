@@ -1789,34 +1789,39 @@ html.uc-doc-scroll #root {
   border-right: none;
 }
 
+/* Auto-height grid with a few rows: drop AG Grid's 150px minimum body. */
+.uc-portfolio-list .ag-center-cols-viewport,
+.uc-portfolio-list .ag-center-cols-container {
+  min-height: 0;
+}
+
+/*
+ * Pre-trade: ticket | cost curve, cost surface full width below. A grid, so the row is as
+ * tall as both lines and nothing after it can be painted over the surface.
+ */
 .uc-pretrade-layout-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  flex: 1 1 auto;
-  min-height: 300px;
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  flex: 1 0 auto;
   gap: 8px;
-  align-items: stretch;
 }
 
 .uc-pretrade-form-col {
-  flex: 0 0 380px;
-  min-width: 320px;
-  max-width: 420px;
-  overflow: auto;
+  min-width: 0;
   border-right: 1px solid var(--grid);
   display: flex;
   flex-direction: column;
 }
 
+/* height: auto overrides .uc-chart-host (100% of the row would cover the surface line). */
 .uc-pretrade-curve-col {
-  flex: 1 1 40%;
+  height: auto;
   min-width: 0;
   min-height: 300px;
 }
 
 .uc-pretrade-surface-col {
-  flex: 1 1 40%;
+  grid-column: 1 / -1;
   min-width: 0;
   min-height: 300px;
   display: flex;
@@ -1824,21 +1829,8 @@ html.uc-doc-scroll #root {
 }
 
 @media (max-width: 1399px) {
-  .uc-pretrade-form-col {
-    flex: 1 1 45%;
-    max-width: none;
-    min-width: 280px;
-  }
-
-  .uc-pretrade-curve-col {
-    flex: 1 1 45%;
-    min-width: 280px;
-  }
-
-  .uc-pretrade-surface-col {
-    flex: 1 1 100%;
-    width: 100%;
-    min-width: 100%;
+  .uc-pretrade-layout-row {
+    grid-template-columns: repeat(2, minmax(280px, 1fr));
   }
 }
 
@@ -2101,8 +2093,23 @@ html.uc-doc-scroll #root {
 
 .uc-combobox input {
   width: 100%;
+  padding-right: 20px;
   font-family: var(--font-num);
   text-transform: uppercase;
+}
+
+.uc-combobox-toggle {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  cursor: pointer;
 }
 
 .uc-combobox-list {

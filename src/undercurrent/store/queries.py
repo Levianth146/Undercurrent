@@ -1272,6 +1272,21 @@ def portfolio_snapshot(
         }
         for r in same_day
     ]
+    # Last ledger change from a fill at or before the viewed clock; None = YAML seed only.
+    last_fill = conn.execute(
+        text(
+            """
+            SELECT max(f.ts)
+            FROM exec.sim_fill f
+            JOIN exec.sim_order o ON o.order_id = f.order_id
+            WHERE o.portfolio_id = :p
+              AND o.research_mode = FALSE
+              AND f.config_hash = :h
+              AND f.ts <= :as_of
+            """
+        ),
+        {"p": pid, "h": eng_hash, "as_of": as_of},
+    ).scalar()
     snap = conn.execute(
         text(
             """
@@ -1301,6 +1316,7 @@ def portfolio_snapshot(
         "positions": holdings,
         "settlement_calendar": settlement_calendar,
         "same_day_trades": same_day_trades,
+        "last_fill_ts": last_fill.astimezone(hcm).isoformat() if last_fill else None,
         "snapshot_label": {"vi": snapshot_label_vi, "en": snapshot_label_en},
         "as_of": as_of.isoformat(),
         "snapshot": dict(snap) if snap else None,

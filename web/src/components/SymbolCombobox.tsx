@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../api/client";
 import { t } from "../i18n";
@@ -72,9 +72,15 @@ export function SymbolCombobox({
   const openList = () => {
     const r = inputRef.current?.getBoundingClientRect();
     if (r) setPos({ top: r.bottom + 1, left: r.left, minWidth: r.width });
+    if (draft == null) setActive(Math.max(rows.findIndex((row) => row.symbol === value), 0));
     setOpen(true);
   };
   const matches = useMemo(() => filterSymbols(rows, draft ?? ""), [rows, draft]);
+  const activeSym = open ? matches[active]?.symbol : undefined;
+  useEffect(() => {
+    if (!activeSym) return;
+    document.getElementById(`${listId}-${activeSym}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeSym, listId]);
   const invalid = draft != null && rows.length > 0 && !known.has(draft.trim().toUpperCase());
 
   const commit = (sym: string) => {
@@ -110,6 +116,11 @@ export function SymbolCombobox({
         value={text}
         data-testid={testId}
         onFocus={(e) => e.currentTarget.select()}
+        onClick={(e) => {
+          if (open) return;
+          e.currentTarget.select();
+          openList();
+        }}
         onChange={(e) => onText(e.target.value)}
         onBlur={() => {
           setOpen(false);
@@ -143,6 +154,29 @@ export function SymbolCombobox({
           }
         }}
       />
+      <button
+        type="button"
+        className="uc-combobox-toggle"
+        // Pointer affordance only: the keyboard opens the list with ArrowDown on the input.
+        tabIndex={-1}
+        aria-label={t(lang, "symbol.open")}
+        title={t(lang, "symbol.open")}
+        aria-expanded={open}
+        aria-controls={listId}
+        data-testid={testId ? `${testId}-toggle` : undefined}
+        // Keeps focus in the input, so blur does not close the list before the click lands.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          if (open) {
+            setOpen(false);
+            return;
+          }
+          inputRef.current?.focus();
+          openList();
+        }}
+      >
+        ▾
+      </button>
       {open && matches.length ? (
         <ul
           id={listId}

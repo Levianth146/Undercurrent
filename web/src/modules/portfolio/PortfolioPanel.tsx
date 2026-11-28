@@ -26,25 +26,8 @@ import {
   valueAxis,
 } from "../../charts/ucChart";
 import { whenLoaded } from "../../format/pending";
-
-type Holding = {
-  symbol?: string;
-  qty?: number;
-  qty_settled?: number;
-  unsettled_qty?: number;
-  avg_px?: string | null;
-  last_px?: string | null;
-  mtm_vnd?: string | null;
-  weight?: number | null;
-};
-
-type SettleLot = {
-  symbol?: string;
-  side?: string;
-  qty?: number;
-  settle_on?: string;
-  trade_date?: string;
-};
+import { PortfolioList } from "./PortfolioList";
+import { portfolioQuery, type Holding, type SettleLot } from "./portfolioQuery";
 
 export function PortfolioPanel({
   lang,
@@ -66,26 +49,7 @@ export function PortfolioPanel({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  const q = useQuery({
-    queryKey: ["portfolio", date, slot, refreshKey],
-    queryFn: () =>
-      apiGet<{
-        cash_vnd?: string;
-        cash?: string;
-        nav_vnd?: string;
-        equity_vnd?: string;
-        weight_warn?: number;
-        weight_reject?: number;
-        holdings?: Holding[];
-        positions?: Holding[];
-        settled?: Record<string, number>;
-        unsettled?: Record<string, number>;
-        settlement_calendar?: SettleLot[];
-        same_day_trades?: Record<string, unknown>[];
-        snapshot_label?: { vi?: string; en?: string };
-        reserves?: { buy_cash_vnd?: string; sell_qty?: Record<string, number> };
-      }>(`/portfolio/sim_default?date=${date}&at=${encodeURIComponent(slot)}`),
-  });
+  const q = useQuery(portfolioQuery("sim_default", date, slot, refreshKey));
   const d = q.data?.body.data;
   const snapLabel =
     lang === "en"
@@ -421,6 +385,7 @@ export function PortfolioPanel({
         configHash={q.data?.body.engine_config_hash}
         pending={q.isLoading}
       />
+      <PortfolioList lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div
         style={{
@@ -432,6 +397,9 @@ export function PortfolioPanel({
           flexWrap: "wrap",
         }}
       >
+        <strong style={{ fontFamily: "var(--font-ui)" }}>
+          {t(lang, "portfolio.detail")}: sim_default
+        </strong>
         <span data-testid="portfolio-snapshot-label" style={{ fontFamily: "var(--font-ui)" }}>
           {snapLabel}
         </span>
