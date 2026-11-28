@@ -11,3 +11,12 @@ malformed_warn_count: 1
 # Stale-stream watchdog (collector + health_cli). Silent on holidays / weekends / BREAK.
 # Reconnect after 2 × stream_stale_sec with no recv during ATO/CONT/ATC on a trading day.
 stream_stale_sec: 30
+# CORPORATE_ACTION_REBASE (SSI daily history rewritten after a corporate action).
+corporate_action:
+  min_factor_dev: 0.001      # |new close / stored close − 1| above this
+  max_factor_spread: 0.00005 # rows of one adjustment share the factor within this
+  min_rows: 2                # a single rewritten close is an ordinary correction
+  # Reference-price and official-return checks: gap > max(ref_gap_min, ref_gap_ticks × tick/price).
+  # SSI price_change can be one tick off its own closes (≈0.11%).
+  ref_gap_min: 0.003
+  ref_gap_ticks: 1.5

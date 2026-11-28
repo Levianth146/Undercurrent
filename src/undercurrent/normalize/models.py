@@ -133,3 +133,4 @@ class DailyBar(BaseModel):
     foreign_sell_val: Decimal | None = None
     foreign_net_val: Decimal | None = None
     meta: dict[str, object] | None = None
+    fetched_at: datetime | None = None  # provider fetch time (bronze recv_ts)

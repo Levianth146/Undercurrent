@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from undercurrent.collector.ssi_rebase import pending_symbols
 from undercurrent.common.sentry_setup import capture_ops_failure, init_sentry
 from undercurrent.common.settings import get_settings
 from undercurrent.ops.fingerprints import (
@@ -427,9 +428,18 @@ def _dirty_engine_dates(eng: Any, dates: list[date]) -> list[date]:
     return out
 
 
-def post_cycle_problems(dates: list[date]) -> list[str]:
-    """Every stage_run in ``dates`` that is not status=ok with a clean fingerprint."""
-    probs: list[str] = []
+def rebase_problems(bronze_root: Path) -> list[str]:
+    """SSI price-history rebases not yet applied (CORPORATE_ACTION_REBASE pending)."""
+    return [
+        f"ssi_rebase_pending {symbol}: {info.get('failure') or 'full history not fetched'}"
+        for symbol, info in sorted(pending_symbols(bronze_root).items())
+    ]
+
+
+def post_cycle_problems(dates: list[date], *, bronze_root: Path | None = None) -> list[str]:
+    """Every stage_run in ``dates`` that is not status=ok with a clean fingerprint,
+    plus any pending SSI rebase under ``bronze_root``."""
+    probs: list[str] = [] if bronze_root is None else rebase_problems(bronze_root)
     eng = make_engine()
     with eng.connect() as conn:
         for d in sorted(set(dates)):
@@ -512,8 +522,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"CYCLE FAILED: {exc}", file=sys.stderr)
         return 1
     if args.dry_run:
-        return 1 if any(dec == "FAILED" for _d, _s, dec in results) else 0
-    problems = post_cycle_problems([d for d, _s, _dec in results])
+        pending = rebase_problems(root)
+        for msg in pending:
+            print(f"CYCLE NOT CLEAN: {msg}", file=sys.stderr)
+        return 1 if pending or any(dec == "FAILED" for _d, _s, dec in results) else 0
+    problems = post_cycle_problems([d for d, _s, _dec in results], bronze_root=root)
     for msg in problems:
         print(f"CYCLE NOT CLEAN: {msg}", file=sys.stderr)
     return 1 if problems else 0

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import resource
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import structlog
+
+from undercurrent.collector.ssi_rebase import RebaseGate, read_markers
 from undercurrent.common.profile import StageTimer
 from undercurrent.dq.checks.core import (
     auction_string_issue,
@@ -22,6 +25,13 @@ from undercurrent.dq.checks.core import (
     finalize_stale_regress_issues,
     finalize_unsupported_topic_issues,
     update_market_session,
+)
+from undercurrent.dq.corporate_action import (
+    CloseChange,
+    Rebase,
+    corporate_action_issues,
+    detect_rebases,
+    load_thresholds,
 )
 from undercurrent.dq.state import IngestState
 from undercurrent.dq.types import Issue
@@ -56,6 +66,7 @@ from undercurrent.store.repositories import (
 )
 
 BATCH_SIZE = 5000
+_log = structlog.get_logger(__name__)
 
 # Optional bar builder hook: (rec, state) -> None; flush via on_flush/on_complete
 BarHandler = Callable[..., None]
@@ -75,6 +86,7 @@ def _flush(
     daily: list[Any],
     state: IngestState,
     profile: StageTimer | None = None,
+    close_changes: list[CloseChange] | None = None,
 ) -> None:
     def _timed(name: str, fn: Callable[[], int] | Callable[[], None]) -> int:
         if profile is None:
@@ -112,7 +124,10 @@ def _flush(
     n += _timed("db_write_foreign", lambda: insert_foreign(conn, foreigns))
     n += _timed("db_write_index", lambda: insert_index(conn, indexes))
     n += _timed("db_write_futures", lambda: insert_futures(conn, futures))
-    n += _timed("db_write_daily", lambda: upsert_daily_bars(conn, daily))
+    n += _timed(
+        "db_write_daily",
+        lambda: upsert_daily_bars(conn, daily, changes=close_changes),
+    )
     state.silver_written += n
     quotes.clear()
     foreigns.clear()
@@ -121,7 +136,30 @@ def _flush(
     daily.clear()
 
 
-def _handle_ssi(rec: BronzeRecord, daily: list[Any]) -> None:
+def _warn_close_corrections(changes: list[CloseChange], rebases: list[Rebase]) -> None:
+    """Log rewritten SSI closes that belong to no rebase (ordinary corrections)."""
+    rebased = {(r.symbol, d) for r in rebases for d in r.dates}
+    for c in changes:
+        if (c.symbol, c.session_date) not in rebased:
+            _log.warning(
+                "ssi_close_corrected",
+                symbol=c.symbol,
+                bar_date=c.session_date.isoformat(),
+                old_close=str(c.old_close),
+                new_close=str(c.new_close),
+            )
+
+
+def _handle_ssi(
+    rec: BronzeRecord,
+    daily: list[Any],
+    gate: RebaseGate | None = None,
+    refused: dict[str, Mapping[str, Any]] | None = None,
+) -> None:
+    """Map SSI daily rows, skipping those ``gate`` refuses (open rebase marker).
+
+    ``refused`` collects symbol → the marker that was open when the row was fetched.
+    """
     payload = rec.payload
     if not isinstance(payload, dict):
         return
@@ -131,12 +169,19 @@ def _handle_ssi(rec: BronzeRecord, daily: list[Any]) -> None:
     for row in rows:
         if not isinstance(row, dict) or "trading_date" not in row:
             continue
+        symbol = str(row.get("symbol", "")).upper()
+        if gate is not None and gate.refuses(rec.conn_id or "", symbol, rec.recv_ts):
+            opened = gate.open_marker(symbol, rec.recv_ts)
+            if refused is not None and opened is not None:
+                refused[symbol] = opened
+            continue
         if "index_value" in row or (
             str(row.get("symbol", "")).upper() in {"VN30", "VNINDEX", "HNXINDEX"}
         ):
-            daily.append(map_index_daily(row))
+            bar = map_index_daily(row)
         else:
-            daily.append(map_equity_daily(row))
+            bar = map_equity_daily(row)
+        daily.append(bar.model_copy(update={"fetched_at": rec.recv_ts}))
 
 
 def _handle_neo_bin(
@@ -289,6 +334,10 @@ def run_pipeline(
     futures: list[Any] = []
     daily: list[Any] = []
     d = date.fromisoformat(session_date)
+    rebase_markers = read_markers(bronze_root, session_date)
+    gate = RebaseGate(read_markers(bronze_root))
+    refused: dict[str, Mapping[str, Any]] = {}
+    close_changes: list[CloseChange] = []
 
     engine = None if dry_run else make_engine()
     conn_cm = engine.begin() if engine is not None else None
@@ -306,7 +355,7 @@ def run_pipeline(
             state.note_frame()
             state.peak_rss_mb = max(state.peak_rss_mb or 0.0, _rss_mb())
             if rec.provider.upper() == "SSI":
-                _handle_ssi(rec, daily)
+                _handle_ssi(rec, daily, gate, refused)
             elif isinstance(rec.payload, (bytes, bytearray)):
                 before_q = len(quotes)
                 before_fo = len(foreigns)
@@ -359,7 +408,7 @@ def run_pipeline(
                 if is_futures_oi_snapshot(rec.payload):
                     apply_rest_snapshot_oi(rec.payload, recv_ts=rec.recv_ts, state=state)
             elif isinstance(rec.payload, dict) and "trading_date" in rec.payload:
-                _handle_ssi(rec, daily)
+                _handle_ssi(rec, daily, gate, refused)
 
             pending = len(quotes) + len(foreigns) + len(indexes) + len(futures) + len(daily)
             if pending >= BATCH_SIZE:
@@ -374,6 +423,7 @@ def run_pipeline(
                         daily=daily,
                         state=state,
                         profile=timer,
+                        close_changes=close_changes,
                     )
                     timer.add("db_write", time.perf_counter() - t2)
                 else:
@@ -403,6 +453,17 @@ def run_pipeline(
                 daily=daily,
                 state=state,
                 profile=timer,
+                close_changes=close_changes,
+            )
+            rebases = detect_rebases(close_changes, load_thresholds())
+            _warn_close_corrections(close_changes, rebases)
+            issues.extend(
+                corporate_action_issues(
+                    session_date=d,
+                    markers=rebase_markers,
+                    observed=rebases,
+                    refused=refused,
+                )
             )
             insert_issues(conn, issues, run_id=run_id)
             timer.add("db_write", time.perf_counter() - t2)

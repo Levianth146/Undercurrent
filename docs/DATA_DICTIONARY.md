@@ -10,6 +10,7 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | ref.daily_bar | foreign_sell_val | VND | total_foreign_sell | SSI | Indexes: NULL |
 | ref.daily_bar | foreign_net_val | VND | buy−sell / net_purchases_foreign_value | SSI | |
 | ref.daily_bar | meta | JSON | extras | SSI | e.g. prop-trading |
+| ref.daily_bar | fetched_at | timestamptz | bronze recv_ts | SSI | When SSI was fetched. A row is only overwritten by a fetch at least as new; identical newer data advances it. NULL = unknown |
 | mkt.quote_snapshot | ts_source | enum | — | NEO | RECV for stockInfo |
 | mkt.quote_snapshot | exchange_ts | timestamptz | recv_ts | NEO | No wire exchange time |
 | mkt.quote_snapshot | cum_vol | shares | totalTradingVolume | NEO | Cumulative |
@@ -18,6 +19,7 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | mkt.index_snapshot | ts_source | enum | — | NEO | EXCHANGE when indexTime present |
 | deriv.future_snapshot | open_interest | contracts | openInterest | NEO REST bronze | As-of join |
 | ops.dq_issue | issue_type | — | — | — | MALFORMED, STALE_REGRESS, DUPLICATE_SUPPRESSED, … |
+| ops.dq_issue | issue_type = CORPORATE_ACTION_REBASE | — | — | SSI | WARN, source `ssi_daily`; details: status (`applied` \| `held` \| `observed`), factor (new/old close), first_date, last_date, n_rows |
 | ops.dq_issue | source | — | — | — | `pipeline` / `aggregate`; unique with (session_date, issue_type, coalesce(symbol,''), source) — ON CONFLICT DO UPDATE |
 | analytics.bar | config_hash | — | — | — | F003 replace partition; in PK with symbol/bar_sec/bar_end |
 | analytics.bar | open_interest | contracts | openInterest | NEO | Futures as-of; NULL for equities |

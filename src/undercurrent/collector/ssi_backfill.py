@@ -9,20 +9,40 @@ import argparse
 import asyncio
 import hashlib
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from undercurrent.collector.bronze_models import BronzeFrameRecord
 from undercurrent.collector.bronze_writer import BronzeWriter, read_bronze_file
 from undercurrent.collector.ssi_manifest import CoverageManifest, default_manifest_path
-from undercurrent.collector.ssi_planner import FetchWindow, plan_windows
+from undercurrent.collector.ssi_planner import (
+    FetchWindow,
+    full_history_windows,
+    plan_windows,
+)
+from undercurrent.collector.ssi_rebase import (
+    DETAIL_KEYS,
+    RebaseGate,
+    accepted_records,
+    append_marker,
+    check_failed_details,
+    detect,
+    forced_details,
+    fsync_path,
+    full_history_failure,
+    pending_symbols,
+    read_markers,
+    save_pending,
+)
 from undercurrent.collector.ssi_report import (
     classify_overlap,
     exchanges_from_bronze_rows,
     find_jumps,
     load_market_rules,
+    parse_trading_date,
     render_report,
     rows_from_payload,
     session_map_from_bronze_rows,
@@ -36,6 +56,7 @@ from undercurrent.collector.ssi_universe import (
 )
 from undercurrent.common.clock import now_hcm, session_date_of
 from undercurrent.common.settings import Settings, get_settings
+from undercurrent.dq.corporate_action import load_thresholds
 from undercurrent.providers.ssi.auth import AuthError, SsiAuth
 
 EXIT_OK = 0
@@ -127,8 +148,10 @@ def append_bronze(
     conn_id: str,
     window: FetchWindow,
     payload: dict[str, Any],
+    session_date: date | None = None,
+    recv_ts: datetime | None = None,
 ) -> Path:
-    ts = now_hcm()
+    ts = recv_ts or now_hcm()
     topic = "ssi_index_daily" if window.kind == "index" else "ssi_daily"
     call = (
         "get_index_summary_historical"
@@ -139,7 +162,7 @@ def append_bronze(
         provider="SSI",
         topic=topic,
         recv_ts=ts,
-        session_date=session_date_of(ts),
+        session_date=session_date or session_date_of(ts),
         conn_id=conn_id,
         seq=writer.next_seq(conn_id),
         encoding="json",
@@ -278,8 +301,15 @@ async def run_backfill(
     skip_indexes: bool = False,
     dry_run: bool = False,
     report_only: bool = False,
+    full_history: str | None = None,
     auth: SsiAuth | None = None,
 ) -> int:
+    """Fetch SSI daily history into bronze.
+
+    ``full_history`` refetches one equity's whole stored history. A symbol whose
+    history SSI rewrote (CORPORATE_ACTION_REBASE) gets that in the same run, and
+    stays pending until a complete, consistent refetch is committed.
+    """
     bronze_dir = Path(settings.bronze_dir)
     manifest_path = default_manifest_path(bronze_dir)
     until_d = until or now_hcm().date()
@@ -292,6 +322,10 @@ async def run_backfill(
         offline = equities_from_ssi_bronze_and_manifest(bronze_dir, indexes=idx)
         merged = sorted(set(universe.equities) | set(offline))
         return [s for s in merged if s not in idx]
+
+    full_history = full_history.strip().upper() if full_history else None
+    if full_history:
+        symbols, skip_indexes = [full_history], True
 
     if report_only:
         universe = resolve_pull_universe(
@@ -338,8 +372,26 @@ async def run_backfill(
         equity_list = list(universe.equities) or _offline_equities(universe, index_list)
 
     manifest = CoverageManifest.load(manifest_path)
+    prior_bronze_rows = _load_all_ssi_bronze(bronze_dir)
+    gate = RebaseGate(read_markers(bronze_dir))
+    prior = _series_by_symbol(accepted_records(prior_bronze_rows, gate))
+    pending = pending_symbols(bronze_dir)
+    if full_history and not prior.get(full_history):
+        print(f"reason=USAGE no stored SSI history for {full_history}")
+        return EXIT_USAGE
+    if symbols is None:
+        equity_list += sorted(set(pending) - set(equity_list))
+    # Pending (or forced) symbols fetch their whole stored history instead of gaps/overlap.
+    full_syms = {s for s in equity_list if prior.get(s) and (s in pending or s == full_history)}
+
+    def _full_windows(sym: str) -> list[FetchWindow]:
+        return full_history_windows(symbol=sym, start=min(prior[sym]), end=until_d)
+
     windows: list[FetchWindow] = []
     for sym in equity_list:
+        if sym in full_syms:
+            windows.extend(_full_windows(sym))
+            continue
         windows.extend(
             plan_windows(
                 symbol=sym,
@@ -383,34 +435,142 @@ async def run_backfill(
     conn_id = uuid.uuid4().hex[:12]
     writer = BronzeWriter(bronze_dir)
     state.bronze_snapshots = _snapshot_ssi_bronze(bronze_dir)
-    prior_bronze_rows = _load_all_ssi_bronze(bronze_dir)
+    # One bronze day per run: a rebase's rows and markers never straddle midnight.
+    run_day = session_date_of(now_hcm())
+    rules = load_market_rules(Path(settings.market_rules_config))
+    thresholds = load_thresholds()
+
+    Fetched = tuple[FetchWindow, dict[str, Any], datetime]  # window, payload, received
+    row_files: set[Path] = set()
+
+    def _write(item: Fetched) -> None:
+        window, payload, received = item
+        row_files.add(
+            append_bronze(
+                writer,
+                conn_id=conn_id,
+                window=window,
+                payload=payload,
+                session_date=run_day,
+                recv_ts=received,
+            )
+        )
+
+    async def _fetch(
+        todo: list[FetchWindow], sink: Callable[[Fetched], None], got: dict[date, Any]
+    ) -> bool:
+        """Hand each response to ``sink`` and collect date → raw row. True = all ok."""
+        for w in todo:
+            try:
+                payload = await fetch_window(client, w)
+                sink((w, payload, now_hcm()))
+                rows = rows_from_payload(payload)
+                # Empty responses still count as covered (provider had nothing).
+                if not rows:
+                    state.empty_windows.append(
+                        f"{w.symbol} {w.start.isoformat()}:{w.end.isoformat()}"
+                    )
+                got.update(_by_date(rows))
+                manifest.add_coverage(w.symbol, w.start, w.end)
+            except AuthError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                state.failures.append(f"{w.symbol} {w.start}:{w.end} {type(exc).__name__}")
+                state.exit_code = EXIT_PARTIAL
+                state.reason = "PARTIAL"
+                return False
+        return True
+
+    def _begin(sym: str, details: dict[str, Any]) -> None:
+        """Intent marker: on disk before any row of this attempt that changes history."""
+        append_marker(
+            writer, conn_id=conn_id, session_date=run_day, symbol=sym,
+            phase="begin", details=details,
+        )
+        pending[sym] = {**details, "detected_on": run_day.isoformat()}
+        save_pending(bronze_dir, pending)
+
+    def _conclude(sym: str, complete: bool, got: dict[date, Any]) -> None:
+        """Close the marker only for a complete and consistent full history."""
+        failure: str | None = "window failed"
+        if complete:
+            try:
+                failure = full_history_failure(
+                    sym, prior=prior[sym], fetched=got, rules=rules, thresholds=thresholds
+                )
+            except Exception as exc:  # noqa: BLE001
+                failure = f"check failed: {type(exc).__name__}"
+        if failure is None:
+            for path in sorted(row_files):  # rows durable before the marker closes
+                fsync_path(path)
+            append_marker(
+                writer, conn_id=conn_id, session_date=run_day, symbol=sym,
+                phase="commit", details={"n_rows": len(got)},
+            )
+            pending.pop(sym, None)
+            print(f"rebase symbol={sym} status=committed rows={len(got)}")
+        else:
+            pending[sym]["failure"] = failure
+            print(f"rebase symbol={sym} status=pending failure={failure}")
+        save_pending(bronze_dir, pending)
+
+    def _check(sym: str, kind: str, got: dict[date, Any]) -> dict[str, Any] | None:
+        if kind != "equity" or not prior.get(sym):
+            return None
+        try:
+            return detect(
+                sym, prior=prior[sym], fetched=got, rules=rules, thresholds=thresholds
+            )
+        except Exception as exc:  # noqa: BLE001 — raw rows must still reach bronze
+            state.failures.append(f"{sym} rebase check {type(exc).__name__}")
+            return check_failed_details()
+
+    async def _fetch_symbol(sym: str, todo: list[FetchWindow]) -> bool:
+        """Fetch one symbol; run the full-history protocol when needed. False = failed."""
+        got: dict[date, Any] = {}
+        row_files.clear()
+        if sym in full_syms:
+            previous = {k: v for k, v in pending.get(sym, {}).items() if k in DETAIL_KEYS}
+            _begin(sym, previous or forced_details())
+            complete = await _fetch(todo, _write, got)
+            _conclude(sym, complete, got)
+            return complete
+
+        # Rows are held in memory until we know whether they rewrite history.
+        buffered: list[Fetched] = []
+
+        def _check_then_write() -> dict[str, Any] | None:
+            found = _check(sym, todo[0].kind, got)
+            if found is not None:
+                _begin(sym, found)
+            for item in buffered:
+                _write(item)
+            return found
+
+        try:
+            complete = await _fetch(todo, buffered.append, got)
+        except AuthError:
+            _check_then_write()
+            raise
+        if _check_then_write() is None:
+            return complete
+        if complete:
+            got = {}
+            complete = await _fetch(_full_windows(sym), _write, got)
+        _conclude(sym, complete, got)
+        return complete
 
     by_symbol: dict[str, list[FetchWindow]] = {}
     for w in windows:
         by_symbol.setdefault(w.symbol, []).append(w)
 
     for sym, sym_windows in by_symbol.items():
-        sym_failed = False
-        for w in sym_windows:
-            try:
-                payload = await fetch_window(client, w)
-                append_bronze(writer, conn_id=conn_id, window=w, payload=payload)
-                # Empty responses still count as covered (provider had nothing).
-                if not rows_from_payload(payload):
-                    state.empty_windows.append(
-                        f"{sym} {w.start.isoformat()}:{w.end.isoformat()}"
-                    )
-                manifest.add_coverage(sym, w.start, w.end)
-            except AuthError:
-                _flush(writer, manifest, manifest_path, state, bronze_dir)
-                print("reason=AUTH")
-                return EXIT_AUTH
-            except Exception as exc:  # noqa: BLE001
-                sym_failed = True
-                state.failures.append(f"{sym} {w.start}:{w.end} {type(exc).__name__}")
-                state.exit_code = EXIT_PARTIAL
-                state.reason = "PARTIAL"
-                break
+        try:
+            sym_failed = not await _fetch_symbol(sym, sym_windows)
+        except AuthError:
+            _flush(writer, manifest, manifest_path, state, bronze_dir)
+            print("reason=AUTH")
+            return EXIT_AUTH
         if sym_failed:
             state.consecutive_symbol_fails += 1
             if state.consecutive_symbol_fails >= 3:
@@ -431,8 +591,28 @@ async def run_backfill(
         state,
         run_symbols=equity_list + index_list,
     )
+    if set(pending) & set(equity_list):
+        state.exit_code, state.reason = EXIT_PARTIAL, "REBASE_PENDING"
     print(f"reason={state.reason}")
     return state.exit_code
+
+
+def _by_date(rows: list[dict[str, Any]]) -> dict[date, Any]:
+    out: dict[date, Any] = {}
+    for row in rows:
+        raw = row.get("trading_date")
+        d = parse_trading_date(str(raw)) if raw else None
+        if d is not None:
+            out[d] = row
+    return out
+
+
+def _series_by_symbol(records: list[dict[str, Any]]) -> dict[str, dict[date, Any]]:
+    """symbol → session_date → latest raw row among ``records``."""
+    out: dict[str, dict[date, Any]] = {}
+    for (sym, d), row in session_map_from_bronze_rows(records).items():
+        out.setdefault(sym, {})[d] = row
+    return out
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -440,6 +620,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=400)
     p.add_argument("--until", type=str, default=None, help="YYYY-MM-DD")
     p.add_argument("--symbols", type=str, default=None, help="comma-separated")
+    p.add_argument(
+        "--full-history",
+        type=str,
+        default=None,
+        metavar="SYMBOL",
+        help="refetch one equity's whole stored history (applied only if complete)",
+    )
     p.add_argument("--skip-indexes", action="store_true")
     p.add_argument("--bronze-dir", type=str, default=None)
     p.add_argument("--dry-run", action="store_true")
@@ -483,6 +670,7 @@ def main(argv: list[str] | None = None) -> None:
                 skip_indexes=args.skip_indexes,
                 dry_run=args.dry_run,
                 report_only=args.report_only,
+                full_history=args.full_history,
             )
         )
         raise SystemExit(code)
@@ -534,6 +722,7 @@ def main(argv: list[str] | None = None) -> None:
             until=until,
             symbols=symbols,
             skip_indexes=args.skip_indexes,
+            full_history=args.full_history,
             auth=None,  # already authenticated above
         )
     )

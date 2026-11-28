@@ -52,6 +52,7 @@ CREATE TABLE ref.daily_bar (
     foreign_sell_val NUMERIC(22,2),                  -- equities: SSI total_foreign_sell; indexes: NULL
     foreign_net_val  NUMERIC(22,2),                  -- equities: buy-sell; indexes: SSI net_purchases_foreign_value
     meta             JSONB,                          -- provider extras (e.g. SSI index prop-trading fields)
+    fetched_at       TIMESTAMPTZ,                    -- provider fetch time (bronze recv_ts); older fetches never overwrite
     PRIMARY KEY (symbol, session_date, provider)
 );
 
@@ -234,7 +235,7 @@ CREATE TABLE ops.dq_issue (
     data_ts TIMESTAMPTZ, session_date DATE NOT NULL, provider TEXT, symbol TEXT,
     issue_type TEXT NOT NULL,   -- DUPLICATE, GAP, STALE, OUT_OF_ORDER, LATE, MALFORMED, UNIT_SUSPECT,
                                 -- CUM_RESET, CROSSED_OR_LOCKED_BOOK, OFF_TICK, BAND_MISMATCH, WS_DISCONNECT,
-                                -- AUTH_EXPIRED, RATE_LIMITED, RECON_MISMATCH
+                                -- AUTH_EXPIRED, RATE_LIMITED, RECON_MISMATCH, CORPORATE_ACTION_REBASE
     severity TEXT NOT NULL CHECK (severity IN ('INFO','WARN','ERROR')),
     details JSONB, run_id TEXT,
     source TEXT NOT NULL DEFAULT 'pipeline'  -- F003: 'aggregate' upsert vs 'frame' append

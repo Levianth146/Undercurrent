@@ -25,6 +25,7 @@ class BronzeRecord:
     raw_line: bytes
     encoding: str | None = None
     key: str | None = None
+    conn_id: str | None = None
 
 
 def _open_lines(path: Path) -> Iterator[bytes]:
@@ -107,6 +108,7 @@ def _parse_line(path: Path, line: bytes, provider: str) -> BronzeRecord | None:
         raw_line=line,
         encoding=str(encoding) if encoding else None,
         key=str(obj["key"]) if obj.get("key") else None,
+        conn_id=str(obj["conn_id"]) if obj.get("conn_id") else None,
     )
 
 
@@ -201,6 +203,7 @@ def _parse_conn_line(path: Path, line: bytes, provider: str) -> BronzeRecord | N
         raw_line=line,
         encoding=str(encoding) if encoding else None,
         key=str(obj["key"]) if obj.get("key") else None,
+        conn_id=str(obj["conn_id"]) if obj.get("conn_id") else None,
     )
 
 

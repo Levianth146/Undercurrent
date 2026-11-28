@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from undercurrent.dq.corporate_action import CloseChange
 from undercurrent.dq.types import Issue
 from undercurrent.normalize.models import (
     DailyBar,
@@ -220,14 +221,25 @@ def insert_futures(conn: Connection, rows: Sequence[FutureSnapshot]) -> int:
         return conn.execute(sql, [r.model_dump() for r in rows]).rowcount or 0
 
 
-def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
+def upsert_daily_bars(
+    conn: Connection,
+    rows: Sequence[DailyBar],
+    *,
+    changes: list[CloseChange] | None = None,
+) -> int:
     """Upsert daily bars; mark engine days dirty only when their SSI inputs change.
 
-    ``ON CONFLICT DO UPDATE … WHERE (cols) IS DISTINCT FROM EXCLUDED`` so identical
-    re-ingest writes and returns nothing. All columns are stored, but only a new row
-    or a changed ``close_px`` / ``volume`` / ``value_vnd`` (the columns in
-    ``adv_sigma_window_hash``) can dirty a session, and only one whose σ/ADV window
-    holds that bar. Returns the number of rows inserted or updated.
+    ``fetched_at`` guard: a stored row is only overwritten by a fetch at least as new,
+    so re-ingesting an old bronze day cannot restore stale values. Identical newer
+    data only advances ``fetched_at``.
+
+    All columns are stored, but only a new row or a changed ``close_px`` / ``volume`` /
+    ``value_vnd`` (the columns in ``adv_sigma_window_hash``) can dirty a session, and
+    only one whose σ/ADV window holds that bar. Returns the number of rows whose
+    content was inserted or changed.
+
+    ``changes`` collects SSI equity rows whose close was rewritten, for
+    CORPORATE_ACTION_REBASE detection.
     """
     if not rows:
         return 0
@@ -236,17 +248,20 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
     sql = text(
         """
         WITH prior AS (
-          SELECT close_px, volume, value_vnd FROM ref.daily_bar
+          SELECT open_px, high_px, low_px, close_px, volume, value_vnd,
+                 foreign_buy_val, foreign_sell_val, foreign_net_val, meta
+          FROM ref.daily_bar
           WHERE symbol = :symbol AND session_date = :session_date
             AND provider = :provider
         )
         INSERT INTO ref.daily_bar (
           symbol, session_date, provider, open_px, high_px, low_px, close_px,
-          volume, value_vnd, foreign_buy_val, foreign_sell_val, foreign_net_val, meta
+          volume, value_vnd, foreign_buy_val, foreign_sell_val, foreign_net_val, meta,
+          fetched_at
         ) VALUES (
           :symbol, :session_date, :provider, :open_px, :high_px, :low_px, :close_px,
           :volume, :value_vnd, :foreign_buy_val, :foreign_sell_val, :foreign_net_val,
-          CAST(:meta AS jsonb)
+          CAST(:meta AS jsonb), CAST(:fetched_at AS timestamptz)
         )
         ON CONFLICT (symbol, session_date, provider) DO UPDATE SET
           open_px = EXCLUDED.open_px,
@@ -258,36 +273,62 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
           foreign_buy_val = EXCLUDED.foreign_buy_val,
           foreign_sell_val = EXCLUDED.foreign_sell_val,
           foreign_net_val = EXCLUDED.foreign_net_val,
-          meta = EXCLUDED.meta
+          meta = EXCLUDED.meta,
+          fetched_at = EXCLUDED.fetched_at
         WHERE (
-          ref.daily_bar.open_px,
-          ref.daily_bar.high_px,
-          ref.daily_bar.low_px,
-          ref.daily_bar.close_px,
-          ref.daily_bar.volume,
-          ref.daily_bar.value_vnd,
-          ref.daily_bar.foreign_buy_val,
-          ref.daily_bar.foreign_sell_val,
-          ref.daily_bar.foreign_net_val,
-          ref.daily_bar.meta
-        ) IS DISTINCT FROM (
-          EXCLUDED.open_px,
-          EXCLUDED.high_px,
-          EXCLUDED.low_px,
-          EXCLUDED.close_px,
-          EXCLUDED.volume,
-          EXCLUDED.value_vnd,
-          EXCLUDED.foreign_buy_val,
-          EXCLUDED.foreign_sell_val,
-          EXCLUDED.foreign_net_val,
-          EXCLUDED.meta
-        )
-        RETURNING symbol, session_date, provider, NOT EXISTS (
-          SELECT 1 FROM prior
-          WHERE (prior.close_px, prior.volume, prior.value_vnd) IS NOT DISTINCT FROM (
-            ref.daily_bar.close_px, ref.daily_bar.volume, ref.daily_bar.value_vnd
+          ref.daily_bar.fetched_at IS NULL
+          OR EXCLUDED.fetched_at >= ref.daily_bar.fetched_at
+        ) AND (
+          (
+            ref.daily_bar.open_px,
+            ref.daily_bar.high_px,
+            ref.daily_bar.low_px,
+            ref.daily_bar.close_px,
+            ref.daily_bar.volume,
+            ref.daily_bar.value_vnd,
+            ref.daily_bar.foreign_buy_val,
+            ref.daily_bar.foreign_sell_val,
+            ref.daily_bar.foreign_net_val,
+            ref.daily_bar.meta
+          ) IS DISTINCT FROM (
+            EXCLUDED.open_px,
+            EXCLUDED.high_px,
+            EXCLUDED.low_px,
+            EXCLUDED.close_px,
+            EXCLUDED.volume,
+            EXCLUDED.value_vnd,
+            EXCLUDED.foreign_buy_val,
+            EXCLUDED.foreign_sell_val,
+            EXCLUDED.foreign_net_val,
+            EXCLUDED.meta
           )
+          OR EXCLUDED.fetched_at > ref.daily_bar.fetched_at
+          OR (ref.daily_bar.fetched_at IS NULL AND EXCLUDED.fetched_at IS NOT NULL)
         )
+        RETURNING symbol, session_date, provider,
+          NOT EXISTS (
+            SELECT 1 FROM prior
+            WHERE (prior.close_px, prior.volume, prior.value_vnd) IS NOT DISTINCT FROM (
+              ref.daily_bar.close_px, ref.daily_bar.volume, ref.daily_bar.value_vnd
+            )
+          ) AS inputs_changed,
+          NOT EXISTS (
+            SELECT 1 FROM prior
+            WHERE (
+              prior.open_px, prior.high_px, prior.low_px, prior.close_px, prior.volume,
+              prior.value_vnd, prior.foreign_buy_val, prior.foreign_sell_val,
+              prior.foreign_net_val, prior.meta
+            ) IS NOT DISTINCT FROM (
+              ref.daily_bar.open_px, ref.daily_bar.high_px, ref.daily_bar.low_px,
+              ref.daily_bar.close_px, ref.daily_bar.volume, ref.daily_bar.value_vnd,
+              ref.daily_bar.foreign_buy_val, ref.daily_bar.foreign_sell_val,
+              ref.daily_bar.foreign_net_val, ref.daily_bar.meta
+            )
+          ) AS content_changed,
+          (SELECT close_px FROM prior) AS old_close,
+          (SELECT volume FROM prior) AS old_volume,
+          (SELECT value_vnd FROM prior) AS old_value,
+          close_px, volume, value_vnd, open_px, high_px
         """
     )
     import json
@@ -301,12 +342,32 @@ def upsert_daily_bars(conn: Connection, rows: Sequence[DailyBar]) -> int:
     changed_inputs: list[tuple[str, date]] = []
     n = 0
     for payload in payloads:
-        result = conn.execute(sql, payload)
-        returned = result.fetchall()
-        n += len(returned)
-        for symbol, session_date, provider, inputs_changed in returned:
-            if inputs_changed and str(provider).upper() == "SSI":
-                changed_inputs.append((str(symbol), session_date))
+        for row in conn.execute(sql, payload).fetchall():
+            n += int(row.content_changed)
+            if str(row.provider).upper() != "SSI":
+                continue
+            if row.inputs_changed:
+                changed_inputs.append((str(row.symbol), row.session_date))
+            is_index = row.open_px is None and row.high_px is None
+            if (
+                changes is not None
+                and not is_index
+                and row.old_close is not None
+                and row.close_px is not None
+                and row.old_close != row.close_px
+            ):
+                changes.append(
+                    CloseChange(
+                        symbol=str(row.symbol),
+                        session_date=row.session_date,
+                        old_close=row.old_close,
+                        new_close=row.close_px,
+                        old_volume=row.old_volume,
+                        new_volume=row.volume,
+                        old_value=row.old_value,
+                        new_value=row.value_vnd,
+                    )
+                )
     if changed_inputs:
         from undercurrent.ops.stage_run import mark_engine_dirty_for_bars
 

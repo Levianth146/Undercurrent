@@ -16,6 +16,7 @@ class WindowReason(StrEnum):
     INITIAL = "initial"
     GAP = "gap"
     OVERLAP = "overlap"
+    FULL_HISTORY = "full_history"
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,11 @@ def plan_windows(
             )
 
     return _dedupe_windows(windows)
+
+
+def full_history_windows(*, symbol: str, start: date, end: date) -> list[FetchWindow]:
+    """≤30d windows over [start, end] for one equity, ignoring manifest coverage."""
+    return _chunk(symbol, "equity", start, end, WindowReason.FULL_HISTORY)
 
 
 def _chunk(
