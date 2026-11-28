@@ -253,6 +253,7 @@ def _run_engine(
         "bar_reuse",
         "modules",
         "hash_scheme",
+        "bars_logic",
     ):
         for line in out.splitlines():
             if f"{key}=" in line:

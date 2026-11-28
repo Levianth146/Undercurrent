@@ -20,3 +20,8 @@ corporate_action:
   # SSI price_change can be one tick off its own closes (≈0.11%).
   ref_gap_min: 0.003
   ref_gap_ticks: 1.5
+# Cumulative counters (FORMULAS §0.4a). A real reset needs BOTH. Changing either changes
+# bar content: bump MODULE_LOGIC bars (pinned in tests/unit/bars/test_counters.py).
+counter_reset:
+  min_low_frames: 20
+  min_low_sec: 60

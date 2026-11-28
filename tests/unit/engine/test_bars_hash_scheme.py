@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
+import pytest
+
 from undercurrent.bars.builder import BarRow
 from undercurrent.engine import main as em
 from undercurrent.engine.run_id import HASH_SCHEME, bars_hash
@@ -113,3 +115,28 @@ def test_a_only_with_reused_bars_still_streams_for_room() -> None:
     assert em._need_stream(build_bars=False, want_a=True, want_b=False, want_sim=False)
     assert not em._need_stream(build_bars=False, want_a=False, want_b=False, want_sim=False)
     assert em._need_stream(build_bars=True, want_a=False, want_b=False, want_sim=False)
+
+
+def _prior(**output: str) -> dict:
+    base = {"bronze_neo_fp": "fp", "config_hash": CFG, "bars_logic": "bars-v2"}
+    return {"status": "ok", "output_hashes": {**base, **output}}
+
+
+def test_bars_are_reused_only_from_the_same_bars_logic(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stored bars built by another bars version must be rebuilt, never reused."""
+    monkeypatch.setitem(em.MODULE_LOGIC_VERSION, "bars", "bars-v2")
+
+    def ok(prior: dict | None, *, omit: bool = False) -> bool:
+        return em._can_reuse_bars(prior, bronze_fp="fp", cfg=CFG, omit_bars=omit)
+
+    assert ok(_prior())
+    assert not ok(_prior(bars_logic="bars-v1"))
+    assert not ok(_prior(bars_logic="bars-v1"), omit=True)
+    legacy = _prior()
+    del legacy["output_hashes"]["bars_logic"]  # rows written before the key existed
+    assert not ok(legacy)
+    assert not ok(legacy, omit=True)
+    # unchanged rules for the same logic
+    assert ok(_prior(bronze_neo_fp="other"), omit=True)
+    assert not ok(_prior(bronze_neo_fp="other"))
+    assert not ok(None)

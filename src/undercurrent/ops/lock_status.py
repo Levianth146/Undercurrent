@@ -82,7 +82,11 @@ def lock_status_rows(
         rows.append(
             _row("config_hash", ref=None, expected=lock["config_hash"], actual=engine_config_hash)
         )
-    for key, mod in (("MODULE_LOGIC_A", "A"), ("MODULE_LOGIC_B", "B")):
+    for key, mod in (
+        ("MODULE_LOGIC_BARS", "bars"),
+        ("MODULE_LOGIC_A", "A"),
+        ("MODULE_LOGIC_B", "B"),
+    ):
         if key in lock:
             rows.append(
                 _row(

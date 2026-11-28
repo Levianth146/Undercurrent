@@ -14,7 +14,9 @@ def test_overview_alert_explain_vic_msn_hpg_shb(web_base_url: str) -> None:
     # Labelled-side CUSUM run (S=0 start) — not 1-min hysteresis/opposite-leg windows.
     expect = {
         "VIC": ("15 phút", "bán ròng"),
-        "MSN": ("82 phút", "bán ròng"),
+        # bars-v2: 82 → 81. Restored 10:24 / 13:02 bars and the 13:01 lunch publication
+        # shift the same-session baseline, so S⁻ is 0 at 13:05 and the run starts later.
+        "MSN": ("81 phút", "bán ròng"),
         "HPG": ("31 phút", "bán ròng"),
         "SHB": ("17 phút", "bán ròng"),
     }

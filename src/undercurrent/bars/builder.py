@@ -19,6 +19,12 @@ from undercurrent.analytics.book import (
     trade_side_exec,
     wobi,
 )
+from undercurrent.bars.counters import (
+    CounterReset,
+    CumulativeCounter,
+    ResetRule,
+    load_reset_rule,
+)
 from undercurrent.bars.flags import is_feed_gap_silence, slot_quality_flags
 from undercurrent.bars.grid import cont_bar_ends, slot_of
 from undercurrent.bars.instruments import InstrumentSpec, spec_for_symbol
@@ -34,7 +40,6 @@ class IntervalIncrements:
     f_sell_val: float | None
     f_buy_vol: int | None
     f_sell_vol: int | None
-    cum_reset: bool
 
 
 def interval_increments(
@@ -50,71 +55,87 @@ def interval_increments(
     last_px: float | None = None,
     multiplier: float = 1.0,
 ) -> IntervalIncrements:
-    """Δ totalTrading*; foreign = ΔforeignVol × VWAP × multiplier (fallback last_px)."""
-    empty = IntervalIncrements(None, None, None, None, None, None, None, cum_reset=False)
-    if prev_cum_vol is None or cur_cum_vol is None:
-        # No trade interval yet — caller seeds carry (incl. foreign) without accruing
-        return empty
-    dvol = cur_cum_vol - prev_cum_vol
-    if dvol < 0:
-        return IntervalIncrements(None, None, None, None, None, None, None, cum_reset=True)
+    """Δ totalTrading*; foreign = ΔforeignVol × VWAP × multiplier (fallback last_px).
 
-    dval: float | None
-    if prev_cum_val is not None and cur_cum_val is not None:
-        dval = float(cur_cum_val - prev_cum_val)
-        if dval < 0:
-            return IntervalIncrements(None, None, None, None, None, None, None, cum_reset=True)
-    elif dvol > 0 and last_px is not None:
-        dval = float(dvol) * float(last_px) * float(multiplier)
-    else:
-        dval = 0.0 if dvol == 0 else None
+    Inputs are two points of the monotone series (§0.4a), so no Δ is negative. A missing
+    total volume leaves vol/val unknown; foreign flow is computed on its own.
+    """
+    dvol: int | None = None
+    if prev_cum_vol is not None and cur_cum_vol is not None:
+        dvol = cur_cum_vol - prev_cum_vol
 
-    if dvol > 0 and prev_cum_val is not None and cur_cum_val is not None and dval is not None:
+    dval: float | None = None
+    if dvol is not None:
+        if prev_cum_val is not None and cur_cum_val is not None:
+            dval = float(cur_cum_val - prev_cum_val)
+        elif dvol > 0 and last_px is not None:
+            dval = float(dvol) * float(last_px) * float(multiplier)
+        elif dvol == 0:
+            dval = 0.0
+
+    has_val = prev_cum_val is not None and cur_cum_val is not None
+    if dvol is not None and dvol > 0 and has_val and dval is not None:
         vwap: float | None = dval / dvol  # VND per share/contract (cum_val already scaled)
     elif last_px is not None:
         vwap = float(last_px) * float(multiplier)
     else:
         vwap = None
 
-    fb = fs = None
-    dfb = dfs = None
-    if (
-        prev_f_buy_vol is not None
-        and cur_f_buy_vol is not None
-        and prev_f_sell_vol is not None
-        and cur_f_sell_vol is not None
-    ):
-        dfb = cur_f_buy_vol - prev_f_buy_vol
-        dfs = cur_f_sell_vol - prev_f_sell_vol
-        if dfb < 0 or dfs < 0:
-            return IntervalIncrements(None, None, None, None, None, None, None, cum_reset=True)
-        # Foreign in VND: Δvol × (price in instrument units) × multiplier.
-        # Prefer last_px (points/VND) so futures do not double-count multiplier already
-        # baked into cum_val/VWAP; fall back to VWAP/multiplier when last_px missing.
-        if last_px is not None:
-            unit_px = float(last_px)
-        elif vwap is not None and multiplier:
-            unit_px = float(vwap) / float(multiplier)
-        else:
-            unit_px = None
-        if unit_px is not None:
-            fb = dfb * unit_px * float(multiplier)
-            fs = dfs * unit_px * float(multiplier)
-        else:
-            fb = 0.0
-            fs = 0.0
-    return IntervalIncrements(dvol, dval, vwap, fb, fs, dfb, dfs, cum_reset=False)
+    # Each foreign side on its own: NEO leaves a side NULL until it first trades.
+    dfb = (
+        cur_f_buy_vol - prev_f_buy_vol
+        if prev_f_buy_vol is not None and cur_f_buy_vol is not None
+        else None
+    )
+    dfs = (
+        cur_f_sell_vol - prev_f_sell_vol
+        if prev_f_sell_vol is not None and cur_f_sell_vol is not None
+        else None
+    )
+    # Foreign in VND: Δvol × (price in instrument units) × multiplier.
+    # Prefer last_px (points/VND) so futures do not double-count multiplier already
+    # baked into cum_val/VWAP; fall back to VWAP/multiplier when last_px missing.
+    if last_px is not None:
+        unit_px: float | None = float(last_px)
+    elif vwap is not None and multiplier:
+        unit_px = float(vwap) / float(multiplier)
+    else:
+        unit_px = None
+
+    def _value(delta: int | None) -> float | None:
+        if delta is None:
+            return None
+        return 0.0 if unit_px is None else delta * unit_px * float(multiplier)
+
+    fb, fs = _value(dfb), _value(dfs)
+    return IntervalIncrements(dvol, dval, vwap, fb, fs, dfb, dfs)
+
+
+class _Counters:
+    """The four cumulative counters of one symbol (§0.4a)."""
+
+    __slots__ = ("f_buy", "f_sell", "val", "vol")
+
+    def __init__(self, rule: ResetRule) -> None:
+        self.vol = CumulativeCounter[int](rule)
+        self.val = CumulativeCounter[float](rule)
+        self.f_buy = CumulativeCounter[int](rule)
+        self.f_sell = CumulativeCounter[int](rule)
+
+    def take_all(self) -> None:
+        self.vol.take()
+        self.val.take()
+        self.f_buy.take()
+        self.f_sell.take()
 
 
 @dataclass
 class _SymState:
+    cum: _Counters
+    reset_pending: bool = False
     ever_seen: bool = False
     last_px: float | None = None
     mid_px: float | None = None
-    cum_vol: int | None = None
-    cum_val: float | None = None
-    f_buy_vol: int | None = None
-    f_sell_vol: int | None = None
     book: BookSnapshot | None = None
     open_interest: int | None = None
     last_ts: datetime | None = None
@@ -195,7 +216,10 @@ class BarBuilder:
         feed_gap_sec: int,
         symbol_specs: dict[str, InstrumentSpec] | None = None,
         market_rules: dict[str, Any] | None = None,
+        reset_rule: ResetRule | None = None,
     ) -> None:
+        self._reset_rule = reset_rule or load_reset_rule()
+        self._cont_started: set[str] = set()  # markets whose continuous trading has begun
         self.session_date = session_date
         self.universe = list(universe)
         self.bar_seconds = list(bar_seconds)
@@ -204,7 +228,7 @@ class BarBuilder:
         self._sym: dict[str, _SymState] = {}
         for s in universe:
             sp = (symbol_specs or {}).get(s) or spec_for_symbol(s, config=market_rules)
-            self._sym[s] = _SymState(market=sp.market, tick=sp.tick, multiplier=sp.multiplier)
+            self._sym[s] = self._new_state(sp)
         self._last_any: datetime | None = None
         markets = {"HOSE", "FU"}
         self._grids: dict[tuple[str, int], list[datetime]] = {
@@ -217,22 +241,65 @@ class BarBuilder:
         self.closed: list[BarRow] = []
         self.dq_issues: list[Issue] = []
 
+    def _new_state(self, spec: InstrumentSpec | None = None) -> _SymState:
+        st = _SymState(cum=_Counters(self._reset_rule))
+        if spec is not None:
+            st.market, st.tick, st.multiplier = spec.market, spec.tick, spec.multiplier
+        return st
+
+    def _observe_counters(
+        self,
+        st: _SymState,
+        *,
+        symbol: str,
+        ts: datetime,
+        values: tuple[int | None, float | None, int | None, int | None],
+    ) -> None:
+        """Feed one frame into the monotone series; record confirmed real resets."""
+        cum_vol, cum_val, f_buy, f_sell = values
+        resets: list[tuple[str, CounterReset | None]] = [
+            ("cum_vol", st.cum.vol.observe(cum_vol, ts)),
+            ("cum_val", st.cum.val.observe(cum_val, ts)),
+            ("f_buy_vol", st.cum.f_buy.observe(f_buy, ts)),
+            ("f_sell_vol", st.cum.f_sell.observe(f_sell, ts)),
+        ]
+        for name, reset in resets:
+            if reset is None:
+                continue
+            # Before continuous trading a reset is part of session start: no bar affected
+            if st.market in self._cont_started:
+                st.reset_pending = True
+            self.dq_issues.append(
+                Issue(
+                    issue_type="CUM_RESET",
+                    severity="WARN",
+                    symbol=symbol,
+                    session_date=self.session_date,
+                    provider="NEO",
+                    data_ts=ts,
+                    details={
+                        "counter": name,
+                        "high_water": reset.high_water,
+                        "new_value": reset.new_value,
+                        "low_frames": reset.low_frames,
+                        "low_sec": round(reset.low_sec, 3),
+                        "at": ts.isoformat(),
+                    },
+                )
+            )
+
     def ensure_symbol(self, symbol: str, *, last_px: float | None = None) -> None:
         if symbol in self._sym:
             return
         sp = spec_for_symbol(symbol, last_px=last_px, config=self._rules)
         self.universe.append(symbol)
-        self._sym[symbol] = _SymState(market=sp.market, tick=sp.tick, multiplier=sp.multiplier)
+        self._sym[symbol] = self._new_state(sp)
 
     def _seed_state(
         self,
         st: _SymState,
         *,
         symbol: str,
-        cum_vol: int | None,
-        cum_val: float | None,
-        f_buy_vol: int | None,
-        f_sell_vol: int | None,
         last_px: float | None,
         book: BookSnapshot | None,
         open_interest: int | None,
@@ -242,10 +309,6 @@ class BarBuilder:
         st.last_px = last_px if last_px is not None else st.last_px
         if book is not None and book.bid and book.ask:
             st.mid_px = (book.bid[0].price + book.ask[0].price) / 2.0
-        st.cum_vol = cum_vol if cum_vol is not None else st.cum_vol
-        st.cum_val = cum_val if cum_val is not None else st.cum_val
-        st.f_buy_vol = f_buy_vol if f_buy_vol is not None else st.f_buy_vol
-        st.f_sell_vol = f_sell_vol if f_sell_vol is not None else st.f_sell_vol
         st.book = book if book is not None else st.book
         if open_interest is not None:
             st.open_interest = open_interest
@@ -273,7 +336,7 @@ class BarBuilder:
         if f_buy_vol is None and f_sell_vol is None:
             return False
         # Still unknown on both sides in state → this sighting is the session seed
-        if st.f_buy_vol is not None or st.f_sell_vol is not None:
+        if st.cum.f_buy.high is not None or st.cum.f_sell.high is not None:
             return False
         st.foreign_seeded = True
         st.foreign_seed_buy = f_buy_vol
@@ -347,15 +410,20 @@ class BarBuilder:
             f_sell_vol=f_sell_vol,
             phase_cont=phase_cont,
         )
+        if phase_cont:
+            self._cont_started.add(st.market)
+        prev_vol = st.cum.vol.high
+        self._observe_counters(
+            st, symbol=symbol, ts=ts, values=(cum_vol, cum_val, f_buy_vol, f_sell_vol)
+        )
         if not phase_cont:
-            # Pre-CONT: seed carry state only (ATO/subscribe); no CONT bar accrual
+            # §0.4a: ATO/subscribe is the seed. After the open (lunch) nothing is
+            # booked yet, so the next continuous bar picks the change up.
+            if st.market not in self._cont_started:
+                st.cum.take_all()
             self._seed_state(
                 st,
                 symbol=symbol,
-                cum_vol=cum_vol,
-                cum_val=cum_val,
-                f_buy_vol=f_buy_vol,
-                f_sell_vol=f_sell_vol,
                 last_px=last_px,
                 book=book,
                 open_interest=open_interest,
@@ -364,24 +432,27 @@ class BarBuilder:
             return
 
         prev_book = st.book
-        # First non-NULL cum_vol/cum_val: prev None → interval_increments returns empty (seed)
+        # booked → high of each monotone series; a first value seeds (Δ = 0)
         inc = interval_increments(
-            prev_cum_vol=st.cum_vol,
-            prev_cum_val=st.cum_val,
-            cur_cum_vol=cum_vol,
-            cur_cum_val=cum_val,
-            prev_f_buy_vol=st.f_buy_vol,
-            prev_f_sell_vol=st.f_sell_vol,
-            cur_f_buy_vol=f_buy_vol,
-            cur_f_sell_vol=f_sell_vol,
+            prev_cum_vol=st.cum.vol.booked,
+            prev_cum_val=st.cum.val.booked,
+            cur_cum_vol=st.cum.vol.high,
+            cur_cum_val=st.cum.val.high,
+            prev_f_buy_vol=st.cum.f_buy.booked,
+            prev_f_sell_vol=st.cum.f_sell.booked,
+            cur_f_buy_vol=st.cum.f_buy.high,
+            cur_f_sell_vol=st.cum.f_sell.high,
             last_px=last_px if last_px is not None else st.last_px,
             multiplier=st.multiplier,
         )
+        st.cum.take_all()
         ofi_v = 0
         eb = ea = cb = ca = 0
         if prev_book is not None and book is not None and st.ever_seen:
             ofi_v = ofi_l1_l3(prev_book, book)
-            dvol = (cum_vol - st.cum_vol) if (cum_vol is not None and st.cum_vol is not None) else 0
+            # volume since the previous frame (§B5), not since the last booked bar
+            now_vol = st.cum.vol.high
+            dvol = now_vol - prev_vol if now_vol is not None and prev_vol is not None else 0
             if dvol > 0 and last_px is not None and st.last_px is not None:
                 eb, ea = trade_side_exec(
                     prev=prev_book,
@@ -418,18 +489,17 @@ class BarBuilder:
                 },
             )
             acc["n"] += 1
-            if inc.cum_reset:
+            if st.reset_pending:
                 acc["cum_reset"] = True
-            elif inc.vol is not None:
+            if inc.vol is not None:
                 acc["vol"] += inc.vol
                 acc["val"] += inc.val or 0.0
                 if inc.vol > 0:
                     acc["had_trade"] = True
-            if not inc.cum_reset and inc.f_buy_val is not None:
-                acc["fb"] += inc.f_buy_val
-                acc["fs"] += inc.f_sell_val or 0.0
-                acc["fb_vol"] += int(inc.f_buy_vol or 0)
-                acc["fs_vol"] += int(inc.f_sell_vol or 0)
+            acc["fb"] += inc.f_buy_val or 0.0
+            acc["fs"] += inc.f_sell_val or 0.0
+            acc["fb_vol"] += int(inc.f_buy_vol or 0)
+            acc["fs_vol"] += int(inc.f_sell_vol or 0)
             acc["ofi"] += ofi_v
             acc["eb"] += eb
             acc["ea"] += ea
@@ -442,13 +512,10 @@ class BarBuilder:
                 w = wobi(book)
                 acc["tw"].append((ts, sp, dv, o, w))
 
+        st.reset_pending = False
         self._seed_state(
             st,
             symbol=symbol,
-            cum_vol=cum_vol,
-            cum_val=cum_val,
-            f_buy_vol=f_buy_vol,
-            f_sell_vol=f_sell_vol,
             last_px=last_px,
             book=book,
             open_interest=open_interest,
@@ -493,7 +560,7 @@ class BarBuilder:
             feed_gap_sec=self.feed_gap_sec,
         )
         for symbol in self.universe:
-            st = self._sym.setdefault(symbol, _SymState())
+            st = self._sym.get(symbol) or self._sym.setdefault(symbol, self._new_state())
             if st.market != market:
                 continue
             key = (symbol, bar_sec)
@@ -506,6 +573,8 @@ class BarBuilder:
                 feed_gap=feed_gap and not had_trade,
                 partial=partial,
             )
+            if acc and acc["cum_reset"]:
+                flags = [*flags, "CUM_RESET"]
             if acc and acc.get("foreign_seed") and "FOREIGN_SEED" not in flags:
                 flags = [*flags, "FOREIGN_SEED"]
             sp_twa = db_twa = da_twa = o_twa = w_twa = None

@@ -25,7 +25,6 @@ def test_vol_val_vwap_hand() -> None:
     assert r.vwap == pytest.approx(55_000.0)
     assert r.f_buy_val == pytest.approx(2 * 55_000.0)
     assert r.f_sell_val == pytest.approx(0.0)
-    assert r.cum_reset is False
 
 
 def test_close_vol_ignored() -> None:
@@ -44,20 +43,21 @@ def test_close_vol_ignored() -> None:
     assert r.vwap is None
 
 
-def test_cum_reset_none() -> None:
+def test_foreign_flow_without_total_volume() -> None:
+    # total volume unknown: vol/val stay unknown, foreign Δ2 × last_px 20_000
     r = interval_increments(
-        prev_cum_vol=1000,
-        prev_cum_val=1e6,
-        cur_cum_vol=900,
-        cur_cum_val=0.9e6,
+        prev_cum_vol=None,
+        prev_cum_val=None,
+        cur_cum_vol=None,
+        cur_cum_val=None,
         prev_f_buy_vol=10,
         prev_f_sell_vol=5,
-        cur_f_buy_vol=8,
+        cur_f_buy_vol=12,
         cur_f_sell_vol=5,
+        last_px=20_000.0,
     )
-    assert r.cum_reset is True
-    assert r.vol is None
-    assert r.f_buy_val is None
+    assert (r.vol, r.val, r.f_buy_vol) == (None, None, 2)
+    assert r.f_buy_val == pytest.approx(40_000.0)
 
 
 def test_futures_foreign_uses_multiplier() -> None:
@@ -76,3 +76,17 @@ def test_futures_foreign_uses_multiplier() -> None:
     )
     assert r.f_buy_vol == 2
     assert r.f_buy_val == pytest.approx(2 * 1850.0 * 100_000.0)
+
+
+@pytest.mark.parametrize("missing", ["buy", "sell"])
+def test_each_foreign_side_is_independent(missing: str) -> None:
+    sides = {"prev_f_buy_vol": 10, "cur_f_buy_vol": 13, "prev_f_sell_vol": 5, "cur_f_sell_vol": 9}
+    sides[f"prev_f_{missing}_vol"] = sides[f"cur_f_{missing}_vol"] = None
+    r = interval_increments(
+        prev_cum_vol=100, prev_cum_val=None, cur_cum_vol=100, cur_cum_val=None,
+        last_px=1000.0, **sides,
+    )
+    other = ("sell", 4) if missing == "buy" else ("buy", 3)
+    assert getattr(r, f"f_{other[0]}_vol") == other[1]
+    assert getattr(r, f"f_{other[0]}_val") == pytest.approx(other[1] * 1000.0)
+    assert (getattr(r, f"f_{missing}_vol"), getattr(r, f"f_{missing}_val")) == (None, None)
