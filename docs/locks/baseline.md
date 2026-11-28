@@ -214,6 +214,57 @@ changed 0, **gained ROOM_TIGHT 0**; every alert's explanation now carries `ru`
 | 2026-11-25 | `84a37f0f` → `40d5647a` | `7f99ba11` → `35fd3a0d` | `f7917247` → `1d7548f4` | 111 · 21/14 · 36 150 |
 | 2026-11-26 | — → `3042e1b4` | — → `c52a6535` | — → `bd798c00` | 142 · 12/14 · 36 150 |
 
+### Inputs-only update: 2026-11-23, 25, 26 (approved Nam 2026-11-28)
+
+**Rule 90, input-only update approved by the owner without an `INPUTS_CHANGED` label.** The v5
+outputs matched the lock, so `verify_locks` had no mismatch to attribute and printed no label.
+It compares inputs only after a hash mismatch, so it had also passed while these three lock
+entries held outdated inputs. The evidence for this update is the proof below. No output hash,
+`MODULE_LOGIC_*` or `config_hash` changed.
+
+**Written:** three `inputs.adv_sigma_window_hash` values and three `provenance.run_id` values
+(`7a46fab7abaa` → `1ebfe31a690b`), taken from `verify_locks.py --candidate` after a v5 rerun
+(`foreign-flow-v5`, HEAD `1ebfe31`, all modules, `bar_reuse=false`, `hash_scheme=2`).
+`config_hash`, `bronze_neo_fp` and `ledger_state_hash` are unchanged on all three days.
+
+| date | `adv_sigma_window_hash` (prev → new) |
+|------|--------------------------------------|
+| 2026-11-23 | `5f6b2a90` → `4ac8d751` |
+| 2026-11-25 | `3b5f2d1a` → `6769c487` |
+| 2026-11-26 | `abc2cd06` → `ae81086e` |
+
+**What changed in the data:** only `ref.daily_bar.close_px` for FPT. The SSI fetch of
+2026-11-27 rewrote these closes by a factor of 0.9775; `volume` and `value_vnd` are unchanged,
+and no row was added to or removed from any window. For each day, the window rebuilt from SSI
+bronze fetched before the previous lock was written hashes exactly to the previous input value.
+
+| FPT session | close before (VND) | close now (VND) | in the window of |
+|-------------|-------------------:|----------------:|------------------|
+| 2026-11-20 | 45,000.00 | 43,987.50 | 23, 25, 26 |
+| 2026-11-23 | 46,850.00 | 45,795.88 | 25, 26 |
+| 2026-11-25 | 46,050.00 | 45,013.88 | 26 |
+
+This is the mixed-basis FPT history: the full-history refetch has not been run, and it will
+change these windows again. FPT `σ_d` is bit-identical on 23 and 25/11. On 26/11 it moved
+from 0.015129 to 0.015281 without changing any output hash.
+
+**Unchanged outputs:**
+
+| date | bars | A | B |
+|------|------|---|---|
+| 2026-11-23 | `9fb392fa` | `8e17e493` | `188d172b` |
+| 2026-11-25 | `40d5647a` | `35fd3a0d` | `1d7548f4` |
+| 2026-11-26 | `3042e1b4` | `c52a6535` | `bd798c00` |
+
+- The rerun's bars, A and B hashes equal the lock on all three days; `tca_order_42`
+  (`b6f2d6e1`) and `tca_order_43` (`3c932304`) are equal too.
+- All nine hashes also reproduce from the stored rows. For A and B this needs the values in
+  the engine's own representation: timestamps in +07:00, book-event prices as floats, and
+  metric `details` parsed from JSON text.
+- Module A alerts (176, 111 and 142) and the 54 000 A metric rows of each day are identical,
+  row for row, to a snapshot of the previous v5 results.
+- Sim, portfolio and `ref.daily_bar` table checksums did not change during the rerun.
+
 ## Lock rule: never restore or edit lock values by hand (Nam 2026-11-26)
 
 Lock values (`docs/locks/hashes_lock.json`, and `exec.sim_order.tca` / any table a lock

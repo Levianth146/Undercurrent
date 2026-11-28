@@ -98,11 +98,11 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:231180e3cbd05e4b0acc3af85054660c6ad9ca2c838efd593a055dd78e378007",
-      "adv_sigma_window_hash": "sha256:5f6b2a90e8121e6c66cc969f0b2b8a27e951d524a070dba79aab3ce93268e3be",
+      "adv_sigma_window_hash": "sha256:4ac8d751daecde9a9b3378744167954acdef84cc9dfbfc595ae8d9cde3b887d5",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-23-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-23-1ebfe31a690b-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -115,11 +115,11 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:8f6705bd15302da1c6c8e98f96c50ae7c6387e28b554d5d58e3291857b67e07c",
-      "adv_sigma_window_hash": "sha256:3b5f2d1aac826fe62e45fdd6a671d34821ba61f2f7f3a375c5b2777526563a57",
+      "adv_sigma_window_hash": "sha256:6769c4876528d4ccf3e79da06c63cbe51f2cded7d209c6c1b1fff08d056aebc3",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-25-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-25-1ebfe31a690b-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -132,11 +132,11 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:3c33d385aa42ad204f6816c141239c8f579c1537aee4a9af2e51cd3552fc15af",
-      "adv_sigma_window_hash": "sha256:abc2cd06573d688d8aad0368c9c1bbd5bbb8ce96ba75cb116efe3e59a4d1641d",
+      "adv_sigma_window_hash": "sha256:ae81086e5cc98c55f1c07d6715c381065bb976279b31775b803cba10107109f8",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-26-7a46fab7abaa-01676cf362e2",
+      "run_id": "REPLAY-2026-11-26-1ebfe31a690b-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
