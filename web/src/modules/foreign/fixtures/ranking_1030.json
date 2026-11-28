@@ -1,0 +1,29 @@
+{
+  "session_date": "2026-11-16",
+  "rankings": {
+    "10:30": [
+      {
+        "rank": 1,
+        "symbol": "BSR",
+        "class": "STEALTH_ACCUMULATION",
+        "s_pos": 41.13,
+        "s_neg": 0.0,
+        "z_a": 0.92,
+        "abs_z": 0.92,
+        "warmup": true,
+        "quality_flags": []
+      },
+      {
+        "rank": 2,
+        "symbol": "BID",
+        "class": "STEALTH_DISTRIBUTION",
+        "s_pos": 0.0,
+        "s_neg": 24.0,
+        "z_a": -1.23,
+        "abs_z": 1.23,
+        "warmup": true,
+        "quality_flags": []
+      }
+    ]
+  }
+}

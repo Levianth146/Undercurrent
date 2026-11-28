@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { ModuleRegistry, AllCommunityModule } from "ag-grid-community";
-import fixture from "../../../../reports/foreign/2026-11-16.json";
+import fixture from "./fixtures/ranking_1030.json";
 import { ForeignRankingGrid, type ForeignRankRow } from "./ForeignRankingGrid";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
@@ -30,7 +30,7 @@ describe("ForeignRankingGrid field mapping", () => {
 
   it("renders 10:30 fixture ranking values", async () => {
     const { unmount } = render(
-      <ForeignRankingGrid lang="vi" rows={ranking1030.slice(0, 5)} />,
+      <ForeignRankingGrid lang="vi" rows={ranking1030} />,
     );
     const grid = await screen.findByTestId("foreign-ranking-grid");
     // Wait for AG Grid cells
