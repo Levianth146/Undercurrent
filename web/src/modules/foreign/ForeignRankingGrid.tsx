@@ -210,6 +210,7 @@ export function ForeignRankingGrid({
           loading={loading}
           columnDefs={cols}
           defaultColDef={{ ...gridDefaultColDef, resizable: true }}
+          key={lang} // AG Grid reads localeText only at creation
           localeText={gridLocaleText(lang)}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
           onFirstDataRendered={(e) => {

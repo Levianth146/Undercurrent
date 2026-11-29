@@ -318,6 +318,7 @@ export function AlertsFeed({
             rowData={filtered.slice(0, 80)}
             columnDefs={cols}
             defaultColDef={{ ...gridDefaultColDef, flex: 0, resizable: true }}
+            key={lang} // AG Grid reads localeText only at creation
             localeText={gridLocaleText(lang)}
             suppressCellFocus
             suppressHorizontalScroll={false}

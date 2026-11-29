@@ -436,6 +436,7 @@ export function PortfolioPanel({
             loading={q.isLoading}
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
+            key={lang} // AG Grid reads localeText only at creation
             localeText={gridLocaleText(lang)}
             suppressHorizontalScroll
             onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
@@ -515,6 +516,7 @@ export function PortfolioPanel({
               loading={analysis.isLoading}
               columnDefs={pnlCols}
               defaultColDef={gridDefaultColDef}
+              key={lang} // AG Grid reads localeText only at creation
               localeText={gridLocaleText(lang)}
             />
           </div>
@@ -530,6 +532,7 @@ export function PortfolioPanel({
               loading={analysis.isLoading}
               columnDefs={ledgerCols}
               defaultColDef={gridDefaultColDef}
+              key={lang} // AG Grid reads localeText only at creation
               localeText={gridLocaleText(lang)}
             />
           </div>
@@ -550,6 +553,7 @@ export function PortfolioPanel({
               rowData={cal}
               columnDefs={calCols}
               defaultColDef={gridDefaultColDef}
+              key={lang} // AG Grid reads localeText only at creation
               localeText={gridLocaleText(lang)}
             />
           </div>

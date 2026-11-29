@@ -46,7 +46,8 @@ export function PretradeResults({
 }: {
   lang: Lang;
   result: PretradeOut;
-  onSubmit: () => void;
+  /** Absent on the public read-only site: there is no submit button. */
+  onSubmit?: () => void;
   submitDisabled?: boolean;
   /** left = summary+walk+submit; right = checks; all = legacy stacked */
   section?: "all" | "left" | "right";
@@ -184,19 +185,26 @@ export function PretradeResults({
               rowData={walkRows}
               columnDefs={walkCols}
               defaultColDef={gridDefaultColDef}
+              key={lang} // AG Grid reads localeText only at creation
               localeText={gridLocaleText(lang)}
             />
           </div>
-          <button
-            type="button"
-            className="primary"
-            disabled={!canSimSubmit(result.overall) || submitDisabled}
-            onClick={onSubmit}
-            style={{ marginTop: 8 }}
-            data-testid="pretrade-submit"
-          >
-            {t(lang, "pretrade.submit")}
-          </button>
+          {onSubmit ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={!canSimSubmit(result.overall) || submitDisabled}
+              onClick={onSubmit}
+              style={{ marginTop: 8 }}
+              data-testid="pretrade-submit"
+            >
+              {t(lang, "pretrade.submit")}
+            </button>
+          ) : (
+            <p className="uc-public-note" data-testid="pretrade-public-note">
+              {t(lang, "public.noOrders")}
+            </p>
+          )}
         </>
       ) : null}
       {showRight ? (
@@ -218,6 +226,7 @@ export function PretradeResults({
               rowData={checkRows}
               columnDefs={checkCols}
               defaultColDef={gridDefaultColDef}
+              key={lang} // AG Grid reads localeText only at creation
               localeText={gridLocaleText(lang)}
               domLayout="normal"
             />

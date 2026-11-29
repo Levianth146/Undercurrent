@@ -66,6 +66,7 @@ def _list_runs(root: Path) -> list[dict[str, Any]]:
             "mtime": mtime,
         }
         entry["label"] = human_run_label(entry)
+        entry["label_en"] = human_run_label(entry, lang="en")
         out.append(entry)
     out.sort(key=lambda r: float(r["mtime"]), reverse=True)
     return out
@@ -203,6 +204,7 @@ def get_batch_eval(run_id: str) -> dict[str, Any]:
         "path": str(path),
         "run_id": path.stem,
         "label": human_run_label(run_meta),
+        "label_en": human_run_label(run_meta, lang="en"),
         "conclusion_vi": batch_conclusion(
             bias=bias_f,
             coverage=cov_f,

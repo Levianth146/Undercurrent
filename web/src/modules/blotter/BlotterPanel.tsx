@@ -504,6 +504,7 @@ export function BlotterPanel({
             loading={list.isLoading}
             columnDefs={cols}
             defaultColDef={gridDefaultColDef}
+            key={lang} // AG Grid reads localeText only at creation
             localeText={gridLocaleText(lang)}
             domLayout={gridAuto ? "autoHeight" : "normal"}
             suppressHorizontalScroll

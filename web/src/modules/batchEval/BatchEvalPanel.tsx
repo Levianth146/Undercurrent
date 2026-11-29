@@ -21,6 +21,7 @@ import {
 type BatchRun = {
   run_id?: string;
   label?: string;
+  label_en?: string;
   dates?: string[];
   date_from?: string | null;
   date_to?: string | null;
@@ -53,6 +54,7 @@ type BatchData = {
   n?: number;
   run_id?: string;
   label?: string;
+  label_en?: string;
   conclusion_vi?: string | null;
   conclusion_en?: string | null;
 };
@@ -262,7 +264,8 @@ export function BatchEvalPanel({
                       ? `${r.n_orders} lệnh thử`
                       : `n=${r.n_orders}`
                     : "";
-                const label = r.label || [range, n].filter(Boolean).join(" · ") || id;
+                const apiLabel = lang === "en" ? r.label_en : r.label;
+                const label = apiLabel || [range, n].filter(Boolean).join(" · ") || id;
                 return (
                   <option key={id} value={id} title={id}>
                     {label}

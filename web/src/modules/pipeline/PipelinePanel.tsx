@@ -191,6 +191,7 @@ export function PipelinePanel({ lang, refreshKey }: { lang: Lang; refreshKey: nu
                 rowData={rows}
                 columnDefs={cols}
                 defaultColDef={gridDefaultColDef}
+                key={lang} // AG Grid reads localeText only at creation
                 localeText={gridLocaleText(lang)}
                 getRowId={(p) => `${p.data.session_date}-${p.data.stage}`}
               />
@@ -201,6 +202,7 @@ export function PipelinePanel({ lang, refreshKey }: { lang: Lang; refreshKey: nu
                 rowData={lockRows}
                 columnDefs={lockCols}
                 defaultColDef={gridDefaultColDef}
+                key={lang} // AG Grid reads localeText only at creation
                 localeText={gridLocaleText(lang)}
                 getRowId={(p) => `${p.data.kind}-${p.data.ref ?? ""}`}
               />

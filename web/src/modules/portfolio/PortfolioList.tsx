@@ -116,6 +116,7 @@ export function PortfolioList({
           loading={list.isLoading}
           columnDefs={cols}
           defaultColDef={gridDefaultColDef}
+          key={lang} // AG Grid reads localeText only at creation
           localeText={gridLocaleText(lang)}
           getRowId={(p) => p.data.code}
           domLayout="autoHeight"

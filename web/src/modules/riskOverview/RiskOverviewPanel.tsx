@@ -242,6 +242,7 @@ export function RiskOverviewPanel({
         rowData={rows}
         columnDefs={cols}
         defaultColDef={gridDefaultColDef}
+        key={lang} // AG Grid reads localeText only at creation
         localeText={gridLocaleText(lang)}
         getRowId={(p) => rowId(p.data, p.data ? rows.indexOf(p.data) : 0)}
         onRowClicked={onRow ? (e) => e.data && onRow(e.data) : undefined}

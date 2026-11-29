@@ -424,6 +424,7 @@ export function BookPanel({
             rowData={ranking}
             columnDefs={rankCols}
             defaultColDef={gridDefaultColDef}
+            key={lang} // AG Grid reads localeText only at creation
             localeText={gridLocaleText(lang)}
             onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
             onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
@@ -496,6 +497,7 @@ export function BookPanel({
           loading={day.isLoading}
           columnDefs={eventCols}
           defaultColDef={gridDefaultColDef}
+          key={lang} // AG Grid reads localeText only at creation
           localeText={gridLocaleText(lang)}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
           onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}

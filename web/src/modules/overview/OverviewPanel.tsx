@@ -301,6 +301,7 @@ export function OverviewPanel({
               loading={sessions.isLoading}
               columnDefs={cols}
               defaultColDef={{ ...gridDefaultColDef, resizable: true }}
+              key={lang} // AG Grid reads localeText only at creation
               localeText={gridLocaleText(lang)}
               suppressCellFocus
               domLayout="normal"
@@ -317,13 +318,13 @@ export function OverviewPanel({
           type="button"
           className="uc-dq-kpi"
           data-testid="overview-dq"
-          title={t(lang, "overview.dqOpen")}
+          title={onOpenDq ? t(lang, "overview.dqOpen") : undefined}
           onClick={() => onOpenDq?.()}
           style={{
             flex: "1 1 50%",
             minWidth: 0,
             textAlign: "left",
-            cursor: "pointer",
+            cursor: onOpenDq ? "pointer" : "default",
             maxHeight: "none",
             height: "auto",
           }}

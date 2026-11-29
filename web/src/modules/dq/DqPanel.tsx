@@ -558,6 +558,7 @@ export function DqPanel({
           loading={q.isLoading}
           columnDefs={symCols}
           defaultColDef={gridDefaultColDef}
+          key={lang} // AG Grid reads localeText only at creation
           localeText={gridLocaleText(lang)}
           onGridSizeChanged={(e) => fitAgGridToViewport(e.api)}
           onFirstDataRendered={(e) => fitAgGridToViewport(e.api)}
