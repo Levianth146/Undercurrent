@@ -8,6 +8,13 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from undercurrent.api.public_mode import (
+    PublicState,
+    ReadOnlyMethodGate,
+    assert_public_safe,
+    cors_origins,
+    enforce_public_policy,
+)
 from undercurrent.api.security import assert_bind_allowed, require_api_key
 from undercurrent.common.sentry_setup import init_api_sentry
 from undercurrent.common.settings import get_settings
@@ -16,27 +23,39 @@ from undercurrent.common.settings import get_settings
 def create_app() -> FastAPI:
     settings = get_settings()
     assert_bind_allowed(settings)
+    assert_public_safe(settings)
     init_api_sentry(
         settings.sentry_dsn_api,
         environment=settings.sentry_environment,
         settings=settings,
     )
 
+    public = settings.public_readonly
     app = FastAPI(
         title="Undercurrent Read API",
         version="1.0.0",
         description="Academic analysis tool — not investment advice.",
+        docs_url=None if public else "/docs",
+        redoc_url=None if public else "/redoc",
+        openapi_url=None if public else "/openapi.json",
     )
-    if settings.uc_cors_origin:
+    app.state.public = PublicState(settings) if public else None
+    # Middleware added later wraps earlier ones: CORS stays outermost so that
+    # browsers can read refusals.
+    if public:
+        app.add_middleware(ReadOnlyMethodGate)
+    origins = cors_origins(settings)
+    if origins:
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=[settings.uc_cors_origin],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_origins=origins,
+            allow_credentials=not public,
+            allow_methods=["GET", "POST", "OPTIONS"] if public else ["*"],
+            allow_headers=["Accept", "Content-Type"] if public else ["*"],
+            expose_headers=["Retry-After"],
         )
 
-    deps = [Depends(require_api_key)]
+    deps = [Depends(require_api_key), Depends(enforce_public_policy)]
 
     from undercurrent.api.routers import (
         bars,
@@ -49,6 +68,7 @@ def create_app() -> FastAPI:
         landing,
         market,
         method_examples,
+        mode,
         orders_lifecycle,
         pipeline,
         portfolio,
@@ -78,6 +98,7 @@ def create_app() -> FastAPI:
         pipeline,
         reference,
         landing,
+        mode,
     ):
         app.include_router(mod.router, prefix="/v1", dependencies=deps)
 

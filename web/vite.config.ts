@@ -10,6 +10,8 @@ function resolveGitSha(): string {
     ""
   ).trim();
   if (fromEnv) return fromEnv;
+  const vercelSha = (process.env.VERCEL_GIT_COMMIT_SHA || "").trim();
+  if (vercelSha) return vercelSha.slice(0, 7);
   try {
     return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] })
       .toString()
@@ -58,6 +60,16 @@ export default defineConfig(({ mode }) => {
   ).trim();
 
   const gitSha = resolveGitSha();
+
+  if (process.env.VERCEL) {
+    // A public bundle: it must name the API host and must never carry a key.
+    if (!(process.env.VITE_API_BASE || "").startsWith("https://")) {
+      throw new Error("Vercel build: set VITE_API_BASE=https://<api-host>/v1");
+    }
+    if (process.env.VITE_UC_API_KEY) {
+      throw new Error("Vercel build: remove VITE_UC_API_KEY, it would be public");
+    }
+  }
 
   return {
     plugins: [react(), ownerKeyProxyPlugin(apiKey)],

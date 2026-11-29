@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scrubString } from "./sentry";
+import { scrubString, sentryEnvironment } from "./sentry";
 
 describe("sentry scrubString", () => {
   it("redacts every token= occurrence (g flag)", () => {
@@ -22,5 +22,15 @@ describe("sentry scrubString", () => {
     expect(s).not.toContain("sekret");
     expect(s).not.toMatch(/'password': 'x'/);
     expect(s).toContain("<REDACTED>");
+  });
+});
+
+describe("sentry environment from env", () => {
+  it("passes a configured name through and defaults to dev", () => {
+    expect(sentryEnvironment("public")).toBe("public");
+    expect(sentryEnvironment(" ec2 ")).toBe("ec2");
+    expect(sentryEnvironment(undefined)).toBe("dev");
+    expect(sentryEnvironment("")).toBe("dev");
+    expect(sentryEnvironment("has spaces/slash")).toBe("dev");
   });
 });

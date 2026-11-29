@@ -4,7 +4,8 @@ import { apiGet } from "../api/client";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { filterSymbols, useSymbols } from "../components/SymbolCombobox";
-import { MODULES, type ModuleId } from "./moduleRegistry";
+import { type ModuleId } from "./moduleRegistry";
+import { useAppMode, visibleModules } from "../state/appMode";
 import { DEFAULT_WORKSPACE, type WorkspaceId } from "./workspaces";
 
 type Item =
@@ -46,6 +47,7 @@ export function CommandPalette({
     queryFn: () => apiGet<{ order_id?: number | string; symbol?: string }[] | { items?: { order_id?: number | string; symbol?: string }[] }>("/sim/orders?limit=100"),
     enabled: open,
   });
+  const { publicReadonly } = useAppMode();
   useEffect(() => {
     if (open) {
       setQ("");
@@ -69,7 +71,7 @@ export function CommandPalette({
     const needle = q.trim().toLowerCase();
     const out: Item[] = [];
 
-    for (const m of MODULES) {
+    for (const m of visibleModules(publicReadonly)) {
       const label = t(lang, m.navKey);
       if (!needle || label.toLowerCase().includes(needle) || m.id.includes(needle)) {
         out.push({ kind: "module", id: m.id, label: `${t(lang, "cmdk.module")}: ${label}` });
@@ -122,7 +124,7 @@ export function CommandPalette({
     }
 
     return out.slice(0, 40);
-  }, [q, lang, orders.data, sessions.data, symbols.data]);
+  }, [q, lang, orders.data, sessions.data, symbols.data, publicReadonly]);
   const current = Math.min(active, Math.max(items.length - 1, 0));
 
   if (!open) return null;

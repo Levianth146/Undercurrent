@@ -4,6 +4,7 @@ import { modulesFor, type WorkspaceId } from "./workspaces";
 import { t } from "../i18n";
 import type { Lang } from "../state/prefs";
 import { apiGet } from "../api/client";
+import { moduleHidden, useAppMode } from "../state/appMode";
 
 const MODULE_CODE: Partial<Record<ModuleId, string>> = {
   foreign: "A",
@@ -84,7 +85,8 @@ export function WorkspaceNav({
     return { code, count: 0 };
   };
 
-  const mods = modulesFor(workspace);
+  const { publicReadonly } = useAppMode();
+  const mods = modulesFor(workspace).filter((id) => !moduleHidden(id, publicReadonly));
 
   return (
     <nav className="uc-module-tree" data-testid="module-tree" data-workspace={workspace}>

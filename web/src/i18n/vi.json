@@ -626,5 +626,10 @@
   "pretrade.err.notional": "Nhập giá trị lớn hơn 0",
   "pretrade.err.symbol": "Mã không có trong danh sách theo dõi",
   "pretrade.err.rho": "ρ không hợp lệ (ví dụ 0,10)",
-  "blotter.forecastBandOrder": "Dải dự báo (lệnh #{id})"
+  "blotter.forecastBandOrder": "Dải dự báo (lệnh #{id})",
+  "limit.RATE_LIMITED": "Bạn gửi quá nhiều yêu cầu. Hãy thử lại sau ít giây.",
+  "limit.COMPUTE_BUSY": "Máy chủ đang bận. Hãy thử lại sau ít giây.",
+  "public.noOrders": "Bản công khai chỉ đọc: không đặt lệnh mô phỏng.",
+  "public.notFound": "Không tìm thấy trang.",
+  "public.notFoundBack": "Về trang tổng quan"
 }

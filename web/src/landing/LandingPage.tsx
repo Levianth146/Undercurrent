@@ -4,7 +4,8 @@ import { apiGet } from "../api/client";
 import { consolePath } from "../app/routing";
 import type { LifecycleData, LifecycleStep } from "../app/LifecycleStrip";
 import type { ModuleId } from "../app/moduleRegistry";
-import { DEFAULT_WORKSPACE, WORKSPACES, type WorkspaceId } from "../app/workspaces";
+import { DEFAULT_WORKSPACE, type WorkspaceId } from "../app/workspaces";
+import { useAppMode, visibleWorkspaces } from "../state/appMode";
 import { formatBps } from "../format/bps";
 import { formatPct } from "../format/pct";
 import { formatQty } from "../format/qty";
@@ -325,7 +326,8 @@ function FlowDiagram({
 }) {
   const byId = new Map((data?.steps || []).map((s) => [s.id, s]));
   const steps = STEP_ORDER.map((id) => byId.get(id)).filter((s): s is LifecycleStep => !!s);
-  const lanes: WorkspaceId[] = WORKSPACES.map((w) => w.id);
+  const { publicReadonly } = useAppMode();
+  const lanes: WorkspaceId[] = visibleWorkspaces(publicReadonly).map((w) => w.id);
   const lk = facts?.locks;
   const cfg = (data?.config_hash || facts?.engine_config_hash || "").slice(0, 8);
   return (
@@ -379,6 +381,7 @@ function FlowDiagram({
               </li>
             );
           })}
+          {publicReadonly ? null : (
           <li
             className="uc-lp-stop uc-lp-stop-ops"
             style={{ gridRow: lanes.indexOf("ops") + 1, gridColumn: `2 / span ${STEP_ORDER.length}` }}
@@ -403,6 +406,7 @@ function FlowDiagram({
               </span>
             </Link>
           </li>
+          )}
         </ol>
       )}
     </section>
@@ -574,6 +578,7 @@ function TrustBlock({
   loading: boolean;
 }) {
   const none = t(lang, loading ? "state.loading" : "lp.noData");
+  const { publicReadonly } = useAppMode();
   const lk = facts?.locks;
   const sev = facts?.dq?.by_severity || {};
   // An empty tally means no DQ rows were read, not a verified clean session.
@@ -589,7 +594,9 @@ function TrustBlock({
             {lk?.total
               ? `${lk.match}/${lk.total} · ${lk.match === lk.total ? t(lang, "lp.locks.ok") : t(lang, "lp.locks.bad")}`
               : none}{" "}
-            <Link href={consolePath("ops", "pipeline")}>{t(lang, "nav.pipeline")}</Link>
+            {publicReadonly ? null : (
+              <Link href={consolePath("ops", "pipeline")}>{t(lang, "nav.pipeline")}</Link>
+            )}
           </dd>
         </div>
         <div data-testid="lp-trust-hash">
@@ -616,7 +623,9 @@ function TrustBlock({
                   .replace("{w}", String(sev.WARN ?? 0))
                   .replace("{i}", String(sev.INFO ?? 0))
               : none}{" "}
-            <Link href={consolePath("ops", "dq")}>{t(lang, "nav.dq")}</Link>
+            {publicReadonly ? null : (
+              <Link href={consolePath("ops", "dq")}>{t(lang, "nav.dq")}</Link>
+            )}
           </dd>
         </div>
         <div data-testid="lp-trust-source">
@@ -650,6 +659,7 @@ function Quickstart({ lang }: { lang: Lang }) {
 }
 
 function MarketingPage({ lang }: { lang: Lang }) {
+  const { publicReadonly } = useAppMode();
   const facts = useQuery({
     queryKey: ["landing-facts"],
     queryFn: () => apiGet<LandingFacts>("/landing"),
@@ -674,9 +684,11 @@ function MarketingPage({ lang }: { lang: Lang }) {
             <Link href="/app" className="uc-lp-btn uc-lp-btn-primary" testId="lp-cta-console">
               {t(lang, "lp.cta.console")}
             </Link>
-            <Link href={consolePath("ops", "method")} className="uc-lp-btn" testId="lp-cta-method">
-              {t(lang, "lp.cta.method")}
-            </Link>
+            {publicReadonly ? null : (
+              <Link href={consolePath("ops", "method")} className="uc-lp-btn" testId="lp-cta-method">
+                {t(lang, "lp.cta.method")}
+              </Link>
+            )}
           </div>
         </div>
         <HeroLive lang={lang} example={ex.data?.body.data?.foreign_accum} loading={ex.isLoading} />
@@ -704,9 +716,11 @@ function MarketingPage({ lang }: { lang: Lang }) {
           <Link href="/app" className="uc-lp-btn uc-lp-btn-primary">
             {t(lang, "lp.cta.console")}
           </Link>
-          <Link href={consolePath("ops", "method")} className="uc-lp-btn">
-            {t(lang, "lp.cta.method")}
-          </Link>
+          {publicReadonly ? null : (
+            <Link href={consolePath("ops", "method")} className="uc-lp-btn">
+              {t(lang, "lp.cta.method")}
+            </Link>
+          )}
         </div>
       </section>
     </main>
@@ -727,6 +741,7 @@ function healthSummary(h?: Health): Record<string, unknown> | null {
 }
 
 function PlainPage({ lang }: { lang: Lang }) {
+  const { publicReadonly } = useAppMode();
   const facts = useQuery({
     queryKey: ["landing-facts"],
     queryFn: () => apiGet<LandingFacts>("/landing"),
@@ -738,6 +753,7 @@ function PlainPage({ lang }: { lang: Lang }) {
   const pipe = useQuery({
     queryKey: ["landing-pipeline"],
     queryFn: () => apiGet<PipelineData>("/pipeline?limit=60"),
+    enabled: !publicReadonly,
   });
   const eps = facts.data?.body.data?.endpoints || [];
   const hs = healthSummary(health.data?.body.data);
@@ -777,6 +793,7 @@ function PlainPage({ lang }: { lang: Lang }) {
           {hs ? JSON.stringify(hs, null, 2) : t(lang, health.isLoading ? "state.loading" : "lp.noData")}
         </pre>
       </section>
+      {publicReadonly ? null : (
       <section data-testid="lp-plain-pipeline">
         <h2>{t(lang, "lp.plain.pipeline")}</h2>
         <p>
@@ -807,6 +824,7 @@ function PlainPage({ lang }: { lang: Lang }) {
           </tbody>
         </table>
       </section>
+      )}
     </main>
   );
 }

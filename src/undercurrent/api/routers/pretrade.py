@@ -1,11 +1,11 @@
-"""POST /v1/pretrade — F006 compute + audit only; GET context for idle ticket."""
+"""POST /v1/pretrade — F006 compute + audit (no audit in public mode); GET context."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.engine import Connection
 
@@ -102,6 +102,7 @@ class PretradeBody(BaseModel):
 @router.post("/pretrade")
 def post_pretrade(
     body: PretradeBody,
+    request: Request,
     conn: Annotated[Connection, Depends(db_conn)],
 ) -> dict[str, Any]:
     limits_p, fees_p, port_p = default_paths()
@@ -183,11 +184,13 @@ def post_pretrade(
     except PretradeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    from undercurrent.api.deps import get_engine
+    # The public site only computes: no audit row (its database role cannot write).
+    if request.app.state.public is None:
+        from undercurrent.api.deps import get_engine
 
-    eng = get_engine()
-    with eng.begin() as wconn:
-        record(result, conn=wconn, actor="API", run_context={"source": "api"})
+        eng = get_engine()
+        with eng.begin() as wconn:
+            record(result, conn=wconn, actor="API", run_context={"source": "api"})
 
     from undercurrent.api.quick_read import pretrade_quick_read
 

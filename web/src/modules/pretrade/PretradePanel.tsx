@@ -14,6 +14,8 @@ import { PretradeResults, type PretradeOut } from "./PretradeResults";
 import { PretradeCostCurve } from "./PretradeCostCurve";
 import { PretradeCostSurface } from "./PretradeCostSurface";
 import { whenLoaded } from "../../format/pending";
+import { useAppMode } from "../../state/appMode";
+import { limitKey } from "../../state/limitNotice";
 
 function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
@@ -52,6 +54,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
     null,
   );
   const [err, setErr] = useState<string | null>(null);
+  const { publicReadonly } = useAppMode();
   const [busy, setBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -94,7 +97,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       });
     } catch (e) {
       setResult(null);
-      if (e instanceof ApiError) {
+      const limit = limitKey(e);
+      if (limit) {
+        // Keep the key, so the message follows a later language switch.
+        setErr(limit);
+      } else if (e instanceof ApiError) {
         const d = e.detail;
         setErr(typeof d === "string" ? d : t(lang, "state.error"));
       } else {
@@ -265,7 +272,11 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       />
       <QuickRead lang={lang} payload={result?.quick_read} stats={qrStats} />
 
-      {err ? <div style={{ color: "var(--down)", padding: 8 }}>{err}</div> : null}
+      {err ? (
+        <div style={{ color: "var(--down)", padding: 8 }} data-testid="pretrade-error">
+          {err.startsWith("limit.") ? t(lang, err) : err}
+        </div>
+      ) : null}
       {submitErr ? (
         <div style={{ color: "var(--warn)", padding: 8 }} data-testid="pretrade-submit-error">
           {submitErr}
@@ -487,7 +498,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
               <PretradeResults
                 lang={lang}
                 result={result}
-                onSubmit={openConfirm}
+                onSubmit={publicReadonly ? undefined : openConfirm}
                 submitDisabled={submitting || !!submitted}
                 section="left"
               />

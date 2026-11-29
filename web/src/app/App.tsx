@@ -17,6 +17,9 @@ import type { ModuleId } from "./moduleRegistry";
 import { loadPrefs, savePrefs, type Lang } from "../state/prefs";
 import type { ThemeId } from "../theme/applyTheme";
 import { loadSharedContext, saveSharedContext } from "../state/sharedContext";
+import { moduleHidden, useAppMode } from "../state/appMode";
+import { LimitNotice } from "../components/LimitNotice";
+import { t } from "../i18n";
 import { loadPins, savePins, effectiveContext } from "../state/pins";
 import { snapSlot } from "../state/slot";
 import {
@@ -82,6 +85,7 @@ export function App() {
   );
   const [cmdk, setCmdk] = useState(false);
   const eff = effectiveContext(ctx, pins[active]);
+  const appMode = useAppMode();
 
   // Sync route → state when URL changes (back/forward / deep link).
   // The URL is the source of truth for the focused order (?order=:id).
@@ -257,6 +261,25 @@ export function App() {
   };
 
   const renderPanel = (id: ModuleId) => {
+    if (moduleHidden(id, appMode.publicReadonly)) {
+      // Until the API reports its mode, render nothing rather than "not found".
+      return appMode.known ? (
+        <div className="uc-not-found" data-testid="not-found">
+          <h1>{t(lang, "public.notFound")}</h1>
+          <a
+            href={consolePath("front", "overview")}
+            onClick={(e) => {
+              // Let modified clicks open a new tab.
+              if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+              e.preventDefault();
+              openModule("overview", "front");
+            }}
+          >
+            {t(lang, "public.notFoundBack")}
+          </a>
+        </div>
+      ) : null;
+    }
     const panelCtx = effectiveContext(ctx, pins[id]);
     switch (id) {
       case "overview":
@@ -267,7 +290,9 @@ export function App() {
             slot={panelCtx.slot}
             refreshKey={refreshKey}
             onSelectDate={setDate}
-            onOpenDq={() => openModule("dq")}
+            onOpenDq={
+              moduleHidden("dq", appMode.publicReadonly) ? undefined : () => openModule("dq")
+            }
           />
         );
       case "dq":
@@ -337,7 +362,12 @@ export function App() {
   };
 
   if (route.kind === "landing") {
-    return <LandingPage lang={lang} onLang={onLang} theme={theme} onTheme={onTheme} />;
+    return (
+      <>
+        <LandingPage lang={lang} onLang={onLang} theme={theme} onTheme={onTheme} />
+        <LimitNotice lang={lang} />
+      </>
+    );
   }
 
   return (
@@ -400,6 +430,7 @@ export function App() {
         </div>
       </div>
       <StatusBar lang={lang} date={eff.date} refreshKey={refreshKey} />
+      <LimitNotice lang={lang} />
       <CommandPalette
         lang={lang}
         open={cmdk}

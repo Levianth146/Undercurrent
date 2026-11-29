@@ -1,0 +1,20 @@
+# Tables the public read API reads (docs/PUBLIC_API_AUDIT.md). ops.* is never listed:
+# the dump refuses it, and the restore creates empty ops tables from ops_stub.sql.
+# mode: full | by_date (limited by --sessions on session_date) | schema_only
+ref.instrument           full
+ref.trading_calendar     full
+ref.daily_bar            full
+risk.portfolio           full
+risk.position            full
+risk.portfolio_snapshot  full
+exec.sim_order           full
+exec.sim_fill            full
+mkt.quote_snapshot       by_date
+mkt.index_snapshot       by_date
+deriv.future_snapshot    by_date
+analytics.bar            by_date
+analytics.metric         by_date
+analytics.alert          by_date
+analytics.book_event     by_date
+# Read only by a /v1/dq column shown on the hidden Ops screen; 3.5 GB locally.
+flow.foreign_snapshot    schema_only

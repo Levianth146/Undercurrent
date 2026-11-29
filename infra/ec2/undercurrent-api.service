@@ -1,0 +1,34 @@
+[Unit]
+Description=Undercurrent public read-only API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A separate user and checkout: this process never holds the collector's credentials.
+User=ucapi
+WorkingDirectory=/home/ucapi/Undercurrent-api
+# No EnvironmentFile=: pydantic-settings loads .env from WorkingDirectory (see README.md).
+# These two are set here so that .env cannot switch them off.
+Environment=PUBLIC_READONLY=true
+Environment=UC_API_HOST=127.0.0.1
+# One worker only: rate limits and the compute queue live in process memory.
+ExecStart=/home/ucapi/.local/bin/uv run --frozen --no-sync uvicorn undercurrent.api.main:app \
+  --host 127.0.0.1 --port 8000 --workers 1 \
+  --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-server-header
+Restart=on-failure
+RestartSec=5
+
+# The collector has absolute priority: the API is capped, and loses CPU and OOM contests.
+MemoryMax=700M
+OOMScoreAdjust=500
+CPUWeight=50
+Nice=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+InaccessiblePaths=-/home/ubuntu
+
+[Install]
+WantedBy=multi-user.target

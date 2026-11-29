@@ -15,6 +15,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from undercurrent.api.public_mode import PUBLIC_DB_POOL
+from undercurrent.common.settings import get_settings
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.execution.pretrade import config_hash as pretrade_config_hash_fn
 from undercurrent.execution.pretrade import load_fees, load_limits
@@ -53,6 +55,8 @@ class ResolvedRun:
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     """Process-wide SQLAlchemy Engine (one pool for the API process)."""
+    if get_settings().public_readonly:
+        return make_engine(pool_size=PUBLIC_DB_POOL, max_overflow=0)
     return make_engine()
 
 
@@ -112,8 +116,6 @@ def _malformed_warn_count() -> int:
         from pathlib import Path
 
         import yaml
-
-        from undercurrent.common.settings import get_settings
 
         root = Path(get_settings().analytics_config).resolve().parent
         raw = yaml.safe_load((root / "dq.yaml").read_text(encoding="utf-8")) or {}

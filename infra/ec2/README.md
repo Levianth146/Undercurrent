@@ -21,3 +21,9 @@ Ship together on the next collector deploy:
    config hash. `health_cli` reports `streaming=false` + `STREAM_STALE` when
    phase ∈ {ATO, CONT, ATC} on a trading day and `now − last_recv_ts > stream_stale_sec`.
    Collector forces reconnect after `2 × stream_stale_sec`.
+
+## Public read-only API (v0)
+
+Runbook: `docs/DEPLOY.md`. Files here: `undercurrent-api.service`,
+`undercurrent-collector.service.d-priority.conf` (owner applies), `Caddyfile`,
+`api.env.example`, `smoke_public.py`.

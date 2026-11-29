@@ -84,6 +84,12 @@ function scrubEvent(event: Sentry.Event): Sentry.Event {
   return scrubbed;
 }
 
+/** VITE_SENTRY_ENVIRONMENT, or "dev" when unset or not a plain name. */
+export function sentryEnvironment(raw: string | undefined): string {
+  const name = (raw || "").trim();
+  return /^[A-Za-z0-9_-]{1,32}$/.test(name) ? name : "dev";
+}
+
 /** Call once before React render. Safe no-op when DSN empty / CI. */
 export function initWebSentry(): void {
   const dsn = (import.meta.env.VITE_SENTRY_DSN_WEB as string | undefined)?.trim() || "";
@@ -91,11 +97,9 @@ export function initWebSentry(): void {
   if (import.meta.env.MODE === "test") return;
   if ((import.meta.env.VITE_CI as string | undefined) === "1") return;
 
-  const environment =
-    ((import.meta.env.VITE_SENTRY_ENVIRONMENT as string | undefined) || "dev").trim() ===
-    "ec2"
-      ? "ec2"
-      : "dev";
+  const environment = sentryEnvironment(
+    import.meta.env.VITE_SENTRY_ENVIRONMENT as string | undefined,
+  );
 
   Sentry.init({
     dsn,

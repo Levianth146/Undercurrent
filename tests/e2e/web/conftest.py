@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import socket
@@ -32,6 +33,53 @@ def _port_open(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+@contextlib.contextmanager
+def _serve(port: int, extra_env: dict[str, str]) -> Iterator[str]:
+    """Boot uvicorn on loopback ``port`` serving the e2e build; terminate on exit."""
+    host = "127.0.0.1"
+    env = {**os.environ, **extra_env}
+    env["UC_WEB_DIST"] = str(DIST)
+    # Loopback e2e SPA has no VITE_UC_API_KEY; force empty so pydantic .env
+    # cannot re-enable require_api_key (env var wins over env_file).
+    env["UC_API_KEY"] = ""
+    # DEVNULL: capturing stdout without a reader fills the OS pipe under heavy
+    # e2e load (4 viewports) and deadlocks uvicorn mid-suite.
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "undercurrent.api.main:app",
+            "--host",
+            host,
+            "--port",
+            str(port),
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                pytest.fail(f"uvicorn exited early (code={proc.returncode})")
+            if _port_open(host, port):
+                break
+            time.sleep(0.25)
+        else:
+            pytest.fail("uvicorn did not become ready")
+        yield f"http://{host}:{port}"
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 @pytest.fixture(scope="session")
 def web_base_url() -> Iterator[str]:
     """Build SPA if needed and boot a **fresh** uvicorn on an ephemeral port.
@@ -40,7 +88,6 @@ def web_base_url() -> Iterator[str]:
     (stale code). ``WEB_BASE_URL`` is set by this fixture after boot for
     child tooling; it is not an input that points at an external process.
     """
-    host = "127.0.0.1"
     # Always ephemeral so we never collide with or attach to a developer API.
     port = _free_port()
 
@@ -67,51 +114,34 @@ def web_base_url() -> Iterator[str]:
     if any(_EMBEDDED_DSN.search(p.read_text(errors="ignore")) for p in DIST.rglob("*.js")):
         pytest.fail("e2e web bundle embeds a Sentry DSN")  # never print the match
 
-    env = os.environ.copy()
-    env["UC_WEB_DIST"] = str(DIST)
-    # Loopback e2e SPA has no VITE_UC_API_KEY; force empty so pydantic .env
-    # cannot re-enable require_api_key (env var wins over env_file).
-    env["UC_API_KEY"] = ""
-    # DEVNULL: capturing stdout without a reader fills the OS pipe under heavy
-    # e2e load (4 viewports) and deadlocks uvicorn mid-suite.
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "undercurrent.api.main:app",
-            "--host",
-            host,
-            "--port",
-            str(port),
-        ],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            pytest.fail(f"uvicorn exited early (code={proc.returncode})")
-        if _port_open(host, port):
-            break
-        time.sleep(0.25)
-    else:
-        proc.kill()
-        pytest.fail("uvicorn did not become ready")
-
-    url = f"http://{host}:{port}"
-    os.environ["WEB_BASE_URL"] = url
-    try:
+    with _serve(port, {}) as url:
+        os.environ["WEB_BASE_URL"] = url
         yield url
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+
+
+@pytest.fixture(scope="session")
+def public_web_base_url(web_base_url: str) -> Iterator[str]:
+    """A second fresh API on the same build, with PUBLIC_READONLY on.
+
+    Provider credentials are blanked because the public API refuses to start with them.
+    """
+    del web_base_url  # builds the SPA first
+    blank = dict.fromkeys(
+        (
+            "NEO_USERNAME",
+            "NEO_PASSWORD",
+            "SSI_CLIENT_ID",
+            "SSI_API_KEY",
+            "SSI_API_SECRET",
+            "SSI_PRIVATE_KEY",
+            "SENTRY_DSN_API",
+        ),
+        "",
+    )
+    # Every browser here shares one IP; the limits themselves are covered by unit tests.
+    public = {"PUBLIC_READONLY": "true", "UC_RATE_COMPUTE_PER_MIN": "600"}
+    with _serve(_free_port(), {**blank, **public}) as url:
+        yield url
 
 
 @pytest.fixture(scope="session")

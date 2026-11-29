@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./app/App";
+import { shouldRetry } from "./api/client";
 import { initWebSentry } from "./sentry";
 import { applyTheme } from "./theme/applyTheme";
 import { loadPrefs } from "./state/prefs";
@@ -18,7 +19,7 @@ document.documentElement.lang = prefs.lang;
 
 const qc = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, refetchOnWindowFocus: false },
+    queries: { retry: shouldRetry, refetchOnWindowFocus: false },
   },
 });
 

@@ -231,6 +231,9 @@ def _is_expected_domain_error(hint: dict[str, Any] | None) -> bool:
         return True
     if isinstance(detail, dict) and str(detail.get("error") or "") == "DUPLICATE_PRETRADE":
         return True
+    # Deliberate load shedding by the public compute queue, not a failure.
+    if isinstance(detail, dict) and str(detail.get("error") or "") == "COMPUTE_BUSY":
+        return True
     name = type(exc).__name__
     if name in {"RequestValidationError", "ValidationError", "ResponseValidationError"}:
         return True

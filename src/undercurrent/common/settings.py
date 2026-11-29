@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     uc_api_key: str = Field(default="", alias="UC_API_KEY")
     uc_cors_origin: str = Field(default="", alias="UC_CORS_ORIGIN")
     uc_web_dist: str = Field(default="web/dist", alias="UC_WEB_DIST")
+    # Public deployment: writes refused, Ops hidden, per-IP limits (api/public_mode.py).
+    public_readonly: bool = Field(default=False, alias="PUBLIC_READONLY")
+    uc_rate_read_per_min: float = Field(default=600.0, gt=0, alias="UC_RATE_READ_PER_MIN")
+    uc_rate_compute_per_min: float = Field(
+        default=30.0, gt=0, alias="UC_RATE_COMPUTE_PER_MIN"
+    )
 
     # Sentry (F010) — empty DSN disables. Never put real DSNs in the repo.
     sentry_dsn_api: str = Field(default="", alias="SENTRY_DSN_API")

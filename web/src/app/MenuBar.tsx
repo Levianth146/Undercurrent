@@ -8,7 +8,8 @@ import type { Lang } from "../state/prefs";
 import type { ThemeId } from "../theme/applyTheme";
 import { applyTheme } from "../theme/applyTheme";
 import type { ModuleId } from "./moduleRegistry";
-import { WORKSPACES, type WorkspaceId } from "./workspaces";
+import { type WorkspaceId } from "./workspaces";
+import { moduleHidden, useAppMode, visibleWorkspaces } from "../state/appMode";
 
 type SessionRow = { session_date?: string; complete?: boolean; quality?: string };
 
@@ -148,6 +149,7 @@ export function MenuBar({
   onHome?: () => void;
   onCommandPalette?: () => void;
 }) {
+  const { publicReadonly } = useAppMode();
   const sessions = useQuery({
     queryKey: ["menu-sessions", refreshKey],
     queryFn: () => apiGet<SessionRow[] | { items?: SessionRow[] }>("/sessions?limit=30"),
@@ -195,7 +197,7 @@ export function MenuBar({
         role="tablist"
         aria-label={t(lang, "ws.label")}
       >
-        {WORKSPACES.map((w) => (
+        {visibleWorkspaces(publicReadonly).map((w) => (
           <button
             key={w.id}
             type="button"
@@ -224,11 +226,15 @@ export function MenuBar({
                 },
               ]
             : []),
-          {
-            id: "dq",
-            label: t(lang, "menu.openDq"),
-            onSelect: () => onOpenModule("dq"),
-          },
+          ...(moduleHidden("dq", publicReadonly)
+            ? []
+            : [
+                {
+                  id: "dq",
+                  label: t(lang, "menu.openDq"),
+                  onSelect: () => onOpenModule("dq"),
+                },
+              ]),
         ]}
       />
       <button type="button" onClick={exportActiveChart} data-testid="menu-export">

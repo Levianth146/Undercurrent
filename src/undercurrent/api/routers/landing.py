@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.api.public_mode import HIDDEN_ROUTES, route_table
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.ops.lock_status import load_lock, lock_status_rows
 from undercurrent.store import queries as q
@@ -18,11 +19,11 @@ router = APIRouter(tags=["landing"])
 
 
 def _read_endpoints(request: Request) -> list[dict[str, str]]:
-    paths: dict[str, dict[str, Any]] = request.app.openapi().get("paths") or {}
+    hidden = HIDDEN_ROUTES if request.app.state.public is not None else frozenset()
     out = [
-        {"method": "GET", "path": p}
-        for p, ops in paths.items()
-        if p.startswith("/v1/") and "get" in ops
+        {"method": method, "path": p}
+        for method, p in route_table(request.app) - hidden
+        if method == "GET"
     ]
     return sorted(out, key=lambda e: e["path"])
 

@@ -626,5 +626,10 @@
   "pretrade.err.notional": "Enter a value above 0",
   "pretrade.err.symbol": "Symbol is not in the tracked universe",
   "pretrade.err.rho": "Invalid ρ (e.g. 0.10)",
-  "blotter.forecastBandOrder": "Forecast band (order #{id})"
+  "blotter.forecastBandOrder": "Forecast band (order #{id})",
+  "limit.RATE_LIMITED": "Too many requests. Please try again in a few seconds.",
+  "limit.COMPUTE_BUSY": "The server is busy. Please try again in a few seconds.",
+  "public.noOrders": "Public read-only site: simulated orders are disabled.",
+  "public.notFound": "Page not found.",
+  "public.notFoundBack": "Go to the overview"
 }
