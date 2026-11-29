@@ -104,6 +104,7 @@ export function PretradeCostSurface({
       zKind: "bps" as const,
       markPoints,
       visualMapVertical: true,
+      centerAxisNames: true,
     };
     if (view === "3d" && glOk) {
       return buildSurface3DOption(common);

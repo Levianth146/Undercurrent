@@ -40,6 +40,8 @@ export type GridHeatmapOpts = {
   markPoints?: { x: number; y: number; name?: string }[];
   /** Right-side vertical scale; default horizontal strip along bottom. */
   visualMapVertical?: boolean;
+  /** Centre both axis titles in reserved margins (containLabel does not reserve titles). */
+  centerAxisNames?: boolean;
   /** Override category X axis labels (e.g. time strip). */
   xAxisLabel?: Record<string, unknown>;
 };
@@ -109,6 +111,9 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
         ]
       : [];
 
+  const centered = (nameGap: number) =>
+    opts.centerAxisNames ? { nameLocation: "middle" as const, nameGap } : {};
+
   const visualMap = opts.visualMapVertical
     ? {
         min,
@@ -141,6 +146,7 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
     animation: false,
     grid: {
       ...chartGrid({ bottom: opts.visualMapVertical ? 28 : 48, right: opts.visualMapVertical ? 56 : 12 }),
+      ...(opts.centerAxisNames ? { left: 22 } : {}),
       top: 8,
     },
     tooltip: {
@@ -170,6 +176,7 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
       type: "category",
       data: opts.grid.xLabels,
       name: opts.xName,
+      ...centered(22),
       nameTextStyle: { color: colors.muted, fontSize: 10 },
       splitArea: { show: true },
       axisLabel: opts.xAxisLabel ?? categoryAxisLabel(colors),
@@ -178,6 +185,7 @@ export function buildGridHeatmapOption(opts: GridHeatmapOpts): object {
       type: "category",
       data: opts.grid.yLabels,
       name: opts.yName,
+      ...centered(40),
       nameTextStyle: { color: colors.muted, fontSize: 10 },
       splitArea: { show: true },
       axisLabel: categoryAxisLabel(colors),

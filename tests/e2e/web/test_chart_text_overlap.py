@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -307,3 +308,67 @@ def test_chart_text_and_section_width(web_base_url: str, screenshot_dir: Path) -
         _prepare(page, "dq")
         page.screenshot(path=str(out / "r14-chart-audit-dq-1440.png"), full_page=False)
         browser.close()
+
+
+# Partial truncation: any text box crossing a canvas edge by more than 1 px. The audit
+# above only reports text that is entirely outside, so a half-cut axis title passed it.
+_TRUNCATED_TEXT_JS = """(rootTestId) => {
+  const root = document.querySelector(`[data-testid="${rootTestId}"]`);
+  const out = [];
+  const seen = [];
+  for (const host of (root ? root.querySelectorAll('[data-uc-echarts="1"]') : [])) {
+    const chart = host.__ucEcharts;
+    if (!chart || chart.isDisposed()) continue;
+    const width = chart.getWidth();
+    const height = chart.getHeight();
+    for (const el of chart.getZr().storage.getDisplayList(true)) {
+      const label = el && el.style && el.style.text;
+      if (!label || el.ignore || el.invisible) continue;
+      const box = el.getBoundingRect().clone();
+      if (el.transform) box.applyTransform(el.transform);
+      if (box.width < 2 || box.height < 2) continue;
+      seen.push(String(label));
+      const over = Math.max(
+        -box.x, -box.y, box.x + box.width - width, box.y + box.height - height,
+      );
+      if (over > 1) out.push({ label: String(label).slice(0, 40), overPx: Math.round(over) });
+    }
+  }
+  return { truncated: out, seen };
+}"""
+
+# Axis titles of the cost surface (i18n keys pretrade.axisNotionalTy / pretrade.axisTod).
+_SURFACE_AXIS_KEYS = ("pretrade.axisNotionalTy", "pretrade.axisTod")
+
+
+@pytest.mark.e2e_web
+@pytest.mark.parametrize(
+    "size",
+    [{"width": 1146, "height": 600}, {"width": 1920, "height": 1080}],
+    ids=lambda s: str(s["width"]),
+)
+@pytest.mark.parametrize("lang", ["vi", "en"])
+def test_cost_surface_text_not_truncated(
+    web_base_url: str, screenshot_dir: Path, size: dict[str, int], lang: str
+) -> None:
+    catalog = json.loads(
+        (Path(__file__).parents[3] / "web" / "src" / "i18n" / f"{lang}.json").read_text()
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport=size)
+        goto_app(page, web_base_url, "/app/front/pretrade")
+        page.get_by_test_id("lang-select").select_option(lang)
+        page.get_by_test_id("context-date").fill("2026-11-19")
+        page.get_by_test_id("context-slot").select_option("10:30")
+        surface = page.get_by_test_id("pretrade-cost-surface")
+        page.wait_for_selector("[data-testid='pretrade-cost-surface'] canvas", timeout=30_000)
+        page.wait_for_load_state("networkidle")
+        surface.scroll_into_view_if_needed()
+        page.wait_for_timeout(800)
+        audit = page.evaluate(_TRUNCATED_TEXT_JS, "pretrade-cost-surface")
+        surface.screenshot(path=str(screenshot_dir / f"surface-{lang}-{size['width']}.png"))
+        browser.close()
+    for key in _SURFACE_AXIS_KEYS:
+        assert catalog[key] in audit["seen"], f"axis title not drawn: {catalog[key]!r}"
+    assert audit["truncated"] == []
