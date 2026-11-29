@@ -198,3 +198,18 @@ def test_schema_f007_sim_fill_config_hash(db_engine: Engine, test_database: str)
             )
         }
         assert "config_hash" in cols
+
+
+@pytest.mark.usefixtures("test_database")
+def test_schema_quote_session_date_index(db_engine: Engine, test_database: str) -> None:
+    """/v1/dq/{date} filters quotes by session_date, which is not the partition column."""
+    assert database_name(test_database).startswith("undercurrent_test")
+    with db_engine.connect() as conn:
+        indexdef = conn.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname='mkt' "
+                "AND tablename='quote_snapshot' AND indexname='ix_quote_day_cover'"
+            )
+        ).scalar_one_or_none()
+    assert indexdef is not None
+    assert "(session_date, symbol, exchange_ts) INCLUDE (recv_ts, ts_source)" in indexdef

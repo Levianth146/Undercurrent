@@ -78,6 +78,9 @@ CREATE TABLE mkt.quote_snapshot (
 SELECT create_hypertable('mkt.quote_snapshot', 'exchange_ts', chunk_time_interval => INTERVAL '1 day');
 CREATE UNIQUE INDEX uq_quote_dedup ON mkt.quote_snapshot (provider, symbol, exchange_ts, payload_hash);
 CREATE INDEX ix_quote_sym_ts ON mkt.quote_snapshot (symbol, exchange_ts DESC);
+-- session_date is not the partition column: without this, day queries read every chunk.
+CREATE INDEX ix_quote_day_cover ON mkt.quote_snapshot (session_date, symbol, exchange_ts)
+    INCLUDE (recv_ts, ts_source);
 
 CREATE TABLE flow.foreign_snapshot (
     exchange_ts      TIMESTAMPTZ NOT NULL,

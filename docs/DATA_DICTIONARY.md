@@ -14,6 +14,7 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | mkt.quote_snapshot | ts_source | enum | — | NEO | RECV for stockInfo |
 | mkt.quote_snapshot | exchange_ts | timestamptz | recv_ts | NEO | No wire exchange time |
 | mkt.quote_snapshot | cum_vol | shares | totalTradingVolume | NEO | Cumulative |
+| mkt.quote_snapshot | session_date | date | derived from exchange_ts (Asia/Ho_Chi_Minh) | NEO | Covering index `ix_quote_day_cover` (session_date, symbol, exchange_ts) INCLUDE (recv_ts, ts_source) for per-day reads such as `/v1/dq/{date}` |
 | flow.foreign_snapshot | cum_buy_vol | shares | foreignBuyVolume | NEO | Monotonic truth |
 | flow.foreign_snapshot | cum_buy_val | VND | foreignBuyValue | NEO | May oscillate |
 | mkt.index_snapshot | ts_source | enum | — | NEO | EXCHANGE when indexTime present |
