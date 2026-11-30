@@ -415,3 +415,100 @@ and `MODULE_LOGIC_SIM`. The TCA payload is pinned per sim logic version in
 - `--profile` added for bronze_read / decode / accept / bars / A / B / sim / db_write + peak RSS.
 - Ingest `db_write` 562 s → ~92 s after deduped `ensure_instrument` (`ingest_db_write.md`); further decode/silver-churn work deferred.
 - Raw JSON: `reports/perf/_hashes_before.json` (local only, not committed).
+
+### Inputs-only re-lock: FPT full-history rebase; 27/11 and 30/11 added (approved Nam 2026-12-01)
+
+**Rule 90, input change only: no `MODULE_LOGIC_*` bump.** `MODULE_LOGIC` bars `bars-v2`,
+A `foreign-flow-v6`, B `book-integrity-v7`, sim `sim-execution-v2`, config `01676cf3…` and
+`hash_scheme` 2 are unchanged. No engine code, config or dependency file differs between the
+previous lock's code (`ef221fd`) and this run's (`fc27e12`).
+
+**Written from** `verify_locks.py --candidate` after engine runs of all ten days on `fc27e12`
+(all modules, `bar_reuse=false`, `hash_scheme` 2). 30/11 ran first (ssi, ingest, engine); its
+ingest applied the new FPT rows and marked the nine earlier engine stages dirty; a second
+cycle (16/11 → 30/11) re-ran them. ssi and ingest of the earlier days stayed clean.
+`run_id` = `REPLAY-<date>-fc27e124be75-01676cf362e2`.
+
+**Attribution.** On the previous lock, `verify_locks` reports four mismatches, all
+`metrics_alerts_hash` `INPUTS_CHANGED[adv_sigma_window_hash]` (17, 19, 20, 25/11); no
+`LOGIC_DRIFT`, no `UNATTRIBUTED`; `tca_order_42` / `tca_order_43` match. The same input key
+also changed on 16, 18, 23 and 26/11, where no output hash moved (`verify_locks` compares
+inputs only after a hash mismatch; found by comparing the candidate's `inputs` blocks).
+`bronze_neo_fp`, `ledger_state_hash` and `config_hash` are unchanged on all eight days.
+
+**Note: input drift under unchanged outputs.** `adv_sigma_window_hash` changed on **all 8
+locked days**, but `verify_locks` only reported 17, 19, 20 and 25/11, because it checks inputs
+only when an output hash differs (BACKLOG #10).
+
+**What changed in the data.** `ssi_backfill --full-history FPT`, 2026-11-30 19:54 (marker
+`begin`/`commit`, conn `f5ce8365db6b`, 282 rows, reason `forced`;
+`CORPORATE_ACTION_REBASE` status `applied`). 271 closes (13–23/10/2025 and
+31/10/2025–19/11/2026) are multiplied by 0.9775; the ten rows already on that basis
+(24–30/10/2025, 20–27/11/2026) are unchanged; `volume` and `value_vnd` are unchanged on every
+existing row; 30/11 is new. Against SSI `price_change_percent` the series had three breaks
+(23→24/10/2025, 30→31/10/2025, 19→20/11/2026; largest gap 2.30 %) and now has none (largest
+0.027 %, limit 0.30 %). 19→20/11: −3.75 % from closes before, −1.53 % now, equal to the
+official return (not checked against a source outside SSI). The other 31 symbols are
+unchanged in accepted bronze and in `ref.daily_bar`.
+
+| date | `adv_sigma_window_hash` (prev → new) | A (prev → new) | bars | B |
+|------|------|------|------|------|
+| 2026-11-16 | `6b13b7bc` → `ad3ca20e` | `a52cb3c8` same | `f606cc25` same | `f308e1f2` same |
+| 2026-11-17 | `b5c4867e` → `948c032a` | `c592202c` → `99f8fbe2` | `67a438dc` same | `4496a6b9` same |
+| 2026-11-18 | `69edeb49` → `d7b83b0d` | `e261cac5` same | `cbf8b573` same | `d622e809` same |
+| 2026-11-19 | `f95ceea6` → `df5d1754` | `4f9244df` → `d5064145` | `bcffba47` same | `660471c0` same |
+| 2026-11-20 | `18287838` → `9ef79805` | `347b0bf0` → `49934a44` | `ed915130` same | `c1c2713f` same |
+| 2026-11-23 | `4ac8d751` → `256a472b` | `028a9ce0` same | `59429275` same | `188d172b` same |
+| 2026-11-25 | `6769c487` → `306c4592` | `546afe1e` → `2a16612b` | `94ba1f88` same | `1d7548f4` same |
+| 2026-11-26 | `ae81086e` → `5a5e3ce1` | `bfaea93e` same | `54064def` same | `bd798c00` same |
+
+**Output diff, row for row** (bars, metrics, alerts, book events; run-scoped ids and creation
+times ignored). No row was added or removed on any previously run day. Only FPT rows changed:
+`A.sigma_run` values, the same value in alert explanations (`c_sigma_run`), and one flag on
+27/11. No alert changed type, severity, start or end. Bars and book events are identical.
+
+| date | `A.sigma_run` rows changed | FPT bars on `SIGMA_FROM_DAILY` | FPT σ_d relative change | alerts with changed explanation | largest `sigma_run` change |
+|------|----:|----:|----:|----:|----:|
+| 2026-11-16 | 0 | 166 | 0 (bit-identical) | 0 | — |
+| 2026-11-17 | 192 | 192 | −1.4e-06 | 5 | 1.7e-08 |
+| 2026-11-18 | 0 | 106 | 0 (bit-identical) | 0 | — |
+| 2026-11-19 | 26 | 26 | −5.2e-06 | 0 | 5.9e-08 |
+| 2026-11-20 | 27 | 27 | −5.1e-06 | 1 | 2.5e-08 |
+| 2026-11-23 | 0 | 0 | −7.9e-06 | 0 | — |
+| 2026-11-25 | 121 | 121 | −7.9e-06 | 5 | 6.0e-08 |
+| 2026-11-26 | 0 | 0 | −1.0 % | 0 | — |
+| 2026-11-27 (not locked before) | 98 | 98 | −3.1 % | 2 | 2.1e-04 |
+
+Changed rows equal the FPT bars that use the daily-σ fallback, except where σ_d is
+bit-identical. On 17–25/11 the relative changes are of order 1e-6, consistent with rounding
+the rescaled closes to two decimals.
+
+**The one flag change:** FPT `ACCUMULATION` starting 27/11 10:36 (+07:00): `absorption`
+`false` → `true` (FORMULAS §A6: `r_run < −c·sigma_run`). `r_run` −0.005568 is unchanged;
+`c_sigma_run` moved 0.005606 → 0.005429 (`stealth_c` 1.0).
+
+**New days.** 2026-11-27 was run on 28/11 (`ef221fd`, mixed-basis FPT) but never locked:
+bars `a6466894` and B `c8b11e86` are identical to that run, A `1bcbf0d8` → `5513cbf6`
+(the rows above). 2026-11-30 is a first run; there is nothing to compare it with.
+
+| date | bars | A | B |
+|------|------|---|---|
+| 2026-11-27 | `a6466894` | `5513cbf6` | `c8b11e86` |
+| 2026-11-30 | `94492adc` | `1971fe78` | `130941cc` |
+
+PULL/REPRICE for the new days (the layout `verify_locks.py` reads):
+
+| date | alerts | bars | PULL | REPRICE |
+|------|------|------|------|------|
+| 2026-11-27 | 140 | 36150 | 15 | 8 |
+| 2026-11-30 | 155 | 36150 | 13 | 12 |
+
+27/11 has 139 A alerts and 1 `LIQUIDITY_TRAP`; 30/11 has 155 A alerts and no B alert. All
+alerts are `INFO`.
+
+**Other state.** `tca_order_42` `b6f2d6e1…` and `tca_order_43` `3c932304…`, `exec.sim_order`,
+`exec.sim_fill`, `risk.portfolio` and `risk.position` are unchanged. `risk.portfolio_snapshot`
+gained 265 rows for 30/11; its earlier rows are identical. `ref.daily_bar` changed in FPT
+rows only.
+
+Local evidence, not part of the repository: `reports/relock_fpt_rebase_2026-12-01/`.

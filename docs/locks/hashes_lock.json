@@ -14,11 +14,11 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:493b6fb9300c012d0dbc62968425bba98cbb10dd986972056903971449cd76ed",
-      "adv_sigma_window_hash": "sha256:6b13b7bc910e83e6a963f15d27ab4967a4d82f7dada4128b545b6033b4de87ed",
+      "adv_sigma_window_hash": "sha256:ad3ca20e69c68115c25df8424c72e123ec8f5e6d74321d7f3d1876f401304883",
       "ledger_state_hash": "sha256:f5b13d00a9936a2639d9fdd00fa34ab39c662e547f80c2b99acbc118163edb82"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-16-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-16-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -26,16 +26,16 @@
   },
   "2026-11-17": {
     "bars_hash": "sha256:67a438dc2d791a26b8a95e73b1750b7a4ed513f18a4511538dbc008b2c120966",
-    "metrics_alerts_hash": "c592202cf4c33025501a5d6e7baaa4bf7b0c7efdb5befbd949e35aad1b57fa98",
+    "metrics_alerts_hash": "99f8fbe27fbca28fc5d4261dfd18786cc2cc9009bd291d53988d109ae76aabd6",
     "book_events_alerts_hash": "4496a6b9392e7a16a4a6c6f75684d49b3e301a0e9bf75bec9fe985bff90b917d",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:c0237e02af8e0d16b8f0393325febac7628aea8d688a596514827dcb774de635",
-      "adv_sigma_window_hash": "sha256:b5c4867ea998e34f521d972f7e6f570df0e2a3507408224e6c451e719c5a0bfc",
+      "adv_sigma_window_hash": "sha256:948c032a68475d60b42c0f2cb2db2cee33615478aed551550575bfc18d7577fa",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-17-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-17-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -48,11 +48,11 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:ed4c99aceb96eddc63e7c16f99c35ef5e3be1b95bbd7b4cd14dad7b0cf3e2a6b",
-      "adv_sigma_window_hash": "sha256:69edeb49aa1b73a7d2a165a617e2d16b0be054d332f491c1613f868c843945e4",
+      "adv_sigma_window_hash": "sha256:d7b83b0d0a44c9604065c067992089f0b46f3aedfaf2b0b55f6440bf8c4bfa14",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-18-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-18-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -60,16 +60,16 @@
   },
   "2026-11-19": {
     "bars_hash": "sha256:bcffba4777bf601293ef0ec6ece72d035297d05cbd7198119b5e4dd3d2afe0ae",
-    "metrics_alerts_hash": "4f9244df7fc707b92077b7dc9d0436cbc5330ca440275b0fcb98f4e3d0d44cea",
+    "metrics_alerts_hash": "d5064145fe491d1b2395e22fc006a975ace08ab70582b8b9cae5541a7171bd79",
     "book_events_alerts_hash": "660471c027c3d7d1c0aedd490e36dbf82adc6249954139ed82334d509bcc6214",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:5539242630604b69b2317267aa398386545ad446ceb8e22fe8c3ee87f9e7e963",
-      "adv_sigma_window_hash": "sha256:f95ceea633ddcf8be603f05b8776f040146260fe5fe0c132cb2d01f15dc15583",
+      "adv_sigma_window_hash": "sha256:df5d1754d2192ae2227ec6af38c66985d0f3aea7ae214879a56d2251f0297fb3",
       "ledger_state_hash": "sha256:238ff9f3f39bd4531b31b96b909dfd2aa86a5fef25c2000b88f6070c237da8ec"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-19-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-19-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -77,16 +77,16 @@
   },
   "2026-11-20": {
     "bars_hash": "sha256:ed915130844735320a4aca5ad4486d27ee3c7feb5ed858256cb5e20760240eca",
-    "metrics_alerts_hash": "347b0bf09dcb47c57db2e0b58547a91a77f9107fa1650cb0137cc8a4f9b0e95d",
+    "metrics_alerts_hash": "49934a444fc07928284678f4547491e1187e22a52ccad43116badb4239ecbeae",
     "book_events_alerts_hash": "c1c2713f6848345575fd3758b0cff51d27dd4036a9c913ed646a2f357a5f3c48",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:82bc8c28ca02aa63f20fbfa5220b471faaff0c3d3696d5826bd113184e060a15",
-      "adv_sigma_window_hash": "sha256:18287838f36cfd7aa2398fc2c8296d0d6445ea97f89b0b76da5e5eb97176f815",
+      "adv_sigma_window_hash": "sha256:9ef79805916ef18e98334f23126b72a93c338e9b1da812a7143dce95e51ed694",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-20-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-20-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -99,11 +99,11 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:231180e3cbd05e4b0acc3af85054660c6ad9ca2c838efd593a055dd78e378007",
-      "adv_sigma_window_hash": "sha256:4ac8d751daecde9a9b3378744167954acdef84cc9dfbfc595ae8d9cde3b887d5",
+      "adv_sigma_window_hash": "sha256:256a472b5518ff2602ead190f3562186f18cff42d51ec73339615334b5538c11",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-23-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-23-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -111,16 +111,16 @@
   },
   "2026-11-25": {
     "bars_hash": "sha256:94ba1f88d6bac8ea7842cb8f3f3bf61d7f97d92d8a894ac04fd9886443adbd36",
-    "metrics_alerts_hash": "546afe1e84c54ac79654cdd64246e2a0a8535bfa467e1a8e680feb946f4c774d",
+    "metrics_alerts_hash": "2a16612b79901193ed34fe4b49b7587d85b935774e57ef3481c7470b91a47453",
     "book_events_alerts_hash": "1d7548f43bfb400f60433a8fb2d2c7abd6fd86efaac3ec907cc98436ecf24b32",
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:8f6705bd15302da1c6c8e98f96c50ae7c6387e28b554d5d58e3291857b67e07c",
-      "adv_sigma_window_hash": "sha256:6769c4876528d4ccf3e79da06c63cbe51f2cded7d209c6c1b1fff08d056aebc3",
+      "adv_sigma_window_hash": "sha256:306c45926aadeb55c4cebcaba3ada2d531c7f5bf3e0a1e632c22a7a450f246ed",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-25-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-25-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
@@ -133,15 +133,49 @@
     "inputs": {
       "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
       "bronze_neo_fp": "sha256:3c33d385aa42ad204f6816c141239c8f579c1537aee4a9af2e51cd3552fc15af",
-      "adv_sigma_window_hash": "sha256:ae81086e5cc98c55f1c07d6715c381065bb976279b31775b803cba10107109f8",
+      "adv_sigma_window_hash": "sha256:5a5e3ce17e272526f4b358823f8569346100fb50caa9c4203e318c51bfa711cf",
       "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
     },
     "provenance": {
-      "run_id": "REPLAY-2026-11-26-ef221fdcc92e-01676cf362e2",
+      "run_id": "REPLAY-2026-11-26-fc27e124be75-01676cf362e2",
       "bar_reuse": false,
       "modules": "A,B,bars,sim",
       "hash_scheme": 2
     }
   },
-  "note": "re-lock 2026-11-28 from a full engine cycle on ef221fd (all modules, no bar reuse): bars-v1 -> bars-v2 and foreign-flow-v5 -> v6; bars and A hashes moved on all 8 locked days; B, TCA 42/43, config_hash, hash_scheme and all inputs blocks unchanged; A baseline (FORMULAS A9) deferred to A v7. See baseline.md."
+  "2026-11-27": {
+    "bars_hash": "sha256:a646689465d9b72695cfec9979e1f67a957e02f15a72d254c8b63b7f3b304301",
+    "metrics_alerts_hash": "5513cbf64798b55179b5a875e531d60f9465ab82af4f8b27bb75147507831262",
+    "book_events_alerts_hash": "c8b11e86ecf5f2faee7fdf6947b50250895d330e1778551dd337148cee0234c1",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:9bd245d401d7e6d006651db10d840748a16e1b8fa4d322dcf23bcf9ff801a95b",
+      "adv_sigma_window_hash": "sha256:c690a3ec49d8bf03afa159fdf967da62c566aa17a52036bba79e4114086d87ed",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-27-fc27e124be75-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
+  },
+  "2026-11-30": {
+    "bars_hash": "sha256:94492adc80e29316f70d903189600c740e6227a7becafa83d4e6043eec77af61",
+    "metrics_alerts_hash": "1971fe789ca501b6f584fc11a5a049b78259d84a3cc7a3f3843afa6f3f11a26d",
+    "book_events_alerts_hash": "130941cc6d8dc9038b2dec1317f5a62f4838beb4a7f68d14d209de6f14e2fd6b",
+    "inputs": {
+      "config_hash": "01676cf362e25e00d759aa8814f4763018ad56ded06b2dce6a557b7103d9bd93",
+      "bronze_neo_fp": "sha256:0603200c1786042f4862815f59ddcb1036b5d63b78ede846edb03978c21fd630",
+      "adv_sigma_window_hash": "sha256:c7379d0875c24eaa244bb6ea38b70f59a5010e6168a9b2990e8a30ba818709e4",
+      "ledger_state_hash": "sha256:09207af5628e7e0e85984536428fd642daa3ae655a950e2836d61d19141b97f3"
+    },
+    "provenance": {
+      "run_id": "REPLAY-2026-11-30-fc27e124be75-01676cf362e2",
+      "bar_reuse": false,
+      "modules": "A,B,bars,sim",
+      "hash_scheme": 2
+    }
+  },
+  "note": "inputs re-lock 2026-12-01 (rule 90, input change only; no MODULE_LOGIC bump) from a full engine run on fc27e12 (all modules, no bar reuse): FPT full SSI history refetch put ref.daily_bar on one price basis; adv_sigma_window_hash changed on all 8 locked days, A hashes moved on 17, 19, 20 and 25/11; bars, B, TCA 42/43, config_hash, hash_scheme, bronze_neo_fp and ledger_state_hash unchanged; 2026-11-27 and 2026-11-30 added. See baseline.md."
 }
