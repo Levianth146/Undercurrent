@@ -19,6 +19,15 @@ from undercurrent.api.deps import (
     verify_pretrade_inputs,
 )
 from undercurrent.api.envelope import wrap
+from undercurrent.api.params import (
+    AsOf,
+    FillCursor,
+    OrderCursor,
+    PositiveDecimal,
+    Quantity,
+    Rho,
+    Text,
+)
 from undercurrent.api.security import require_owner_api_key
 from undercurrent.api.sim_gate import apply_live_portfolio_gate
 from undercurrent.execution.cli import HCM, _parse_as_of, _submit_sim_order
@@ -38,15 +47,15 @@ router = APIRouter(tags=["sim-orders"])
 
 
 class SimOrderBody(BaseModel):
-    symbol: str
+    symbol: Text
     side: Literal["BUY", "SELL", "buy", "sell"]
-    as_of: str
-    pretrade_result_hash: str
-    notional: str | None = None
-    qty: int | None = Field(default=None, alias="quantity")
-    portfolio: str | None = None
-    limit: str | None = None
-    rho: float | None = None
+    as_of: AsOf
+    pretrade_result_hash: Text
+    notional: PositiveDecimal | None = None
+    qty: Quantity | None = Field(default=None, alias="quantity")
+    portfolio: Text | None = None
+    limit: PositiveDecimal | None = None
+    rho: Rho | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -285,7 +294,7 @@ def cancel_sim_order(
 def list_orders(
     conn: Annotated[Connection, Depends(db_conn)],
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    cursor: str | None = None,
+    cursor: OrderCursor | None = None,
 ) -> dict[str, Any]:
     from undercurrent.api.json_fmt import normalize_tree
 
@@ -383,7 +392,7 @@ def list_order_fills(
     order_id: int,
     conn: Annotated[Connection, Depends(db_conn)],
     limit: Annotated[int, Query(ge=1, le=5000)] = 2000,
-    cursor: str | None = None,
+    cursor: FillCursor | None = None,
 ) -> dict[str, Any]:
     """All sim fills for an order (paginated; follow ``next_cursor`` until null)."""
     from undercurrent.api.json_fmt import normalize_tree

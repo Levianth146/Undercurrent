@@ -9,6 +9,11 @@ Two layers, both active only when ``PUBLIC_READONLY`` is set:
    someone lists it. The same dependency applies the per-IP limits, lets one
    compute request run at a time, and keeps reads within the database connection pool.
 
+A third layer sets cache headers. Only a successful answer with data, for a GET whose URL
+names a locked day (``docs/locks/hashes_lock.json``) earlier than today, gets
+``LOCKED_DAY_CACHE_CONTROL`` and an ETag made of the day's lock ``run_id`` and a hash of
+the response. Every other response is ``no-store``.
+
 State is in process memory: the public deployment runs exactly one uvicorn worker.
 The client IP is ``request.client.host``; behind a local reverse proxy uvicorn takes it
 from ``X-Forwarded-For`` (``--proxy-headers --forwarded-allow-ips=127.0.0.1``).
@@ -17,17 +22,24 @@ from ``X-Forwarded-For`` (``--proxy-headers --forwarded-allow-ips=127.0.0.1``).
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import math
+import re
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from undercurrent.common.settings import Settings
+from undercurrent.ops.lock_status import load_lock
 
 Route = tuple[str, str]  # (method, route template)
 
@@ -86,6 +98,34 @@ READ_ROUTES: frozenset[Route] = frozenset(
         ("GET", "/v1/symbols"),
     }
 )
+
+# GET routes whose URL names one session day, and where. Their answers for a locked day do
+# not change until a re-lock or a deployment. Not listed although they take a date:
+# /v1/context and /v1/portfolio/{code}[/analysis], whose bodies carry the current time.
+LOCKED_DAY_ROUTES: dict[str, tuple[str, str]] = {
+    "/v1/bars/{session_date}/{symbol}": ("path", "session_date"),
+    "/v1/book/{session_date}": ("path", "session_date"),
+    "/v1/book/{session_date}/terrain": ("path", "session_date"),
+    "/v1/book/{session_date}/timeline": ("path", "session_date"),
+    "/v1/dq/{session_date}": ("path", "session_date"),
+    "/v1/foreign/{session_date}": ("path", "session_date"),
+    "/v1/foreign/{session_date}/{symbol}": ("path", "session_date"),
+    "/v1/market/{session_date}": ("path", "session_date"),
+    "/v1/market/{session_date}/intraday": ("path", "session_date"),
+    "/v1/pretrade/context": ("query", "as_of"),
+    "/v1/pretrade/cost-curve": ("query", "as_of"),
+    "/v1/pretrade/cost-surface": ("query", "as_of"),
+    "/v1/risk/overview": ("query", "date"),
+}
+# A browser keeps the answer but asks again every time (304 while it is unchanged). A shared
+# cache serves it for 30 days and must be purged after a re-lock (docs/DEPLOY.md).
+LOCKED_DAY_CACHE_CONTROL = "public, max-age=0, must-revalidate, s-maxage=2592000"
+# The run id goes into the ETag header, so only these characters are accepted.
+_RUN_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,200}")
+# An empty or stale answer may mean the database is behind the lock file: never cached.
+_CACHEABLE_QUALITY = frozenset({"OK", "DEGRADED"})
+_LOCKED_DAY_RUN = "uc_locked_day_run_id"
+_HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 
 # Database connections of the public API. Its role allows 16 and the server 20
 # (infra/ec2/docker-compose.public.yml), which also leaves room for the owner's psql.
@@ -227,6 +267,110 @@ class ReadOnlyMethodGate:
         await self.app(scope, receive, send)
 
 
+def _today_vn() -> date:
+    return datetime.now(_HCM).date()
+
+
+def _locked_days() -> dict[str, str]:
+    """``{day: run_id}`` of the lock file, read once at startup.
+
+    No readable file, or a day without a usable ``provenance.run_id``: not cached.
+    """
+    days: dict[str, str] = {}
+    for day, entry in (load_lock() or {}).items():
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not isinstance(entry, dict):
+            continue
+        provenance = entry.get("provenance")
+        run_id = provenance.get("run_id") if isinstance(provenance, dict) else None
+        if isinstance(run_id, str) and _RUN_ID_RE.fullmatch(run_id):
+            days[day] = run_id
+    return days
+
+
+def _requested_day(request: Request, template: str) -> date | None:
+    """The session day the URL names, in Vietnam time; None if absent or unreadable."""
+    if template not in LOCKED_DAY_ROUTES:
+        return None
+    where, name = LOCKED_DAY_ROUTES[template]
+    params = request.path_params if where == "path" else request.query_params
+    raw = str(params.get(name) or "")
+    try:
+        if name != "as_of":
+            return date.fromisoformat(raw)
+        ts = datetime.fromisoformat(raw)
+        return (ts if ts.tzinfo else ts.replace(tzinfo=_HCM)).astimezone(_HCM).date()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _has_data(body: bytes) -> bool:
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(payload, dict) and payload.get("quality") in _CACHEABLE_QUALITY
+
+
+def _etag_matches(header: str, etag: str) -> bool:
+    """If-None-Match uses weak comparison: a compressing proxy sends the tag as W/."""
+    tags = {t.strip().removeprefix("W/") for t in header.split(",")}
+    return etag in tags or "*" in tags
+
+
+class CacheHeaders:
+    """``Cache-Control`` for every public response (see the module docstring).
+
+    ``enforce_public_policy`` marks a request for a locked day. Only a marked response is
+    held back, to hash it for the ETag and to answer a matching ``If-None-Match`` with 304.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})
+        held: Message | None = None
+        body = bytearray()
+
+        async def send_with_headers(message: Message) -> None:
+            nonlocal held
+            if message["type"] == "http.response.start":
+                if message["status"] == 200 and state.get(_LOCKED_DAY_RUN):
+                    held = message
+                    return
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            elif message["type"] == "http.response.body" and held is not None:
+                body.extend(message.get("body", b""))
+                if not message.get("more_body", False):
+                    run_id = state[_LOCKED_DAY_RUN]
+                    await _send_locked_day(scope, held, bytes(body), run_id, send)
+                return
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+async def _send_locked_day(
+    scope: Scope, start: Message, body: bytes, run_id: str, send: Send
+) -> None:
+    headers = MutableHeaders(scope=start)
+    if not _has_data(body):
+        headers["Cache-Control"] = "no-store"
+    else:
+        etag = f'"{run_id}.{hashlib.sha256(body).hexdigest()[:32]}"'
+        headers["Cache-Control"] = LOCKED_DAY_CACHE_CONTROL
+        headers["ETag"] = etag
+        if _etag_matches(Headers(scope=scope).get("if-none-match", ""), etag):
+            del headers["content-length"]
+            del headers["content-type"]
+            start["status"], body = 304, b""
+    await send(start)
+    await send({"type": "http.response.body", "body": body})
+
+
 class TokenBuckets:
     """One token bucket per key; the least recently seen keys are dropped."""
 
@@ -303,6 +447,7 @@ class PublicState:
         )
         self.gate = ComputeGate()
         self.read_slots = asyncio.Semaphore(READ_CONCURRENCY)
+        self.locked_days = _locked_days()
 
 
 def _busy() -> HTTPException:
@@ -328,6 +473,11 @@ async def enforce_public_policy(request: Request) -> AsyncIterator[None]:
     is_compute = route in COMPUTE_ROUTES
     if not is_compute and route not in READ_ROUTES:
         raise HTTPException(status_code=404, detail="Not Found")
+
+    if method == "GET":
+        day = _requested_day(request, template)
+        if day is not None and day < _today_vn() and day.isoformat() in state.locked_days:
+            setattr(request.state, _LOCKED_DAY_RUN, state.locked_days[day.isoformat()])
 
     ip = request.client.host if request.client else "unknown"
     wait = (state.computes if is_compute else state.reads).take(ip)

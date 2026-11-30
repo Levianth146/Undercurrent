@@ -5,10 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from undercurrent.api.params import refuse_bad_request, reject_nul
 from undercurrent.api.public_mode import (
+    CacheHeaders,
     PublicState,
     ReadOnlyMethodGate,
     assert_public_safe,
@@ -40,10 +43,12 @@ def create_app() -> FastAPI:
         openapi_url=None if public else "/openapi.json",
     )
     app.state.public = PublicState(settings) if public else None
+    app.add_exception_handler(RequestValidationError, refuse_bad_request)
     # Middleware added later wraps earlier ones: CORS stays outermost so that
     # browsers can read refusals.
     if public:
         app.add_middleware(ReadOnlyMethodGate)
+        app.add_middleware(CacheHeaders)
     origins = cors_origins(settings)
     if origins:
         app.add_middleware(
@@ -55,7 +60,7 @@ def create_app() -> FastAPI:
             expose_headers=["Retry-After"],
         )
 
-    deps = [Depends(require_api_key), Depends(enforce_public_policy)]
+    deps = [Depends(require_api_key), Depends(enforce_public_policy), Depends(reject_nul)]
 
     from undercurrent.api.routers import (
         bars,

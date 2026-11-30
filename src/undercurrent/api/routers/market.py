@@ -19,6 +19,7 @@ from sqlalchemy.engine import Connection
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
 from undercurrent.api.json_fmt import normalize_tree
+from undercurrent.api.params import Slot
 
 router = APIRouter(tags=["market"])
 HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -228,7 +229,7 @@ def _fut_session_open(
 def market_strip(
     session_date: date,
     conn: Annotated[Connection, Depends(db_conn)],
-    at: Annotated[str | None, Query(description="HH:MM Asia/Ho_Chi_Minh")] = None,
+    at: Annotated[Slot | None, Query(description="HH:MM Asia/Ho_Chi_Minh")] = None,
 ) -> dict[str, Any]:
     at_ts: datetime | None = None
     if at:
@@ -481,7 +482,7 @@ def market_strip(
 def market_intraday(
     session_date: date,
     conn: Annotated[Connection, Depends(db_conn)],
-    at: Annotated[str | None, Query(description="HH:MM Asia/Ho_Chi_Minh")] = None,
+    at: Annotated[Slot | None, Query(description="HH:MM Asia/Ho_Chi_Minh")] = None,
 ) -> dict[str, Any]:
     """VN30 intraday line + market-wide foreign net (Σ equity bar ΔNFV) on 1m grid."""
     from undercurrent.api.deps import DuplicateRunsError, raise_duplicate_http, resolve_run

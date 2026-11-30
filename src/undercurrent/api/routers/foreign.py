@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
 from undercurrent.api.envelope import wrap
 from undercurrent.api.json_fmt import normalize_tree
+from undercurrent.api.params import BarCursor, Slot
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["foreign"])
@@ -21,7 +22,7 @@ router = APIRouter(tags=["foreign"])
 def foreign_ranking(
     session_date: date,
     conn: Annotated[Connection, Depends(db_conn)],
-    at: Annotated[str | None, Query(pattern=r"^[0-2][0-9]:[0-5][0-9]$")] = None,
+    at: Slot | None = None,
     config_hash: str | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> dict[str, Any]:
@@ -83,7 +84,7 @@ def foreign_series(
     conn: Annotated[Connection, Depends(db_conn)],
     config_hash: str | None = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 500,
-    cursor: str | None = None,
+    cursor: BarCursor | None = None,
 ) -> dict[str, Any]:
     """1-minute foreign series for a symbol (full continuous session)."""
     try:

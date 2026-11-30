@@ -6,12 +6,14 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, status
+from fastapi import Path as UrlPath
 
 from undercurrent.api.envelope import wrap
+from undercurrent.api.params import RUN_ID_PATTERN
 
 router = APIRouter(tags=["batch-eval"])
 _HCM = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -85,7 +87,9 @@ def list_batch_eval() -> dict[str, Any]:
 
 
 @router.get("/batch-eval/{run_id}")
-def get_batch_eval(run_id: str) -> dict[str, Any]:
+def get_batch_eval(
+    run_id: Annotated[str, UrlPath(pattern=RUN_ID_PATTERN)],
+) -> dict[str, Any]:
     # F007 writes `{stem}.json` under reports/tca; allow run_id as stem or substring.
     root = _DEFAULT_DIR
     if not root.is_dir():

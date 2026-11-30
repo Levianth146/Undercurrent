@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
 from undercurrent.api.json_fmt import normalize_tree
+from undercurrent.api.params import AsOf, PositiveDecimal, Quantity, Rho, Side, Text
 from undercurrent.bars.baseline import adv20_vnd, sigma_d
 from undercurrent.execution.book_freshness import load_session_feed_from_db
 from undercurrent.execution.cli import HCM, _book_from_db, _parse_as_of
@@ -38,7 +39,7 @@ router = APIRouter(tags=["pretrade"])
 def pretrade_context(
     conn: Annotated[Connection, Depends(db_conn)],
     symbol: Annotated[str, Query(min_length=1)],
-    as_of: Annotated[str, Query()],
+    as_of: Annotated[AsOf, Query()],
     portfolio: Annotated[str, Query()] = "sim_default",
 ) -> dict[str, Any]:
     """Idle ticket context: L3 book, ADV20, σ_d, portfolio position at as_of."""
@@ -81,14 +82,14 @@ def pretrade_context(
 
 
 class PretradeBody(BaseModel):
-    symbol: str
+    symbol: Text
     side: Literal["BUY", "SELL", "buy", "sell"]
-    as_of: str
-    notional: str | None = None
-    qty: int | None = Field(default=None, alias="quantity")
-    portfolio: str | None = None
-    limit: str | None = None
-    rho: float | None = None
+    as_of: AsOf
+    notional: PositiveDecimal | None = None
+    qty: Quantity | None = Field(default=None, alias="quantity")
+    portfolio: Text | None = None
+    limit: PositiveDecimal | None = None
+    rho: Rho | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -245,9 +246,9 @@ def _tod_slot_labels() -> list[str]:
 def pretrade_cost_curve(
     conn: Annotated[Connection, Depends(db_conn)],
     symbol: Annotated[str, Query(min_length=1)],
-    as_of: Annotated[str, Query()],
-    side: Annotated[str, Query()] = "BUY",
-    rho: Annotated[float, Query()] = 0.10,
+    as_of: Annotated[AsOf, Query()],
+    side: Annotated[Side, Query()] = "BUY",
+    rho: Annotated[Rho, Query()] = 0.10,
     portfolio: Annotated[str, Query()] = "sim_default",
 ) -> dict[str, Any]:
     """FORMULAS §C3–§C5 impact band + est. minutes for log notionals 1..50 bn at as_of."""
@@ -358,8 +359,8 @@ def pretrade_cost_curve(
 def pretrade_cost_surface(
     conn: Annotated[Connection, Depends(db_conn)],
     symbol: Annotated[str, Query(min_length=1)],
-    as_of: Annotated[str, Query()],
-    side: Annotated[str, Query()] = "BUY",
+    as_of: Annotated[AsOf, Query()],
+    side: Annotated[Side, Query()] = "BUY",
     portfolio: Annotated[str, Query()] = "sim_default",
 ) -> dict[str, Any]:
     """FORMULAS §C3 UI — impact vs notional × time-of-day (ρ-independent impact).

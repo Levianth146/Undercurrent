@@ -12,6 +12,7 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.api.params import Slot
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.market_rules import is_trading_day, session_phase_at
 from undercurrent.market_rules.rules import is_continuous_phase
@@ -56,7 +57,7 @@ def _slot_phase(d: date, at: str | None) -> dict[str, Any]:
 def get_context(
     conn: Annotated[Connection, Depends(db_conn)],
     session_date: Annotated[date | None, Query()] = None,
-    at: Annotated[str | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
+    at: Annotated[Slot | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
 ) -> dict[str, Any]:
     from undercurrent.api.json_fmt import normalize_tree
 

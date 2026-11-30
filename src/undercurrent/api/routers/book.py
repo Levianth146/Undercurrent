@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -13,10 +12,10 @@ from sqlalchemy.engine import Connection
 from undercurrent.api.deps import DuplicateRunsError, db_conn, raise_duplicate_http, resolve_run
 from undercurrent.api.envelope import wrap
 from undercurrent.api.json_fmt import normalize_tree
+from undercurrent.api.params import Slot
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["book"])
-_AT_RE = re.compile(r"^[0-2][0-9]:[0-5][0-9]$")
 _TERRAIN_LEVEL_OFFSETS = (-3, -2, -1, 1, 2, 3)
 
 
@@ -41,7 +40,7 @@ def _terrain_qty_prices(row: dict[str, Any]) -> tuple[list[int], list[str | None
 def book_day(
     session_date: date,
     conn: Annotated[Connection, Depends(db_conn)],
-    at: Annotated[str, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")],
+    at: Annotated[Slot, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")],
     config_hash: str | None = None,
     whole_day: Annotated[bool, Query()] = False,
     kinds: Annotated[
@@ -49,8 +48,6 @@ def book_day(
         Query(description="Comma-separated event kinds, e.g. PULL,REPRICE"),
     ] = None,
 ) -> dict[str, Any]:
-    if not _AT_RE.match(at):
-        raise HTTPException(status_code=422, detail="at must be HH:MM")
     try:
         resolved = resolve_run(conn, session_date=session_date, engine_config_hash=config_hash)
     except DuplicateRunsError as exc:
@@ -153,7 +150,7 @@ def book_timeline(
             FROM analytics.book_event
             WHERE session_date = :d AND config_hash = :h AND symbol = :s
               AND kind IN ('PULL', 'REPRICE', 'MULTI_LEVEL_PULL', 'WALL', 'SWEEP')
-            ORDER BY ts ASC
+            ORDER BY ts ASC, event_id ASC
             LIMIT 2000
             """
         ),

@@ -19,6 +19,7 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.api.params import Slot
 from undercurrent.execution.integrity import active_engine_config_hash
 from undercurrent.execution.pretrade import default_paths, load_limits
 from undercurrent.risk.portfolio_ledger import session_start
@@ -56,7 +57,7 @@ def _rejecting_checks(checks: Any) -> list[str]:
 def get_risk_overview(
     conn: Annotated[Connection, Depends(db_conn)],
     date_: Annotated[date, Query(alias="date")],
-    at: Annotated[str | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
+    at: Annotated[Slot | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
     portfolio: Annotated[str, Query()] = "sim_default",
 ) -> dict[str, Any]:
     from undercurrent.api.json_fmt import normalize_tree

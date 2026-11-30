@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.api.params import SessionCursor
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["sessions"])
@@ -21,7 +22,7 @@ _HCM = ZoneInfo("Asia/Ho_Chi_Minh")
 def list_sessions(
     conn: Annotated[Connection, Depends(db_conn)],
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
-    cursor: str | None = None,
+    cursor: SessionCursor | None = None,
 ) -> dict[str, Any]:
     rows, next_c = q.list_session_summaries(conn, limit=limit, cursor=cursor)
     quality = "OK" if rows else "NO_DATA"

@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection
 
 from undercurrent.api.deps import db_conn
 from undercurrent.api.envelope import wrap
+from undercurrent.api.params import Slot
 from undercurrent.store import queries as q
 
 router = APIRouter(tags=["portfolio"])
@@ -22,7 +23,7 @@ def get_portfolio(
     code: str,
     conn: Annotated[Connection, Depends(db_conn)],
     date_: Annotated[date, Query(alias="date")],
-    at: Annotated[str | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
+    at: Annotated[Slot | None, Query(description="Slot HH:MM Asia/Ho_Chi_Minh")] = None,
 ) -> dict[str, Any]:
     snap = q.portfolio_snapshot(conn, code=code, on_date=date_, at=at)
     if snap is None:
@@ -41,7 +42,7 @@ def portfolio_analysis(
     code: str,
     conn: Annotated[Connection, Depends(db_conn)],
     date_: Annotated[date, Query(alias="date")],
-    at: Annotated[str | None, Query(description="Slot HH:MM — ledger fills ≤ this clock")] = None,
+    at: Annotated[Slot | None, Query(description="Slot HH:MM — ledger fills ≤ this clock")] = None,
 ) -> dict[str, Any]:
     """NAV/weight history, daily P&L (MTM ± cash flows), cash ledger."""
     from decimal import Decimal
