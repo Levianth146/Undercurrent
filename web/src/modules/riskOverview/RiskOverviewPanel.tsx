@@ -13,6 +13,7 @@ import { t } from "../../i18n";
 import { alertTypeLabel, gridLocaleText, reasonLabel, severityLabel } from "../../i18n/labels";
 import type { Lang } from "../../state/prefs";
 import { severityTone } from "../../components/SeverityTag";
+import { useAppMode } from "../../state/appMode";
 import { buildGridTheme, gridDefaultColDef } from "../../theme/agGridTheme";
 
 type WeightRow = {
@@ -92,6 +93,10 @@ export function RiskOverviewPanel({
       apiGet<RiskOverview>(`/risk/overview?date=${date}&at=${encodeURIComponent(slot)}`),
   });
   const data = q.data?.body.data;
+  const { known, publicReadonly } = useAppMode();
+  // The public database has no pre-trade audit rows, so an empty list there says nothing
+  // about whether any check was rejected.
+  const rejectsNotExported = known && publicReadonly && data?.pretrade_rejects.length === 0;
   const cap = data?.limits.weight;
 
   const weightCols = useMemo<ColDef<WeightRow>[]>(
@@ -278,13 +283,19 @@ export function RiskOverviewPanel({
           <Section
             testId="risk-rejects"
             title={t(lang, "risk.rejects")}
-            note={`${data.pretrade_rejects.length}`}
+            note={rejectsNotExported ? undefined : `${data.pretrade_rejects.length}`}
           >
-            {grid(
-              "risk-rejects-grid",
-              data.pretrade_rejects,
-              rejectCols,
-              (r, i) => `${r.as_of}-${r.symbol}-${i}`,
+            {rejectsNotExported ? (
+              <div className="uc-muted uc-risk-empty-note" data-testid="risk-rejects-public-note">
+                {t(lang, "public.notExported")}
+              </div>
+            ) : (
+              grid(
+                "risk-rejects-grid",
+                data.pretrade_rejects,
+                rejectCols,
+                (r, i) => `${r.as_of}-${r.symbol}-${i}`,
+              )
             )}
           </Section>
           <Section

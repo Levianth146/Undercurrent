@@ -630,6 +630,7 @@
   "limit.RATE_LIMITED": "Bạn gửi quá nhiều yêu cầu. Hãy thử lại sau ít giây.",
   "limit.COMPUTE_BUSY": "Máy chủ đang bận. Hãy thử lại sau ít giây.",
   "public.noOrders": "Bản công khai chỉ đọc: không đặt lệnh mô phỏng.",
+  "public.notExported": "Không có trong bản công khai",
   "public.notFound": "Không tìm thấy trang.",
   "public.notFoundBack": "Về trang tổng quan"
 }

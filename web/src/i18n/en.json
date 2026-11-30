@@ -630,6 +630,7 @@
   "limit.RATE_LIMITED": "Too many requests. Please try again in a few seconds.",
   "limit.COMPUTE_BUSY": "The server is busy. Please try again in a few seconds.",
   "public.noOrders": "Public read-only site: simulated orders are disabled.",
+  "public.notExported": "Not available in the public version",
   "public.notFound": "Page not found.",
   "public.notFoundBack": "Go to the overview"
 }

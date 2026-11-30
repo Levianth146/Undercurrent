@@ -1024,6 +1024,10 @@ html.uc-doc-scroll #root {
   min-height: 80px;
 }
 
+.uc-risk-empty-note {
+  padding: 8px;
+}
+
 .uc-risk-grid .uc-cell-wrap {
   line-height: 1.35;
   padding-top: 3px;
