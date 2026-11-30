@@ -342,7 +342,7 @@ files cannot be copied by mistake:
 
 ```bash
 rsync -aR --exclude '__pycache__' \
-  ./src ./configs ./docs/locks ./pyproject.toml ./uv.lock ./AGENTS.md ./alembic.ini \
+  ./src ./configs ./docs/locks ./pyproject.toml ./uv.lock ./README.md ./alembic.ini \
   ./reports/dq ./reports/tca ./infra/ec2 \
   ubuntu@<host>:/tmp/uc-api/
 # on the instance:
@@ -351,7 +351,7 @@ sudo chown -R ucapi:ucapi /home/ucapi/Undercurrent-api && rm -rf /tmp/uc-api
 ```
 
 - `reports/dq` and `reports/tca` are git-ignored, but the API reads them.
-- `AGENTS.md` is needed because `pyproject.toml` names it as the package readme.
+- `README.md` is needed because `pyproject.toml` names it as the package readme.
 
 Install, outside trading hours (it uses CPU, disk and memory):
 
