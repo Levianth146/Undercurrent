@@ -25,7 +25,7 @@ from collections.abc import AsyncIterator, Callable
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from undercurrent.common.settings import Settings
 
@@ -87,8 +87,8 @@ READ_ROUTES: frozenset[Route] = frozenset(
     }
 )
 
-# Database connections of the public API. Its role allows 20, and parallel query workers
-# count against that too, as does the pooler in front of a hosted database.
+# Database connections of the public API. Its role allows 16 and the server 20
+# (infra/ec2/docker-compose.public.yml), which also leaves room for the owner's psql.
 PUBLIC_DB_POOL = 8
 # One connection is left for the single running computation.
 READ_CONCURRENCY = PUBLIC_DB_POOL - 1
@@ -101,6 +101,10 @@ COMPUTE_BURST = 18
 # Computes waiting behind the running one, and how long each may wait.
 COMPUTE_QUEUE_MAX = 4
 COMPUTE_WAIT_SEC = 15.0
+
+# The only accepted body is the pre-trade request, a few hundred bytes. The tunnel in
+# front has no limit of this size.
+MAX_BODY_BYTES = 16 * 1024
 
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _PROVIDER_CREDENTIALS = (
@@ -119,6 +123,10 @@ _MESSAGES = {
     "RATE_LIMITED": (
         "Bạn gửi quá nhiều yêu cầu. Hãy thử lại sau ít giây.",
         "Too many requests. Please try again in a few seconds.",
+    ),
+    "BODY_TOO_LARGE": (
+        "Yêu cầu quá lớn.",
+        "The request is too large.",
     ),
     "COMPUTE_BUSY": (
         "Máy chủ đang bận. Hãy thử lại sau ít giây.",
@@ -166,8 +174,31 @@ def _openapi_paths(app: FastAPI) -> dict[str, dict[str, object]]:
     return paths
 
 
+async def _bounded_body(receive: Receive) -> Receive | None:
+    """Read the whole body up to the cap and replay it; None when it is larger."""
+    body = bytearray()
+    more = True
+    while more:
+        message = await receive()
+        if message["type"] != "http.request":
+            break
+        body += message.get("body", b"")
+        if len(body) > MAX_BODY_BYTES:
+            return None
+        more = message.get("more_body", False)
+    pending: list[Message] = [{"type": "http.request", "body": bytes(body), "more_body": False}]
+
+    async def replay() -> Message:
+        return pending.pop() if pending else await receive()
+
+    return replay
+
+
 class ReadOnlyMethodGate:
-    """403 for every unsafe method except the pure pre-trade computation."""
+    """403 for every unsafe method except the pure pre-trade computation.
+
+    That one request has its body capped at ``MAX_BODY_BYTES`` (413).
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -175,10 +206,21 @@ class ReadOnlyMethodGate:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             method, path = scope["method"], scope["path"]
-            if method not in _SAFE_METHODS and (method, path) not in COMPUTE_ROUTES:
-                response = JSONResponse({"detail": _detail("PUBLIC_READONLY")}, status_code=403)
-                await response(scope, receive, send)
-                return
+            if method not in _SAFE_METHODS:
+                if (method, path) not in COMPUTE_ROUTES:
+                    response = JSONResponse(
+                        {"detail": _detail("PUBLIC_READONLY")}, status_code=403
+                    )
+                    await response(scope, receive, send)
+                    return
+                bounded = await _bounded_body(receive)
+                if bounded is None:
+                    response = JSONResponse(
+                        {"detail": _detail("BODY_TOO_LARGE")}, status_code=413
+                    )
+                    await response(scope, receive, send)
+                    return
+                receive = bounded
         elif scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return

@@ -10,6 +10,7 @@ WebSocket upgrade is closed.
 1. Every method except GET, HEAD and OPTIONS gets 403 on every path, before routing.
    The only exception is `POST /v1/pretrade`. Reset, cycle and lock operations have no
    HTTP route; this rule would also refuse one added later until it is listed.
+   That request's body is capped at 16 KB → 413.
 2. A matched route must be listed as read or compute. An unlisted route is 404.
 3. Per IP: reads 600/min (burst 200), computes 30/min (burst 18) → 429.
 4. One compute runs at a time; up to 4 wait at most 15 s → 503.
