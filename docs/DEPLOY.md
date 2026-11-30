@@ -56,9 +56,12 @@ requests against the full and the restored database:
   screens were identical too. Only the points below differed.
 
 - **Risk overview: the list of rejected pre-trade checks is empty.** It comes from
-  `PRETRADE` audit rows, which are not on the allowlist.
-- Book timeline: the same markers and timestamps; markers sharing a timestamp can come in
-  another order (that query sorts by time only).
+  `PRETRADE` audit rows, which are not on the allowlist. In public mode the screen says
+  "không có trong bản công khai" ("Not available in the public version") instead of showing
+  an empty table.
+- Book timeline: in the rehearsals, markers sharing a timestamp could come in another
+  order. The query now also sorts by `event_id`, which the dump copies. The rehearsals were
+  not repeated after that change.
 - `data_as_of` values taken from the current clock differ, as they would between two calls.
 - `ops.conn_event` is not exported. It was empty in the source too; if the source starts
   filling it, connection counts on the public site will stay at zero.
@@ -121,16 +124,18 @@ sudo du -sh /home/ubuntu/Undercurrent/bronze /var/lib/docker 2>/dev/null
 
 | Process | Limit (MB) | Expected (MB) | Basis | OOM score adjust |
 |---|---|---|---|---|
-| NEO collector | none | 300 | **not measured on EC2**; measure in step 2 | **-1000** (never chosen) |
+| NEO collector | 1,024, no swap | 300 | **not measured on EC2**; measure in step 2 | **-900** (chosen last) |
 | OS, sshd, chrony, journald | none | 200 | estimate | system default |
 | Docker engine and containerd | none | 150 | estimate | Docker default (negative) |
 | cloudflared | 150 | 50 | estimate | 200 |
 | Postgres container | 512 (+ 1,024 swap) | 340 | measured under the smoke load | 300 |
 | API | 700 | 400–420 peak, 70–90 idle | measured under the smoke load | 500 (killed first) |
-| **Sum** | about 2,000 at the limits | **about 1,460** | | |
+| **Sum** | about 2,700 at the limits | **about 1,460** | | |
 
-At every limit at once the sum is about 100 MB over physical memory; swap covers that, and
-the OOM order is API, then Postgres, then cloudflared. The API restarts without database
+At every limit at once the sum is about 800 MB over physical memory. Swap (2 GB) covers
+that for the other processes (the collector is never swapped), and the OOM order is API,
+then Postgres, then cloudflared, with the collector far behind them. The collector's limit
+is a bound against a leak, not memory set aside for it; see step 2 for what happens at it. The API restarts without database
 crash recovery, so it goes first. If the collector measures well above 300 MB, stop and
 redo this table before continuing.
 
@@ -164,9 +169,33 @@ sudo install -D -m 644 undercurrent-collector.service.d-priority.conf \
   /etc/systemd/system/undercurrent-collector.service.d/10-priority.conf
 sudo systemctl daemon-reload
 sudo systemctl restart undercurrent-collector     # outside trading hours only
-cat /proc/$(systemctl show -p MainPID --value undercurrent-collector)/oom_score_adj   # -1000
+cat /proc/$(systemctl show -p MainPID --value undercurrent-collector)/oom_score_adj   # -900
+systemctl show -p MemoryMax -p MemorySwapMax -p Restart -p RestartUSec \
+  undercurrent-collector     # 1073741824, 0, always, 5s
 chmod 600 /home/ubuntu/Undercurrent/.env
 chmod 750 /home/ubuntu
+```
+
+What the settings do, and why:
+
+| Setting | Why |
+|---|---|
+| `OOMScoreAdjust=-900` | When the instance runs out of memory, the API (500), Postgres (300) and cloudflared (200) are killed long before the collector. Not -1000: that would also stop the kernel from killing it at its own cap. |
+| `MemoryMax=1G` | A leak in the collector cannot take the whole instance from the API, the database and `sshd`. About 3× the expected 300 MB. |
+| `MemorySwapMax=0` | The collector is never swapped. At 1 GB it is killed at once, instead of slowing down or stalling in swap while still "active". Needs cgroup v2 (`stat -fc %T /sys/fs/cgroup` prints `cgroup2fs`). |
+| `Restart=always` | It comes back after any exit, an OOM kill included (`systemctl stop` excepted). The base unit already says so; the drop-in keeps it true whatever unit is installed. |
+| `RestartSec=5` | 5 s between attempts: a few seconds of data are lost, a start that fails at once cannot spin, and it stays under systemd's default start limit (5 in 10 s), so it keeps retrying. |
+
+Checked on 2026-11-30 with a temporary unit on a developer machine (not EC2), same settings
+with the cap scaled to 100 MB: the process ran at score -900, was OOM-killed at the cap
+(`Failed with result 'oom-kill'`) and was started again.
+
+A restart hides a leak: it shows only as lost seconds. Check the count, especially after a
+trading day:
+
+```bash
+systemctl show -p NRestarts -p MemoryCurrent undercurrent-collector
+journalctl -u undercurrent-collector --since today --no-pager | grep -i 'oom'
 ```
 
 ## 3. Swap (2 GB, persistent)
@@ -223,7 +252,7 @@ from your machine. These are the only files the database needs:
 
 ```bash
 rsync -a docker-compose.yml infra/ec2/docker-compose.public.yml ubuntu@<host>:uc-db/
-rsync -aR ./infra/db ubuntu@<host>:uc-db/
+rsync -aR ./infra/db ./docs/locks/hashes_lock.json ubuntu@<host>:uc-db/   # the lock: step 11
 ```
 
 `<host>` is your SSH alias for the instance. On the instance:
@@ -449,6 +478,125 @@ Also check the whole record list in the Cloudflare dashboard (mail records inclu
 
 ## 11. Smoke tests
 
+### Caching in public mode
+
+| Response | `Cache-Control` |
+|---|---|
+| Successful GET with data (`quality` OK or DEGRADED), URL naming a locked day before today | `public, max-age=0, must-revalidate, s-maxage=2592000` plus `ETag` (a matching `If-None-Match` gets 304) |
+| Everything else: unlocked days, today, `NO_DATA`, non-day endpoints, POST, errors the API answers | `no-store` |
+
+So a browser keeps a day but asks again every time, and Cloudflare answers from its copy
+for up to 30 days. The `ETag` is the day's lock `run_id` plus a hash of the response. The
+`run_id` is made of the mode, day, git commit and config hash, so a re-lock made on the
+same commit and config keeps it; the tag then changes exactly when the response does. A
+lock entry without a `run_id` is not cached.
+
+Day URLs are bars, book (day, timeline, terrain), foreign, market, data quality, risk
+overview and the three pre-trade GETs. `/v1/context` and `/v1/portfolio/...` take a date
+but stay `no-store`: their bodies carry the current time. The API reads the lock file once,
+at startup.
+
+A bad query, path or body value is a 422 naming the parameter, in Vietnamese and English
+(`error: BAD_PARAM`). A 500 from any other unhandled error carries no `Cache-Control`, so
+the cache rule below must bypass responses without it.
+
+### Cloudflare cache rule (once)
+
+Do not rely on Cloudflare caching API JSON by default. In the zone: **Caching → Cache
+Rules → Create rule**:
+
+| Field | Value |
+|---|---|
+| When | Hostname equals `<api hostname>` **and** URI Path starts with `/v1/` |
+| Cache eligibility | Eligible for cache |
+| Edge TTL | **Use cache-control header if present, bypass cache if not** |
+| Browser TTL | **Respect origin TTL** (required: see below) |
+| Cache key | leave the default: the query string and the `Origin` header must stay in it |
+
+Cloudflare's Browser Cache TTL takes whichever is **higher**, its own value or `max-age`
+([Origin Cache Control](https://developers.cloudflare.com/cache/concepts/cache-control/)),
+so any fixed value would replace `max-age=0` and browsers would stop revalidating. Keep
+Origin Cache Control on (the default on the Free plan). Never choose an Edge TTL that
+ignores the origin header: it would cache today's data and errors. Cloudflare does not use `Vary: Origin` by default; CORS stays correct because
+`Origin` is part of the default cache key
+([cache keys](https://developers.cloudflare.com/cache/how-to/cache-keys/)).
+
+A cached answer never reaches the API, so it does not count against the per-IP limits.
+
+### Prewarm (after each restore, once the API serves that database)
+
+Run it on the instance, after the API has restarted on the new database and, on a refresh,
+**after the purge below**. `UC_WEB_ORIGIN` is the Vercel origin: without it the entries are
+not the ones browsers read.
+
+```bash
+cd ~/uc-db
+UC_PUBLIC_HOST=<api hostname> UC_WEB_ORIGIN=https://<project>.vercel.app \
+  nice -n 10 infra/db/prewarm.sh
+```
+
+It reads the locked days from `~/uc-db/docs/locks/hashes_lock.json` (`UC_LOCK_FILE`
+overrides it; copy the file again after every re-lock) and requests every public GET
+endpoint, the day ones for each locked day, one request at a time, for VIC and SSI at
+10:30 (`--symbols`, `--slots`). Endpoints addressed by an order, batch run or book event
+get one id each. Other symbols and slots are cached when someone first opens them. It
+prints the request count, p50/p95/max time, the slowest path and every non-200, waits out
+429s, and exits non-zero on any non-200. The report does not contain the hostname.
+
+It sends two sets, each URL once: samples that cover every endpoint (above), and each
+screen's default view for each locked day (the URLs the web app requests when a screen is
+first opened at slot 10:30, including the data-dependent ones: the selected symbol, book
+event and order). A browser test (`test_prewarm_covers_what_each_screen_requests_on_first_load`)
+fails if a screen starts requesting a URL that prewarm does not.
+
+For the 8 locked days a local run against the full database (not EC2, no tunnel) sent 269
+requests, 215 answers cacheable and 54 `no-store`, with p50 64 ms, p95 273 ms, max 2,542 ms
+and no non-200. In a browser, all 168 URLs of the screens' first loads on those days were
+among them.
+
+It warms the database's memory and only the Cloudflare location that serves the instance.
+A visitor served by another location fills that cache on first use.
+
+| Date | Requests | p50 / p95 / max (ms) | Cacheable / no-store | Non-200 |
+|---|---|---|---|---|
+| | | | | |
+
+### Cloudflare cache check
+
+From a network other than the instance's:
+
+```bash
+H=https://<api hostname>; O=https://<project>.vercel.app
+look() { curl -s -D - -o /dev/null -H "Origin: $O" "$H$1" |
+  grep -iE '^(HTTP|cf-cache-status|cache-control|etag|age|access-control-allow-origin)'; }
+D='/v1/market/<locked day>?at=10%3A30'
+look "$D"; look "$D"                     # second time: cf-cache-status HIT
+look /v1/sessions; look /v1/sessions     # no-store, never HIT
+look '/v1/market/<today>?at=10%3A30'     # no-store, never HIT
+ETAG=$(curl -s -D - -o /dev/null -H "Origin: $O" "$H$D" | awk 'tolower($1)=="etag:" {print $2}' | tr -d '\r')
+curl -s -o /dev/null -w '%{http_code}\n' -H "Origin: $O" -H "If-None-Match: $ETAG" "$H$D"   # 304
+curl -s -D - -o /dev/null -H 'Origin: https://evil.example' "$H$D" | grep -ci access-control   # 0
+```
+
+- [ ] Locked day: `HIT` on the second call, with the `Cache-Control` of the table above
+      unchanged (any other `max-age` than 0 means Browser TTL is not "respect origin")
+      and `access-control-allow-origin` equal to the web origin.
+- [ ] The conditional request gets 304.
+- [ ] The other two: `cf-cache-status` is `BYPASS` or `DYNAMIC`.
+- [ ] The foreign origin gets no CORS header, also after the entry is cached.
+
+### Purge
+
+Cloudflare serves its copy of a day for up to 30 days without asking the API. **Purge
+everything** (Caching → Configuration) after any of: a database switch or switch back, a
+deployment that changes API responses (code or `configs`), a new `docs/locks`, or a
+changed `UC_CORS_ORIGIN`. Purge **after** the API has restarted, then prewarm. Browsers
+need no purge: they revalidate on every request, so after the purge they get the new
+answer.
+
+The load test below goes through Cloudflare, where cached reads never reach the API. To
+load the API itself, purge first, or run it with `--base-url http://127.0.0.1:8000`.
+
 ### From a network other than the instance's
 
 ```bash
@@ -523,13 +671,16 @@ together**. Do this outside trading hours, after the re-lock is approved and com
    dump directories and any database older than the one now serving.
 3. **Restore** into a new database and create the role grants (step 6, with a new `DB`
    name; reuse the role password). The API keeps serving the old database meanwhile.
-4. **Files:** if code, `configs`, `docs/locks` or `reports` changed, copy them as in
+4. **Files:** copy the new lock file for the prewarm
+   (`rsync -aR ./docs/locks/hashes_lock.json ubuntu@<host>:uc-db/`). If code, `configs`,
+   `docs/locks` or `reports` changed, copy them as in
    step 7 (run `uv sync` only if `uv.lock` changed). Re-check `infra/ec2` and `infra/db`
    for unit or script changes.
 5. **Switch:** change the database name in `DATABASE_URL` in the API's `.env`, then
    `sudo systemctl restart undercurrent-api`. Steps 4 and 5 belong together: do not stop
    between them.
-6. **Verify:** step 11. On the landing page the lock counts must show **0 mismatches**, and
+6. **Purge, prewarm, verify:** purge the Cloudflare cache, run the prewarm, then step 11
+   including the cache check. On the landing page the lock counts must show **0 mismatches**, and
    the session count and last session must match the source.
 7. **Web:** redeploy on Vercel if `web/` or `configs/analytics.yaml` changed.
 8. **Clean up** after the new database has served correctly:
@@ -537,7 +688,7 @@ together**. Do this outside trading hours, after the re-lock is approved and com
    name against `.env` first), and `rm -r ~/uc-db/dumps/<stamp>`.
 
 **Switching back:** until step 8, restore the previous database name in `.env` (and the
-previous files, if step 4 copied any) and restart the API.
+previous files, if step 4 copied any), restart the API and purge the Cloudflare cache.
 
 ## 13. Bronze retention on EC2 (v1)
 
