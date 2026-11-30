@@ -1,0 +1,29 @@
+[Unit]
+Description=Cloudflare Tunnel for the Undercurrent public API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cloudflared
+# UC_PUBLIC_HOST and UC_TUNNEL_ID. See docs/DEPLOY.md.
+EnvironmentFile=/etc/cloudflared/tunnel.env
+RuntimeDirectory=cloudflared
+ExecStartPre=/bin/sh /etc/cloudflared/render_config.sh /etc/cloudflared/config.yml.template /run/cloudflared/config.yml
+ExecStartPre=/usr/bin/cloudflared tunnel --config /run/cloudflared/config.yml ingress validate
+# Outbound connections only: the instance needs no inbound HTTP port.
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel --config /run/cloudflared/config.yml run
+Restart=always
+RestartSec=5
+
+MemoryMax=150M
+OOMScoreAdjust=200
+CPUWeight=50
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

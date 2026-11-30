@@ -11,7 +11,7 @@
 
 SELECT 'CREATE ROLE uc_public_ro LOGIN'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'uc_public_ro') \gexec
-ALTER ROLE uc_public_ro WITH LOGIN PASSWORD :'role_password' CONNECTION LIMIT 20;
+ALTER ROLE uc_public_ro WITH LOGIN PASSWORD :'role_password' CONNECTION LIMIT 16;
 
 -- Second line of defence; the first is that the role holds no write privilege.
 ALTER ROLE uc_public_ro SET default_transaction_read_only = on;

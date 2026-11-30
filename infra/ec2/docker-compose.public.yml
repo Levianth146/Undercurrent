@@ -1,0 +1,62 @@
+# EC2 override for the public database. Only the db service is started there:
+#   docker compose -p undercurrent -f docker-compose.yml -f docker-compose.public.yml \
+#     --env-file db.env up -d db
+# The base file already publishes the port on 127.0.0.1 only; do not add another.
+# Sized for a 1.9 GB instance that also runs the collector (docs/DEPLOY.md, RAM budget).
+services:
+  db:
+    image: timescale/timescaledb:2.32.0-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in db.env}
+      # The image's tuner sizes settings for the whole host; the flags below replace it.
+      NO_TS_TUNE: "true"
+      TIMESCALEDB_TELEMETRY: "off"
+    mem_limit: 512m
+    memswap_limit: 1536m
+    shm_size: 64m
+    cpu_shares: 512
+    # Positive: the kernel picks the database before the collector. The API (500) goes
+    # first, because it restarts without crash recovery.
+    oom_score_adj: 300
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=timescaledb
+      - -c
+      - timescaledb.telemetry_level=off
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      # API pool 8; the read-only role allows 16; 3 are reserved for the superuser.
+      - -c
+      - max_connections=20
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - max_parallel_maintenance_workers=0
+      - -c
+      - max_worker_processes=8
+      - -c
+      - timescaledb.max_background_workers=2
+      - -c
+      - autovacuum_max_workers=1
+      # Hypertables lock every chunk a query touches.
+      - -c
+      - max_locks_per_transaction=256
+      - -c
+      - wal_buffers=4MB
+      - -c
+      - max_wal_size=1GB
+      - -c
+      - random_page_cost=1.1

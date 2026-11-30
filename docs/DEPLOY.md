@@ -2,99 +2,176 @@
 
 ```
 browser ── Vercel (static web)
-   └────── HTTPS ── Caddy :443 on EC2 (DuckDNS name) ── FastAPI 127.0.0.1:8000 ── Supabase Postgres
-                    the NEO collector runs on the same instance and has priority
+   └────── HTTPS ── Cloudflare ══ tunnel (outbound from EC2) ══ cloudflared
+                                                                   │ 127.0.0.1:8000
+                                          NEO collector            FastAPI (PUBLIC_READONLY)
+                                          (has priority)           │ 127.0.0.1:5432
+                                                                   Postgres + TimescaleDB
+                                                                   (docker compose, 512 MB)
 ```
 
-The API runs with `PUBLIC_READONLY=true`: no writes, no Ops routes, per-IP limits
-(`docs/PUBLIC_API_AUDIT.md`). The owner performs every step. Never put the instance IP,
-the hostname, a password or a connection string into this repository.
+One EC2 instance: `ap-southeast-1`, t3.small (2 vCPU, 1.9 GB), 58 GB root disk (9.7 GB used
+when this was written), Elastic IP attached. The API runs with `PUBLIC_READONLY=true`: no
+writes, no Ops routes, per-IP limits, 16 KB request bodies (`docs/PUBLIC_API_AUDIT.md`).
 
-## Read before you start
+The owner performs every step. **Never put the instance's public IP into DNS, this
+repository, a screenshot or any published file.** Also keep the hostname, passwords, the
+tunnel ID and connection strings out of the repository.
 
-1. **With empty `ops` tables the public site is not complete.** The dump never copies
-   `ops.*`. The restore creates the four tables the API queries, empty. In a one-session
-   rehearsal, compared with the full database:
+Run every step that restarts the collector or loads the instance **outside trading hours**
+(after 15:15 on a weekday, or at the weekend).
 
-   | Screen / field | Effect of empty `ops` |
-   |---|---|
-   | Session list (Overview, session menu, command palette) | **empty**: it is built from `ops.stage_run` |
-   | `/health`, landing proof strip | no latest session; 0 sessions; no ingest time; 24 of 30 lock rows "unknown" |
-   | Foreign flow and book pages | quality `STALE` instead of `DEGRADED`; DQ reasons gone |
-   | Context bar | no ingest freshness |
-   | Pre-trade | same numbers; integrity `UNAVAILABLE`, so the module B "visible depth unreliable" flag is **lost** |
-   | Risk overview | no rejected pre-trade list (it comes from `ops.audit_log`) |
-   | Unchanged | market strip, pre-trade numbers, portfolio, order lifecycle, daily DQ summary (from `reports/dq`) |
+## 0. Read before you start
 
-   Decide how to handle this before publishing the URL. Showing the site as it is means
-   showing wrong quality labels and a weaker pre-trade warning.
+### What the public database holds
 
-2. **Database size.** Measured locally on 2026-11-29: 9,600 MB in total.
+Market data and analytics for **the locked days** of `docs/locks/hashes_lock.json` (8 days,
+2026-11-16 to 2026-11-26, when this was written; a day that is ingested but not locked is not
+published), the simulated orders and portfolios, and a **limited ops export**
+(`infra/db/ops_export.py`). `ref.*`, `risk.*` and `exec.*` are copied in full. The ops
+export is an allowlist; adding a column or an audit action needs a new owner approval.
 
-   | Table | Size | In the public dump |
-   |---|---|---|
-   | flow.foreign_snapshot | 3,516 MB | schema only |
-   | deriv.future_snapshot | 3,049 MB | by session |
-   | analytics.metric | 1,529 MB | by session |
-   | mkt.quote_snapshot | 1,027 MB (84 MB is the new day index) | by session |
-   | analytics.bar | 354 MB | by session |
-   | analytics.book_event | 49 MB | by session |
-   | mkt.index_snapshot | 27 MB | by session |
-   | analytics.alert, ref.daily_bar | 7 MB, 6 MB | by session, full |
-   | risk.*, exec.*, other ref.* | under 2 MB together | full |
-   | ops.* | about 10 MB | **never** |
+| Table | Exported columns | Rows |
+|---|---|---|
+| `ops.stage_run` | session_date, stage, status, finished_at, input_fingerprint (**only** the stale-data marker `DIRTY:` or empty), output_hashes (**only** run_id, config_hash and the three content hashes) | all stages |
+| `ops.dq_issue` | session_date, issue_type, severity, symbol, source, details (**scrubbed**) | all issues |
+| `ops.audit_log` | action, entity, entity_id, after_state (**only** run_id, config_hash) | `ENGINE_RUN`, the latest per day and config |
+| `ops.conn_event` | nothing (empty table) | none |
 
-   `infra/db/measure_size.sh` prints the current figures. Its upper estimates are about
-   0.73 GB for 1 session, 1.5 GB for 2, 2.2 GB for 3, 3.6 GB for 5 and 6.0 GB for all 9.
-   A real 1-session restore into plain PostgreSQL measured **493 MB** (78 MB compressed dump).
-   That leaves no room on a 500 MB plan, so check Supabase's current disk limits and plan
-   for a paid tier.
+In `details`, a key naming a file, path, host, address or credential is dropped, and a value
+holding a path, URL, host name, IP address or token becomes `[redacted]`. An identifier or
+hash with an unexpected format stops the export. The restore fails if any column outside
+the allowlist holds a value.
 
-3. **Which sessions to include.** The landing page and Method examples use order 42 and
-   alerts from 2026-11-16 to 2026-11-23. A shorter window keeps the order itself (`exec` is
-   dumped in full) but loses examples and market data of sessions outside the window.
+### What differs from the full database
 
-4. **The DuckDNS name exposes the instance address.** Anyone who knows the name can
-   resolve it, the web bundle contains it, and certificate transparency logs publish it.
-   That address is the one on the NEO whitelist. It stays out of the repository but is no
-   longer private. Only the move to Cloudflare Tunnel (last section) hides it.
+Two rehearsals on 2026-11-30 restored into the capped container and ran the same API
+requests against the full and the restored database:
 
-5. **Data redistribution.** The site republishes data derived from NEO and SSI feeds.
-   Check both providers' terms first.
+- **8 locked days (what ships):** 119 requests, the same status code everywhere. All 80
+  per-day requests were identical, including 48 pre-trade calls, and so were all 8
+  data-quality days. Session list, calendar, context, health and landing differ only because
+  the source also held an unlocked day.
+- **All 9 ingested days (to isolate the effect of the export):** 130 requests. Those five
+  screens were identical too. Only the points below differed.
 
-## 1. Reboot and check the collector
+- **Risk overview: the list of rejected pre-trade checks is empty.** It comes from
+  `PRETRADE` audit rows, which are not on the allowlist.
+- Book timeline: the same markers and timestamps; markers sharing a timestamp can come in
+  another order (that query sorts by time only).
+- `data_as_of` values taken from the current clock differ, as they would between two calls.
+- `ops.conn_event` is not exported. It was empty in the source too; if the source starts
+  filling it, connection counts on the public site will stay at zero.
+- A future `WS_DISCONNECT` issue is exported without its time, so the public pre-trade
+  would treat the whole day as disconnected.
 
-Do this **outside trading hours** (after 15:15 on a weekday, or at the weekend).
+`flow.foreign_snapshot` is restored **without rows** (3.5 GB in the full database). Its only
+public use is a fallback on the data-quality page, which the exported
+`FOREIGN_SEED_LATE` issues make unnecessary. To include it, change its line in
+`infra/db/public_tables.txt` to `by_date` and redo the disk budget.
+
+### Data redistribution
+
+The site republishes data derived from NEO and SSI feeds. Check both providers' terms before
+publishing the URL.
+
+## 1. Budgets
+
+### Disk (58 GB root)
+
+| Item | GB | Basis |
+|---|---|---|
+| Used before this deployment | 9.7 | instance |
+| Swapfile | 2.0 | step 3 |
+| Docker engine and TimescaleDB image | 3.0 | image is 2.6 GB uncompressed (measured) |
+| API checkout and virtualenv | 1.0 | estimate |
+| Public database, 8 sessions, with WAL | 4.4 | measured (database 3.5, the rest mostly WAL) |
+| Logs and spare | 1.0 | estimate |
+| **Free after the first restore** | **about 37** | |
+
+| Growth per trading day | GB/day |
+|---|---|
+| Bronze written by the collector | about 0.8 |
+| Public database, when a refresh adds the day | about 0.5 |
+| Dump copied for a refresh (delete after it) | 0.55 for 8 sessions, about 0.07 per session |
+
+**Restore rule: free space ≥ the data plus 2× that again** (indexes, WAL, sorting), counted
+on the dump's uncompressed data. `restore_public.sh` checks it and stops early. For 8
+sessions it needs **7.6 GB**, about 0.95 GB per session. During a refresh the old database
+stays until the new one is verified, so both are on disk at once.
+
+With no bronze cleanup and every new day locked and added to the public database:
+
+| Trading days from now | Free before refresh (GB) | Restore needs (GB) |
+|---|---|---|
+| 0 (8 sessions) | 37 | 8 |
+| 5 | 31 | 13 |
+| 10 | 24 | 17 |
+| 15 | 18 | 22: **does not fit** |
+
+Start the bronze retention of step 13 before day 10, or publish a window
+(`dump_public.sh --sessions N`).
+
+```bash
+df -h /                                   # free space
+sudo du -sh /home/ubuntu/Undercurrent/bronze /var/lib/docker 2>/dev/null
+```
+
+### RAM (1.9 GB, about 1,900 MB usable, plus 2,048 MB swap)
+
+| Process | Limit (MB) | Expected (MB) | Basis | OOM score adjust |
+|---|---|---|---|---|
+| NEO collector | none | 300 | **not measured on EC2**; measure in step 2 | **-1000** (never chosen) |
+| OS, sshd, chrony, journald | none | 200 | estimate | system default |
+| Docker engine and containerd | none | 150 | estimate | Docker default (negative) |
+| cloudflared | 150 | 50 | estimate | 200 |
+| Postgres container | 512 (+ 1,024 swap) | 340 | measured under the smoke load | 300 |
+| API | 700 | 400–420 peak, 70–90 idle | measured under the smoke load | 500 (killed first) |
+| **Sum** | about 2,000 at the limits | **about 1,460** | | |
+
+At every limit at once the sum is about 100 MB over physical memory; swap covers that, and
+the OOM order is API, then Postgres, then cloudflared. The API restarts without database
+crash recovery, so it goes first. If the collector measures well above 300 MB, stop and
+redo this table before continuing.
+
+Postgres settings (`infra/ec2/docker-compose.public.yml`): `shared_buffers` 96 MB,
+`work_mem` 4 MB, `maintenance_work_mem` 64 MB, no parallel workers, `max_connections` 20
+(API pool 8; read-only role at most 16; 3 reserved for the superuser). The container's
+cgroup peak reaches 512 MB because it includes reclaimable file cache.
+
+## 2. Reboot and check the collector
 
 ```bash
 systemctl is-enabled undercurrent-collector   # must print: enabled
-sudo reboot
+sudo reboot                                   # a reboot keeps the Elastic IP
 # reconnect, then:
 systemctl status undercurrent-collector --no-pager
 journalctl -u undercurrent-collector -b --no-pager | tail -50
 chronyc tracking | grep -E 'Leap status|System time'
 cd /home/ubuntu/Undercurrent && uv run python -m undercurrent.collector.health_cli
 free -h
+ps -o rss=,cmd= -p "$(systemctl show -p MainPID --value undercurrent-collector)"  # KB
 ```
 
 Expected: the unit is active, the clock is synchronised, and the health snapshot is fresh.
-Outside a session `msg_per_min` can be 0.
+Outside a session `msg_per_min` can be 0. Check the collector's memory again during
+continuous trading and write it into the RAM table.
 
-Then protect the collector. Copy `infra/ec2/undercurrent-collector.service.d-priority.conf`:
+Protect the collector. Copy `infra/ec2/undercurrent-collector.service.d-priority.conf`:
 
 ```bash
 sudo install -D -m 644 undercurrent-collector.service.d-priority.conf \
   /etc/systemd/system/undercurrent-collector.service.d/10-priority.conf
 sudo systemctl daemon-reload
 sudo systemctl restart undercurrent-collector     # outside trading hours only
-cat /proc/$(systemctl show -p MainPID --value undercurrent-collector)/oom_score_adj   # -800
+cat /proc/$(systemctl show -p MainPID --value undercurrent-collector)/oom_score_adj   # -1000
 chmod 600 /home/ubuntu/Undercurrent/.env
 chmod 750 /home/ubuntu
 ```
 
-## 2. Swap (2 GB, persistent)
+## 3. Swap (2 GB, persistent)
 
-The instance has 1.9 GB RAM and no swap.
+Skip this if `swapon --show` already lists a 2 GB swapfile.
 
 ```bash
 sudo fallocate -l 2G /swapfile
@@ -107,110 +184,121 @@ sudo sysctl --system | grep swappiness
 swapon --show && free -h && sudo findmnt --verify | tail -3
 ```
 
-Check the disk first (`df -h /`): the swapfile and the API checkout need free space, and
-bronze files must keep growing.
+## 4. Elastic IP and security group
 
-## 3. Supabase
+### Before any stop/start
 
-### Region
+The NEO whitelist holds the Elastic IP. A stop/start keeps it **only while it is
+associated**. Before every stop, and again after the start:
 
-The database region must match the instance region.
+- [ ] EC2 console → **Elastic IPs**: the address shows this instance under "Associated
+      instance ID". An address that only appears on the instance page as "Public IPv4"
+      without an entry here is temporary and **will change**: do not stop.
+- [ ] Do not disassociate or release it.
+- [ ] After the start, the same list shows the same association, and the collector connects.
 
-- The EC2 runbook (`infra/ec2/README.md`) **does not record a region**.
-- The only record in the repository is the architecture diagram in `docs/PLAN.md` (line 53):
-  **`ap-southeast-1`** (Singapore).
+Compare in the console; do not paste the address into notes or files.
 
-Confirm it on the instance before creating the project. This prints the region only:
-
-```bash
-TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token \
-  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
-curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
-  http://169.254.169.254/latest/meta-data/placement/region; echo
-```
-
-### Create, dump, restore (from the machine that holds the full database)
-
-1. In Supabase, create a project in that region with PostgreSQL 15 or newer. Do not enable
-   TimescaleDB: the dump is plain PostgreSQL. In the Data API settings, do **not** add any
-   of `ref, mkt, flow, deriv, analytics, exec, risk, ops` to the exposed schemas.
-2. The local database must be at the current migration (this adds the day-query index):
-   `uv run alembic upgrade head`.
-3. With no ingest or cycle running:
-
-   ```bash
-   infra/db/measure_size.sh 1 3 5
-   infra/db/dump_public.sh --sessions N          # omit --sessions for everything
-   ```
-
-4. Restore with the **owner** connection string. Use the session pooler or direct
-   connection on port 5432, with `?sslmode=require`. `read -s` keeps it out of the shell
-   history; the client does see it in the local container's process list while it runs.
-
-   ```bash
-   read -rs TARGET_DATABASE_URL && export TARGET_DATABASE_URL
-   infra/db/restore_public.sh var/public_dump/<stamp>
-   ```
-
-   It must end with `ops rows in target: 0` and `restore verified`. It refuses a target
-   that already has these tables and never drops anything. To load newer data, restore
-   into a new project or database, then switch `DATABASE_URL`.
-
-5. Create the SELECT-only role. Generate the password into your password manager, then in
-   an owner `psql` session (in the same container:
-   `docker exec -it undercurrent-db-1 psql "<owner url>"`):
-
-   ```
-   \prompt 'role password: ' role_password
-   ```
-
-   followed by the contents of `infra/db/readonly_role.sql`. The final query must return no
-   rows. Use a long hexadecimal password (`openssl rand -hex 24`) so it needs no URL encoding.
-6. The API's connection string uses the role through the **session pooler** (port 5432, not
-   the transaction pooler on 6543):
-   `postgresql+psycopg://uc_public_ro.<project-ref>:<password>@<pooler-host>:5432/postgres?sslmode=require`.
-   The API opens at most 8 connections; make sure the pooler's pool size is at least that.
-
-## 4. DuckDNS
-
-1. In DuckDNS, create a name and set its address to the instance's Elastic IP. The address
-   is static, so no update client or token is needed on the server.
-2. `dig +short <name>.duckdns.org` must return the Elastic IP.
-3. Read point 4 of "Read before you start" again.
-
-### Security group checklist
+### Inbound rules
 
 | Port | Source | Why |
 |---|---|---|
-| 443/tcp | 0.0.0.0/0 (and ::/0 only if used) | HTTPS |
-| 80/tcp | 0.0.0.0/0 (and ::/0 only if used) | ACME challenge and redirect to HTTPS |
 | 22/tcp | **owner IP/32 only** | SSH |
 
-- [ ] No other inbound rule. In particular **no 8000** (API), **no 5432/6543** (database),
-      and no collector port.
-- [ ] No "all traffic" rule from anywhere, in any security group attached to the instance.
-- [ ] UFW agrees: `sudo ufw allow 80,443/tcp`; SSH stays limited to the owner IP;
-      `sudo ufw status verbose`.
-- [ ] From another network, `nc -vz <name> 8000` fails.
+- [ ] **No other inbound rule**: no 80, no 443, no 8000, no 5432, nothing from
+      `0.0.0.0/0` or `::/0`, in any security group attached to the instance. The tunnel
+      connects outbound, so it needs none.
+- [ ] Outbound stays allowed (cloudflared uses 443 and 7844).
+- [ ] UFW agrees: `sudo ufw status verbose` shows only SSH from the owner IP. Remove any
+      older 80/443 rule. Docker bypasses UFW for published ports, so the database's
+      `127.0.0.1` binding is what keeps it private: check it in step 5.
 
-## 5. Caddy
+## 5. Database on EC2
 
-Install Caddy from its official apt repository
-(<https://caddyserver.com/docs/install#debian-ubuntu-raspbian>). Then copy
-`infra/ec2/Caddyfile` to `/etc/caddy/Caddyfile` and give the service the hostname:
+### Install and start (outside trading hours)
+
+Install Docker Engine and the compose plugin from Docker's apt repository
+(<https://docs.docker.com/engine/install/ubuntu/>). Run the disk check of step 1, then copy
+from your machine. These are the only files the database needs:
 
 ```bash
-sudo systemctl edit caddy
-#   [Service]
-#   Environment=UC_PUBLIC_HOST=<name>.duckdns.org
-sudo UC_PUBLIC_HOST=<name>.duckdns.org caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl restart caddy
-journalctl -u caddy --no-pager | grep -i certificate | tail -5
+rsync -a docker-compose.yml infra/ec2/docker-compose.public.yml ubuntu@<host>:uc-db/
+rsync -aR ./infra/db ubuntu@<host>:uc-db/
 ```
 
-Until step 6 is done, `https://<name>/v1/mode` returns 502 and `https://<name>/` returns 404.
+`<host>` is your SSH alias for the instance. On the instance:
 
-## 6. API unit
+```bash
+cd ~/uc-db
+(umask 077; echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > db.env)
+sudo docker compose -p undercurrent -f docker-compose.yml -f docker-compose.public.yml \
+  --env-file db.env up -d db
+sudo docker compose -p undercurrent ps                 # healthy
+sudo docker port undercurrent-db-1                     # 5432/tcp -> 127.0.0.1:5432 only
+sudo ss -ltn | grep ':5432'                            # 127.0.0.1 only
+sudo docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.OomScoreAdj}}' undercurrent-db-1
+#   536870912 300
+```
+
+Always pass both `-f` files and `--env-file db.env`, and start only `db`. Never copy the
+repository's `.env` here. The data is in the Docker volume `undercurrent_undercurrent_pg`
+on the root disk. **Never run `down -v`**: it deletes that volume.
+
+Save the password in your password manager. Postgres reads it only when the volume is first
+created.
+
+If your user is not in the `docker` group, run the scripts below with `sudo -E`.
+
+## 6. Dump, copy, restore
+
+### Dump (on the machine that holds the full database)
+
+With no ingest or cycle running, the database at the current migration
+(`uv run alembic upgrade head`) and `uv run python scripts/verify_locks.py` passing:
+
+```bash
+infra/db/dump_public.sh                    # all locked days; --sessions N: the newest N of them
+rsync -a --info=progress2 var/public_dump/<stamp> ubuntu@<host>:uc-db/dumps/
+```
+
+pg_dump never reads `ops.*`; the ops rows come only from `ops_export.py`, and the output
+lists each ops table with its row count.
+
+### Restore (on the instance, outside trading hours)
+
+Each restore goes into a **new** database. The script refuses a non-empty target and never
+drops anything.
+
+```bash
+cd ~/uc-db
+DB=uc_public_$(date +%Y%m%d)
+df -h /
+sudo docker exec undercurrent-db-1 createdb -U undercurrent $DB
+export TARGET_DATABASE_URL="postgresql://undercurrent:$(sed -n 's/^POSTGRES_PASSWORD=//p' db.env)@127.0.0.1:5432/$DB"
+sudo -E nice -n 10 infra/db/restore_public.sh dumps/<stamp>
+unset TARGET_DATABASE_URL
+```
+
+The address in the URL is as seen from inside the container. The run must show the disk
+check, `ops rows outside the allowlist: 0` and `restore verified`. The rehearsal took
+3 minutes on a developer machine; expect longer on a t3.small, and watch CPU credits.
+
+### Read-only API role
+
+Generate a password into your password manager (`openssl rand -hex 24`, so it needs no URL
+encoding). For each new database:
+
+```bash
+read -rs RO_PASSWORD                 # paste it; nothing is echoed or saved in history
+{ printf "\\\\set role_password '%s'\n" "$RO_PASSWORD"; cat infra/db/readonly_role.sql; } |
+  sudo docker exec -i undercurrent-db-1 psql -X -q -U undercurrent -d $DB
+unset RO_PASSWORD
+```
+
+The final query must return no rows. The role has SELECT only, read-only transactions by
+default and a 15 s statement timeout.
+
+## 7. API unit
 
 ### User and files
 
@@ -247,24 +335,96 @@ sudo -u ucapi sh -c 'cd ~/Undercurrent-api && nice -n 10 ~/.local/bin/uv sync --
 ```bash
 cd /home/ucapi/Undercurrent-api
 sudo install -o ucapi -g ucapi -m 600 infra/ec2/api.env.example .env
-sudo -u ucapi nano .env        # DATABASE_URL (read-only role), UC_CORS_ORIGIN
+sudo -u ucapi nano .env        # DATABASE_URL (read-only role, $DB), UC_CORS_ORIGIN
 sudo install -m 644 infra/ec2/undercurrent-api.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now undercurrent-api
 systemctl status undercurrent-api --no-pager
 curl -s http://127.0.0.1:8000/v1/mode        # "public_readonly": true
-sudo ss -ltnp | grep -E ':8000'              # 127.0.0.1 only
+sudo ss -ltn | grep -E ':8000'               # 127.0.0.1 only
 ```
 
 Never add `NEO_*` or `SSI_*` to this `.env`; the public API refuses to start with them.
 
 The unit runs one uvicorn worker, caps memory at 700 MB, restarts on failure, hides
 `/home/ubuntu` from the process, and ranks below the collector for CPU and OOM. Inside the
-API, one compute request runs at a time (four more may wait up to 15 s, then 503 with a
-Vietnamese and English message), reads are limited to 600/min and computes to 30/min per
-IP, and the database pool has 8 connections.
+API, one compute request runs at a time (four more may wait up to 15 s, then 503), reads are
+limited to 600/min and computes to 30/min per IP, and the database pool has 8 connections.
 
-## 7. Vercel
+## 8. Domain: Namecheap → Cloudflare
+
+Do this in order. The tunnel step needs an **Active** zone.
+
+1. In Cloudflare, **Add a site** with your domain (the free plan is enough).
+2. Cloudflare imports the records it finds. **Review every one before continuing.** Delete
+   any `A` or `AAAA` record that points to the instance, and any record you do not
+   recognise (registrar parking records). If this instance's address was ever published
+   under another name, including a dynamic-DNS name, delete that record there too.
+3. Copy the two Cloudflare nameservers it shows.
+4. Namecheap → Domain List → Manage → **Nameservers** → **Custom DNS** → enter both →
+   save. If DNSSEC is enabled at Namecheap, disable it first.
+5. Wait until Cloudflare shows the zone as **Active** (minutes, sometimes up to 48 hours).
+   From any machine, `dig +short NS <domain>` must list the Cloudflare nameservers.
+
+Do not create the API hostname by hand: step 9 creates it.
+
+## 9. Cloudflare Tunnel
+
+Install `cloudflared` from Cloudflare's apt repository
+(<https://pkg.cloudflare.com/index.html>). Choose a hostname on your domain for the API,
+for example a subdomain `api.<domain>`.
+
+```bash
+cloudflared tunnel login                       # open the printed URL, pick the domain
+cloudflared tunnel create undercurrent         # prints the tunnel ID
+cloudflared tunnel route dns undercurrent <api hostname>   # CNAME to the tunnel, no IP
+```
+
+Install the unit and its files:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin cloudflared
+sudo install -d -m 755 /etc/cloudflared
+cd /home/ucapi/Undercurrent-api/infra/ec2/cloudflared
+sudo install -m 644 config.yml.template render_config.sh /etc/cloudflared/
+sudo install -m 644 cloudflared.service /etc/systemd/system/
+sudo install -o root -g cloudflared -m 640 ~/.cloudflared/<tunnel id>.json /etc/cloudflared/
+sudo install -o root -g root -m 600 /dev/null /etc/cloudflared/tunnel.env
+sudo nano /etc/cloudflared/tunnel.env
+#   UC_PUBLIC_HOST=<api hostname>
+#   UC_TUNNEL_ID=<tunnel id>
+sudo systemctl daemon-reload
+sudo systemctl enable --now cloudflared
+systemctl status cloudflared --no-pager
+journalctl -u cloudflared --no-pager | grep -i 'registered tunnel connection' | tail -4
+```
+
+Check `command -v envsubst` first (package `gettext-base`) and that `command -v cloudflared`
+prints `/usr/bin/cloudflared`, the path in the unit. The unit renders the config from
+`tunnel.env` at each start and refuses a missing or malformed value. Only `/v1/…` is
+forwarded; every other path is 404 at the tunnel.
+
+After `route dns` succeeds, remove the account certificate, which can manage tunnels for the
+whole zone: `rm ~/.cloudflared/cert.pem`. The credentials `.json` stays; it is a secret.
+
+Do not run `cloudflared service install`: it would add a second, differently configured unit.
+
+### Check that the address is not exposed (on the instance)
+
+```bash
+H=<api hostname>
+TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+MINE=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/meta-data/public-ipv4)
+{ dig +short A $H; dig +short A <domain>; dig +short A www.<domain>; } |
+  grep -qxF "$MINE" && echo "EXPOSED: fix DNS" || echo "not in DNS"
+unset MINE TOKEN                 # nothing above prints the address
+```
+
+Also check the whole record list in the Cloudflare dashboard (mail records included).
+
+## 10. Vercel
 
 1. Import the repository. Set **Root Directory** to `web` and keep **"Include files outside
    of the Root Directory"** enabled: the build imports `content/` inside `web/` and
@@ -274,78 +434,139 @@ IP, and the database pool has 8 connections.
 
    | Name | Value |
    |---|---|
-   | `VITE_API_BASE` | `https://<name>.duckdns.org/v1` |
+   | `VITE_API_BASE` | `https://<api hostname>/v1` |
    | `VITE_SENTRY_DSN_WEB` | the web project DSN, or leave unset to disable |
    | `VITE_SENTRY_ENVIRONMENT` | for example `public` |
 
    **Do not set `VITE_UC_API_KEY`.** Every `VITE_*` value is published in the bundle. The
-   build fails on Vercel if the key is set or if `VITE_API_BASE` is not `https://`.
+   build fails on Vercel if the key is set or if `VITE_API_BASE` is not `https://`. Never
+   use an IP address in any of these.
 3. Deploy. Put the production origin (`https://<project>.vercel.app`, no path) into
    `UC_CORS_ORIGIN` on the instance and run `sudo systemctl restart undercurrent-api`.
    Preview deployments have other origins and are refused unless you list them.
+4. A custom web domain is optional. If you add one, point it at Vercel and add its origin
+   to `UC_CORS_ORIGIN`.
 
-## 8. Smoke tests
+## 11. Smoke tests
 
-### From any machine
+### From a network other than the instance's
 
 ```bash
-H=https://<name>.duckdns.org
-curl -s $H/v1/mode
+H=https://<api hostname>
+curl -s $H/v1/mode                                                          # public_readonly true
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $H/v1/sim/orders           # 403
 curl -s -o /dev/null -w '%{http_code}\n' $H/v1/pipeline                     # 404
+curl -s -o /dev/null -w '%{http_code}\n' $H/                                # 404
+head -c 20000 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  -H 'Content-Type: application/json' --data-binary @- $H/v1/pretrade        # 413
 curl -s -D - -o /dev/null -H 'Origin: https://evil.example' $H/v1/mode | grep -ci access-control  # 0
 curl -s -D - -o /dev/null -H 'Origin: https://<project>.vercel.app' $H/v1/mode | grep -i access-control
 ```
 
-In a browser, in Vietnamese and in English: open the landing page; reload a deep link
-`/app/front/pretrade`; check there is no Vận hành workspace and no simulated-order button;
-open `/app/ops/pipeline` and see "page not found"; check the console shows no CORS error.
+- [ ] With the instance address typed by hand (do not save the command), ports 80, 443,
+      8000 and 5432 all fail: `nc -vz -w 5 <address> 443`.
+- [ ] Rate limits are per client: after more than 18 quick pre-trade calls from one network
+      return 429, a second network (for example a phone) still gets 200.
+- [ ] In a browser, in Vietnamese and in English: the landing page shows as many sessions as
+      there are locked days (8 now) and no lock mismatch; a deep link `/app/front/pretrade` survives a reload; there is no Vận
+      hành workspace and no simulated-order button; `/app/ops/pipeline` shows "page not
+      found"; the console shows no CORS error.
 
-### Memory and collector priority (during a trading session, on the instance)
+### Collector message rate and memory (during trading hours, on the instance)
 
-The collector's message rate follows the market, so run this in continuous trading
-(for example 09:30–11:00) and compare with the baseline taken just before the load.
+The collector's message rate follows the market, so run this in continuous trading (for
+example 09:30–11:00 on a trading day) and compare with the baseline taken just before the
+load.
 
 ```bash
 sudo python3 /home/ucapi/Undercurrent-api/infra/ec2/smoke_public.py \
-  --base-url https://<name>.duckdns.org --date <session in the public database> \
+  --base-url https://<api hostname> --date <session in the public database> \
   --unit undercurrent-api \
   --collector-health /home/ubuntu/Undercurrent/var/collector_health.json
 free -h; swapon --show
+sudo docker stats --no-stream undercurrent-db-1
+sudo docker inspect -f 'oom={{.State.OOMKilled}} restarts={{.RestartCount}}' undercurrent-db-1
 journalctl -u undercurrent-collector --since '-10 min' --no-pager | grep -ciE 'disconnect|error'
+journalctl -k --since '-1 hour' --no-pager | grep -ci 'out of memory'
 ```
 
-It runs three rounds of 20 parallel reads and 5 pre-trade calls. It fails if any request
-fails, if API resident memory reaches 700 MB, or if the median `msg_per_min` during or
-after the load is below 80 % of the 90-second baseline. If the collector rate drops, stop
-the API (`sudo systemctl stop undercurrent-api`) and investigate: the collector comes first.
-Run it at most once per few minutes, or the per-IP compute limit answers 429.
+It records a 90-second baseline of `msg_per_min`, runs three rounds of 20 parallel reads
+and 5 pre-trade calls, then watches 90 seconds more. It fails if any request fails, if API
+resident memory reaches 700 MB, or if the median `msg_per_min` during or after the load is
+below 80 % of the baseline. A zero baseline also fails: the check means nothing outside a
+session. If the collector rate drops, stop the public side
+(`sudo systemctl stop undercurrent-api`, then
+`sudo docker stop undercurrent-db-1` if it does not recover) and investigate: the collector
+comes first. Run it at most once per few minutes, or the per-IP compute limit answers 429.
 
 **Record the numbers:**
 
-| Date, time | Session phase | RSS idle / peak (MB) | Reads median / max (ms) | Pre-trade median / max (ms) | msg/min baseline / during / after | Swap used | Result |
-|---|---|---|---|---|---|---|---|
-| 2026-11-29, local rehearsal (not EC2) | no collector | 73 / 278–290 | 410–567 / 3372 | 689–1193 / 2446 | not measured | not measured | pass after the pool fix |
-| | | | | | | | |
+| Date, time | Session phase | API RSS idle / peak (MB) | Postgres (MB) | Reads median / max (ms) | Pre-trade median / max (ms) | msg/min baseline / during / after | Swap used | Result |
+|---|---|---|---|---|---|---|---|---|
+| 2026-11-30, local rehearsal (not EC2): 8 locked days, capped database | no collector | 73 / 401 | 341 max | 525 / 11697 | 892 / 1209 | not measured | container peak 53 MB | pass, no OOM kill |
+| | | | | | | | | |
 
-The rehearsal ran on a developer machine against a local one-session restore. Expect
-slower times on 2 vCPU with a remote database, and measure memory again there.
+The rehearsal ran on a developer machine with a faster CPU and disk. The slowest read there
+took 11.7 s (13.7 s with 9 days), close to the role's 15 s statement timeout (which applies to each statement,
+not the whole request). Expect slower times on 2 vCPU, and check the data-quality and book
+pages of the oldest session by hand.
 
-### Rollback
+## 12. Refresh the public database after each re-lock
 
-`sudo systemctl disable --now undercurrent-api caddy`, then remove the 80/443 rules. The
-collector is not affected. To remove the web app, delete the Vercel deployment.
+A re-lock changes `docs/locks/hashes_lock.json` and the hashes in `ops.stage_run`. The
+landing page compares the two, so **the database and the lock file must be updated
+together**. Do this outside trading hours, after the re-lock is approved and committed.
+
+1. **Source machine:** `uv run python scripts/verify_locks.py` passes against the full
+   database. The new lock file decides which days the dump publishes. Dump and copy as in step 6.
+2. **Instance, disk:** `df -h /`. The old database stays during the restore. Delete old
+   dump directories and any database older than the one now serving.
+3. **Restore** into a new database and create the role grants (step 6, with a new `DB`
+   name; reuse the role password). The API keeps serving the old database meanwhile.
+4. **Files:** if code, `configs`, `docs/locks` or `reports` changed, copy them as in
+   step 7 (run `uv sync` only if `uv.lock` changed). Re-check `infra/ec2` and `infra/db`
+   for unit or script changes.
+5. **Switch:** change the database name in `DATABASE_URL` in the API's `.env`, then
+   `sudo systemctl restart undercurrent-api`. Steps 4 and 5 belong together: do not stop
+   between them.
+6. **Verify:** step 11. On the landing page the lock counts must show **0 mismatches**, and
+   the session count and last session must match the source.
+7. **Web:** redeploy on Vercel if `web/` or `configs/analytics.yaml` changed.
+8. **Clean up** after the new database has served correctly:
+   `sudo docker exec undercurrent-db-1 dropdb -U undercurrent <old database>` (check the
+   name against `.env` first), and `rm -r ~/uc-db/dumps/<stamp>`.
+
+**Switching back:** until step 8, restore the previous database name in `.env` (and the
+previous files, if step 4 copied any) and restart the API.
+
+## 13. Bronze retention on EC2 (v1)
+
+Not part of v0, and there is no script yet. Bronze grows about 0.8 GB per trading day and is
+the **only raw record**: a deleted file cannot be collected again.
+
+Rule for v1: keep the newest **N days** on EC2. Delete an older day only after it was
+copied to the WSL machine and **the byte sums match**: the same file list, and the same size
+per file and in total, for that day on both sides. Never delete today's directory. Run on
+both sides and compare the output (it must be identical and not empty):
+
+```bash
+cd <bronze root> && find 2026-11-16 -type f -printf '%P %s\n' | sort
+find 2026-11-16 -type f -printf '%s\n' | awk '{s+=$1} END {print NR" files, "s" bytes"}'
+```
+
+Equal sizes do not prove equal content. If a deletion script is written, comparing
+checksums (`rsync --checksum --dry-run`) is the stronger test.
+
+## Rollback
+
+`sudo systemctl disable --now cloudflared undercurrent-api`, then
+`sudo docker stop undercurrent-db-1`. The collector is not affected. To remove the public
+name, delete the tunnel's DNS record and the tunnel in Cloudflare. To remove the web app,
+delete the Vercel deployment.
 
 ## Later
 
-**Cloudflare Tunnel and an own domain.** For the application this changes environment only:
-`VITE_API_BASE` on Vercel (redeploy) and `UC_CORS_ORIGIN` on the API (restart). On the
-instance, install `cloudflared`, point the tunnel at `http://127.0.0.1:8000`, then stop
-Caddy and close 80 and 443. `cloudflared` connects from loopback, so the existing
-`--forwarded-allow-ips=127.0.0.1` applies; after the switch, confirm that two different
-client networks get separate rate limits. Move to a new Elastic IP only if you also update
-the NEO whitelist: the old address has already been published through DNS.
-
-**v1, the daily cycle on EC2.** It does not fit next to the collector and the API on this
-instance: the project's per-process budget for the cycle is 1.5 GB. It needs a 4 GB
-instance, or scheduling at night outside trading hours with the API stopped, measured first.
+**v1, the daily cycle on EC2.** It does not fit next to the collector, the API and the
+database on this instance: the project's per-process budget for the cycle is 1.5 GB. It
+needs a larger instance, or scheduling outside trading hours with the public side stopped,
+measured first. A larger instance means a stop/start: do the Elastic IP check in step 4.

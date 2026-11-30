@@ -16,6 +16,16 @@ src_pg_dump() {
   docker exec -i "$SOURCE_CONTAINER" pg_dump -U "$SOURCE_USER" -d "$SOURCE_DB" "$@"
 }
 
+# Comma-separated locked days of a hashes lock file; with N, only the newest N.
+locked_days() {
+  python3 -I -c '
+import json, re, sys
+days = sorted(k for k in json.load(open(sys.argv[1])) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", k))
+newest = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else len(days)
+print(",".join(days[-newest:]))
+' "$1" "${2:-}"
+}
+
 # "table mode" lines; refuses any ops table.
 public_tables() {
   local list

@@ -1,6 +1,7 @@
 [Unit]
 Description=Undercurrent public read-only API
-After=network-online.target
+# The database is the docker compose service (docker-compose.public.yml).
+After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]

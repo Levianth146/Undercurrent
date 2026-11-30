@@ -24,6 +24,7 @@ Ship together on the next collector deploy:
 
 ## Public read-only API (v0)
 
-Runbook: `docs/DEPLOY.md`. Files here: `undercurrent-api.service`,
-`undercurrent-collector.service.d-priority.conf` (owner applies), `Caddyfile`,
-`api.env.example`, `smoke_public.py`.
+Runbook: `docs/DEPLOY.md`. Files here: `docker-compose.public.yml` (database),
+`undercurrent-api.service`, `cloudflared/` (tunnel unit, config template, renderer),
+`undercurrent-collector.service.d-priority.conf` (owner applies), `api.env.example`,
+`smoke_public.py`.

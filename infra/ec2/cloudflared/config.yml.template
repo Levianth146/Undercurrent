@@ -1,0 +1,9 @@
+# Rendered by render_config.sh from UC_PUBLIC_HOST and UC_TUNNEL_ID when the unit starts.
+# Neither value is committed. The credentials file is a secret and stays on the instance.
+tunnel: ${UC_TUNNEL_ID}
+credentials-file: /etc/cloudflared/${UC_TUNNEL_ID}.json
+ingress:
+  - hostname: ${UC_PUBLIC_HOST}
+    path: ^/v1/
+    service: http://127.0.0.1:8000
+  - service: http_status:404
