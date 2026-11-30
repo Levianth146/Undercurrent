@@ -63,7 +63,8 @@ def test_oom_order_is_api_then_database_then_tunnel_and_never_the_collector() ->
     tunnel = _oom(TUNNEL / "cloudflared.service")
     collector = _oom(EC2 / "undercurrent-collector.service.d-priority.conf")
     assert api > db > tunnel > 0
-    assert collector == -1000  # the kernel's value for "never choose this process"
+    # Chosen after every public-site process, but still killable at its own memory cap.
+    assert -1000 < collector <= -900
 
 
 def _render(tmp_path: Path, **env: str) -> subprocess.CompletedProcess[str]:
@@ -137,3 +138,20 @@ def test_nothing_deployable_still_uses_the_previous_ingress_or_database() -> Non
     for path in _published_files():
         if path.suffix != ".md":
             assert not re.search(r"duckdns|supabase|caddy", path.read_text(), re.I), path.name
+
+
+def test_collector_drop_in_protects_bounds_and_restarts_the_collector() -> None:
+    text = (EC2 / "undercurrent-collector.service.d-priority.conf").read_text()
+    service = text.split("[Service]", 1)[1]
+    settings = [ln for ln in service.splitlines() if ln and not ln.startswith("#")]
+    assert settings == [
+        "OOMScoreAdjust=-900",
+        "MemoryMax=1G",
+        "MemorySwapMax=0",
+        "Restart=always",
+        "RestartSec=5",
+    ]
+    # Every setting has its reason in the file.
+    comments = " ".join(ln.lstrip("# ") for ln in text.splitlines() if ln.startswith("#"))
+    for line in settings:
+        assert line.split("=")[0] in comments, line
