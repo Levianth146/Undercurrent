@@ -33,3 +33,4 @@ web/node_modules/
 web/dist/
 web/.env.local
 web/tsconfig.tsbuildinfo
+report/figures/web/
