@@ -57,8 +57,9 @@ requests against the full and the restored database:
 
 - **Risk overview: the list of rejected pre-trade checks is empty.** It comes from
   `PRETRADE` audit rows, which are not on the allowlist. In public mode the screen says
-  "không có trong bản công khai" ("Not available in the public version") instead of showing
-  an empty table.
+  "Bản công khai chỉ đọc nên không lưu lệnh của người xem; mục này chỉ có ở bản chạy nội
+  bộ." ("The public version is read-only and does not store viewers' orders; this section is
+  only available on the internal deployment.") instead of showing an empty table.
 - Book timeline: in the rehearsals, markers sharing a timestamp could come in another
   order. The query now also sorts by `event_id`, which the dump copies. The rehearsals were
   not repeated after that change.

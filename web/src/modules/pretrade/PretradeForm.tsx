@@ -2,6 +2,9 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "../../api/client";
 import { SymbolCombobox } from "../../components/SymbolCombobox";
+import { formatPrice } from "../../format/price";
+import { isLimitInvalid, type LimitCheck } from "./limitCheck";
+import { useLimitCheck, usePretradeContext } from "./usePretradeContext";
 import {
   deriveNotional,
   deriveQty,
@@ -38,10 +41,6 @@ const RHO_STEP = 0.05;
 const RHO_MIN = 0.05;
 const RHO_MAX = 1;
 
-type PretradeCtx = {
-  book?: { bid?: { px?: string }[]; ask?: { px?: string }[] };
-};
-
 /** "2026-11-19T10:30:00+07:00" → "19/11/2026 10:30" */
 export function evalTimeLabel(asOf: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(asOf);
@@ -50,6 +49,46 @@ export function evalTimeLabel(asOf: string): string {
 
 function clampRho(v: number): number {
   return Math.min(RHO_MAX, Math.max(RHO_MIN, Math.round(v * 100) / 100));
+}
+
+function LimitMessages({
+  lang,
+  side,
+  check,
+}: {
+  lang: Lang;
+  side: "BUY" | "SELL";
+  check: LimitCheck;
+}) {
+  const px = (v: number | null) => (v == null ? "—" : formatPrice(v, lang));
+  const errors: string[] = [];
+  if (check.badTick != null) {
+    errors.push(t(lang, "pretrade.err.limitTick").replace("{tick}", px(check.badTick)));
+  }
+  if (check.outsideBand) {
+    errors.push(
+      t(lang, "pretrade.err.limitBand")
+        .replace("{floor}", px(check.outsideBand.floor))
+        .replace("{ceil}", px(check.outsideBand.ceil)),
+    );
+  }
+  const warn = check.blocksBook
+    ? t(lang, `pretrade.warn.limitBlocks.${side}`).replace("{best}", px(check.blocksBook.best))
+    : null;
+  return (
+    <div id="pt-limit-msg" className="uc-pt-limit-msg" aria-live="polite">
+      {errors.map((m) => (
+        <span key={m} className="uc-pt-err" data-testid="pretrade-limit-error">
+          {m}
+        </span>
+      ))}
+      {warn ? (
+        <span className="uc-pt-warn" data-testid="pretrade-limit-warning">
+          {warn}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function PretradeForm({
@@ -70,14 +109,7 @@ export function PretradeForm({
   const [symbolOk, setSymbolOk] = useState(true);
   const [rhoText, setRhoText] = useState<string | null>(null);
 
-  const ctx = useQuery({
-    queryKey: ["pretrade-context", ticket.symbol, ticket.asOf, ticket.portfolio],
-    queryFn: () =>
-      apiGet<PretradeCtx>(
-        `/pretrade/context?symbol=${encodeURIComponent(ticket.symbol)}&as_of=${encodeURIComponent(ticket.asOf)}&portfolio=${encodeURIComponent(ticket.portfolio)}`,
-      ),
-    enabled: !!ticket.symbol && symbolOk,
-  });
+  const ctx = usePretradeContext(ticket.symbol, ticket.asOf, ticket.portfolio, symbolOk);
   const portfolios = useQuery({
     queryKey: ["portfolios"],
     queryFn: () => apiGet<{ code: string }[]>("/portfolios"),
@@ -85,6 +117,8 @@ export function PretradeForm({
   });
 
   const book = ctx.data?.body.data?.book;
+  // Stated under the field. It does not stop the computation, only the simulated order.
+  const limit = useLimitCheck(ticket);
   const ref = ticket.side === "BUY" ? book?.ask?.[0]?.px : book?.bid?.[0]?.px;
   const pRef = ref != null ? Number(ref) : null;
   const notionalN = parseIntInput(ticket.notional);
@@ -223,10 +257,13 @@ export function PretradeForm({
           value={groupDigits(ticket.limit, lang)}
           placeholder={t(lang, "pretrade.limit.none")}
           onChange={(e) => set("limit", e.target.value.replace(/\D/g, ""))}
+          aria-invalid={isLimitInvalid(limit) || undefined}
+          aria-describedby="pt-limit-msg"
           data-testid="pretrade-limit"
         />
         <span className="uc-pt-unit">VND</span>
       </span>
+      <LimitMessages lang={lang} side={ticket.side} check={limit} />
 
       <label htmlFor="pt-rho">{t(lang, "pretrade.rho")}</label>
       <span className="uc-stepper">

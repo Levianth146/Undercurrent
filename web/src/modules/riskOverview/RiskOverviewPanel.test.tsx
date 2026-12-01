@@ -45,8 +45,11 @@ afterEach(() => {
 
 describe("rejected pre-trade checks in the public version", () => {
   it.each([
-    ["vi", "Không có trong bản công khai"],
-    ["en", "Not available in the public version"],
+    ["vi", "Bản công khai chỉ đọc nên không lưu lệnh của người xem; mục này chỉ có ở bản chạy nội bộ."],
+    [
+      "en",
+      "The public version is read-only and does not store viewers' orders; this section is only available on the internal deployment.",
+    ],
   ] as const)("says so instead of an empty table, without a zero count (%s)", async (lang, text) => {
     show(lang, true);
     const note = await screen.findByTestId("risk-rejects-public-note");

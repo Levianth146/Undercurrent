@@ -67,6 +67,9 @@ def pretrade_context(
         "as_of": as_of,
         "portfolio": portfolio,
         "book": levels,
+        # The snapshot's own price band (NEO); null when it carries none.
+        "ceil_px": str(book.ceil_px) if book and book.ceil_px is not None else None,
+        "floor_px": str(book.floor_px) if book and book.floor_px is not None else None,
         "adv20_vnd": str(adv_f) if adv_f is not None else None,
         "sigma_d": float(sig) if sig is not None else None,
         "position": pos,

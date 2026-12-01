@@ -16,6 +16,9 @@ import { PretradeCostSurface } from "./PretradeCostSurface";
 import { whenLoaded } from "../../format/pending";
 import { useAppMode } from "../../state/appMode";
 import { limitKey } from "../../state/limitNotice";
+import { formatPrice } from "../../format/price";
+import { isLimitInvalid } from "./limitCheck";
+import { useLimitCheck } from "./usePretradeContext";
 
 function defaultAsOf(date: string, slot: string): string {
   return `${date}T${slot}:00+07:00`;
@@ -53,6 +56,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
   const [result, setResult] = useState<(PretradeOut & { quick_read?: { vi?: string; en?: string } }) | null>(
     null,
   );
+  /** The ticket that produced `result`; the form may have changed since. */
+  const [ran, setRan] = useState<PretradeTicket | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const { publicReadonly } = useAppMode();
   const [busy, setBusy] = useState(false);
@@ -90,6 +95,7 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
         PretradeOut & { quick_read?: { vi?: string; en?: string } }
       >("/pretrade", body);
       setResult(envBody.data);
+      setRan(tkt);
       setEnv({
         quality: envBody.quality,
         run_id: envBody.run_id || undefined,
@@ -182,6 +188,15 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
       setSubmitting(false);
     }
   }
+
+  const currentLimit = useLimitCheck(ticket);
+  const ranLimit = useLimitCheck(ran ?? ticket);
+  const walkEmptyReason =
+    ran && ran.limit && ranLimit.blocksBook
+      ? t(lang, `pretrade.walk.blocked.${ran.side}`)
+          .replace("{limit}", formatPrice(ran.limit, lang))
+          .replace("{best}", formatPrice(ranLimit.blocksBook.best, lang))
+      : undefined;
 
   const curve = (
     <PretradeCostCurve
@@ -499,7 +514,8 @@ export function PretradePanel({ lang, date, slot }: { lang: Lang; date: string; 
                 lang={lang}
                 result={result}
                 onSubmit={publicReadonly ? undefined : openConfirm}
-                submitDisabled={submitting || !!submitted}
+                submitDisabled={submitting || !!submitted || isLimitInvalid(currentLimit)}
+                walkEmptyReason={walkEmptyReason}
                 section="left"
               />
             ) : null}

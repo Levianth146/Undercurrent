@@ -43,12 +43,15 @@ export function PretradeResults({
   onSubmit,
   submitDisabled = false,
   section = "all",
+  walkEmptyReason,
 }: {
   lang: Lang;
   result: PretradeOut;
   /** Absent on the public read-only site: there is no submit button. */
   onSubmit?: () => void;
   submitDisabled?: boolean;
+  /** Why no level was walked, shown instead of an empty grid. */
+  walkEmptyReason?: string;
   /** left = summary+walk+submit; right = checks; all = legacy stacked */
   section?: "all" | "left" | "right";
 }) {
@@ -171,24 +174,30 @@ export function PretradeResults({
       {showLeft ? (
         <>
           <strong>{t(lang, "pretrade.walk")}</strong>
-          <div
-            className="ag-theme-uc"
-            style={{
-              height: Math.max(160, 24 + 22 * Math.max(walkRows.length, 6) + 4),
-              marginTop: 4,
-            }}
-            data-testid="pretrade-walk"
-            data-uc-grid-min
-          >
-            <AgGridReact
-              theme={theme}
-              rowData={walkRows}
-              columnDefs={walkCols}
-              defaultColDef={gridDefaultColDef}
-              key={lang} // AG Grid reads localeText only at creation
-              localeText={gridLocaleText(lang)}
-            />
-          </div>
+          {walkRows.length === 0 && walkEmptyReason ? (
+            <p className="uc-public-note" role="status" data-testid="pretrade-walk-empty">
+              {walkEmptyReason}
+            </p>
+          ) : (
+            <div
+              className="ag-theme-uc"
+              style={{
+                height: Math.max(160, 24 + 22 * Math.max(walkRows.length, 6) + 4),
+                marginTop: 4,
+              }}
+              data-testid="pretrade-walk"
+              data-uc-grid-min
+            >
+              <AgGridReact
+                theme={theme}
+                rowData={walkRows}
+                columnDefs={walkCols}
+                defaultColDef={gridDefaultColDef}
+                key={lang} // AG Grid reads localeText only at creation
+                localeText={gridLocaleText(lang)}
+              />
+            </div>
+          )}
           {onSubmit ? (
             <button
               type="button"

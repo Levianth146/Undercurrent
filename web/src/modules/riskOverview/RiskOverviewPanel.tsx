@@ -53,11 +53,14 @@ type RiskOverview = {
 function Section({
   title,
   note,
+  subtitle,
   testId,
   children,
 }: {
   title: string;
   note?: string;
+  /** A line under the title: what the section covers. */
+  subtitle?: string;
   testId: string;
   children: React.ReactNode;
 }) {
@@ -67,6 +70,11 @@ function Section({
         <strong>{title}</strong>
         {note ? <span className="uc-muted">{note}</span> : null}
       </header>
+      {subtitle ? (
+        <p className="uc-risk-subtitle uc-muted" data-testid={`${testId}-subtitle`}>
+          {subtitle}
+        </p>
+      ) : null}
       <div className="uc-risk-section-body">{children}</div>
     </section>
   );
@@ -277,7 +285,12 @@ export function RiskOverviewPanel({
       {q.isError ? <PanelState lang={lang} kind="error" /> : null}
       {data ? (
         <div className="uc-risk-layout">
-          <Section testId="risk-limits" title={t(lang, "risk.limits")} note={capNote}>
+          <Section
+            testId="risk-limits"
+            title={t(lang, "risk.limits")}
+            note={capNote}
+            subtitle={t(lang, "risk.limits.scope")}
+          >
             {grid("risk-limits-grid", data.weights, weightCols, (r) => r.symbol)}
           </Section>
           <Section

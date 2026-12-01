@@ -12,8 +12,9 @@ tổng hợp trên bảng giá thường.
 
 Chỉ số có sổ lệnh nhưng không kích hoạt bẫy thanh khoản.
 
-Mọi số phân tích, cảnh báo, rủi ro và thực thi lấy từ **NEO** (nguồn chính); **SSI**
-(nguồn phụ) chỉ bổ sung nến (bar) ngày và đối soát — không thay thế dữ liệu trong ngày khi thiếu luồng dữ liệu.
+**NEO** là nguồn chính cho mọi phân tích, cảnh báo và rủi ro. **SSI FastConnect** chỉ dùng
+cho lịch sử ngày, dữ liệu tham chiếu (ADV20, σ) và đối soát — không thay thế dữ liệu trong ngày
+khi thiếu luồng dữ liệu.
 
 ## 2. Vấn đề
 
@@ -66,8 +67,8 @@ với dải dự báo trước giao dịch.
  6  bảng điều khiển (console) — theo dõi dòng ngoại, địa hình sổ, trước lệnh, báo cáo chi phí
 ```
 
-**0 — Nguồn:** NEO là sự thật trong ngày; SSI chỉ nến ngày và tham chiếu —
-không lấp chỗ trống một cách im lặng.
+**0 — Nguồn:** NEO là sự thật trong ngày; SSI FastConnect chỉ cho lịch sử ngày, tham chiếu
+(ADV20, σ) và đối soát — không lấp chỗ trống một cách im lặng.
 
 **1 — Tầng lưu thô:** Lưu bản ghi thô để **phát lại tái lập**; cùng bản ghi + cùng cấu hình → cùng
 kết quả.

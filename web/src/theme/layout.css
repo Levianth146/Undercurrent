@@ -1019,6 +1019,12 @@ html.uc-doc-scroll #root {
   min-height: 0;
 }
 
+.uc-risk-subtitle {
+  margin: 0;
+  padding: var(--sp-1) var(--sp-2) 0;
+  font-size: var(--fs-xs);
+}
+
 .uc-risk-grid {
   flex: 1;
   min-height: 80px;
@@ -2235,6 +2241,23 @@ html.uc-doc-scroll #root {
   align-items: stretch;
 }
 
+/* Under the limit field, in the field column; takes no room when empty. */
+.uc-pt-limit-msg {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  max-width: 220px;
+  font-size: var(--fs-xs);
+}
+
+.uc-pt-limit-msg:empty {
+  margin-top: calc(-1 * var(--sp-1));
+}
+
+.uc-pt-warn {
+  color: var(--warn);
+}
+
 .uc-pt-unit-field input {
   border-radius: var(--radius) 0 0 var(--radius);
   flex: 1 1 auto;
@@ -2561,6 +2584,16 @@ html.uc-doc-scroll #root {
 }
 
 /* Public read-only site */
+/* One line under a panel title; never shrinks the grids below it away. */
+.uc-sim-note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--sp-1) 10px;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+}
+
 .uc-public-note {
   margin: 8px 0 0;
   color: var(--muted);

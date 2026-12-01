@@ -12,8 +12,9 @@ a retail quote board.
 
 Indices carry a book but never trigger a liquidity trap.
 
-Analytics, alerts, risk, and execution numbers are **NEO-primary**; SSI supplies daily
-bars and reconciliation only — never silent intraday backfill.
+**NEO** is the primary source for all analytics, alerts and risk. **SSI FastConnect** is used
+only for daily history, reference data (ADV20, σ) and reconciliation — never as silent intraday
+backfill.
 
 ## 2. The problem
 
@@ -65,8 +66,9 @@ endpoints. Compare realized realized cost (IS) to the pre-trade impact band.
  6  console — Foreign Radar, Book Terrain, Pre-trade, TCA report
 ```
 
-**0 — Sources:** NEO is intraday truth; SSI is `ref.daily_bar` (ADV20, $\sigma_d$) and
-reference — no silent substitute when NEO is missing.
+**0 — Sources:** NEO is intraday truth; SSI FastConnect is used only for daily history
+(`ref.daily_bar`), reference data (ADV20, $\sigma_d$) and reconciliation — no silent
+substitute when NEO is missing.
 
 **1 — Bronze:** Store raw feed for **reproducible replay**; same bronze + config → same
 metric hashes (see `docs/locks`).

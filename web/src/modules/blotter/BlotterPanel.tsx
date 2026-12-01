@@ -472,6 +472,9 @@ export function BlotterPanel({
         configHash={list.data?.body.engine_config_hash}
         pending={list.isLoading}
       />
+      <p className="uc-sim-note" data-testid="sim-default-note">
+        {t(lang, "portfolio.simNote").replace("{code}", "sim_default")}
+      </p>
       {list.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
 
       {/* 1 — orders grid + summary (row); grid autoHeight capped ~10 rows */}

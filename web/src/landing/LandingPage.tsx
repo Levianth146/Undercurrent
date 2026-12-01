@@ -770,6 +770,7 @@ function PlainPage({ lang }: { lang: Lang }) {
   return (
     <main id="lp-main" className="uc-lp-plain" data-testid="lp-plain">
       <h1>{t(lang, "lp.plain.title")}</h1>
+      <p data-testid="lp-plain-source">{t(lang, "lp.trust.sourceBody")}</p>
       <p>
         <Link href="/app" testId="lp-plain-console">
           {t(lang, "lp.cta.console")}

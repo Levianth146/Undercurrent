@@ -385,6 +385,9 @@ export function PortfolioPanel({
         configHash={q.data?.body.engine_config_hash}
         pending={q.isLoading}
       />
+      <p className="uc-sim-note" data-testid="sim-default-note">
+        {t(lang, "portfolio.simNote").replace("{code}", "sim_default")}
+      </p>
       <PortfolioList lang={lang} date={date} slot={slot} refreshKey={refreshKey} />
       {q.isLoading ? <PanelState lang={lang} kind="loading" /> : null}
       <div
