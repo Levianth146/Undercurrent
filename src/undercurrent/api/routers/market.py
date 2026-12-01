@@ -178,28 +178,36 @@ def _fut_px(row: Mapping[str, Any] | dict[str, Any] | None) -> float | None:
 def _fut_spark(
     conn: Connection, *, session_date: date, symbol: str, at: datetime | None
 ) -> list[float]:
+    """Downsample futures last prices across the session to ≤48 points.
+
+    Sampled in SQL: a session has up to about a million frames.
+    """
     params: dict[str, Any] = {"d": session_date, "s": symbol}
     extra = ""
     if at is not None:
         params["at"] = at
         extra = "AND exchange_ts <= CAST(:at AS timestamptz)"
+    where = f"""
+        FROM deriv.future_snapshot
+        WHERE session_date = :d AND symbol = :s AND last_px IS NOT NULL
+          {extra}
+    """
     rows = conn.execute(
         text(
             f"""
-            SELECT exchange_ts, last_px
-            FROM deriv.future_snapshot
-            WHERE session_date = :d AND symbol = :s AND last_px IS NOT NULL
-              {extra}
-            ORDER BY exchange_ts
+            SELECT last_px
+            FROM (
+              SELECT last_px, ROW_NUMBER() OVER (ORDER BY exchange_ts) - 1 AS i
+              {where}
+            ) t
+            WHERE i % (SELECT GREATEST(1, COUNT(*) / 48) {where}) = 0
+            ORDER BY i
+            LIMIT 48
             """
         ),
         params,
     ).mappings().all()
-    vals = [float(r["last_px"]) for r in rows]
-    if len(vals) <= 48:
-        return vals
-    step = max(1, len(vals) // 48)
-    return vals[::step][:48]
+    return [float(r["last_px"]) for r in rows]
 
 
 def _fut_session_open(

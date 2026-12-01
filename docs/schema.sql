@@ -123,6 +123,9 @@ CREATE TABLE deriv.future_snapshot (
 );
 SELECT create_hypertable('deriv.future_snapshot', 'exchange_ts', chunk_time_interval => INTERVAL '1 day');
 CREATE UNIQUE INDEX uq_future_dedup ON deriv.future_snapshot (provider, symbol, exchange_ts, payload_hash);
+-- session_date is not the partition column: without this, day queries read every chunk.
+CREATE INDEX ix_future_day_cover ON deriv.future_snapshot (session_date, symbol, exchange_ts)
+    INCLUDE (last_px);
 
 -- ───────────────────────── gold: bars, metrics, alerts ─────────────────────────
 CREATE TABLE analytics.bar (

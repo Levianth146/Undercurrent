@@ -213,3 +213,18 @@ def test_schema_quote_session_date_index(db_engine: Engine, test_database: str) 
         ).scalar_one_or_none()
     assert indexdef is not None
     assert "(session_date, symbol, exchange_ts) INCLUDE (recv_ts, ts_source)" in indexdef
+
+
+@pytest.mark.usefixtures("test_database")
+def test_schema_future_session_date_index(db_engine: Engine, test_database: str) -> None:
+    """/v1/market/{date} filters futures by session_date, which is not the partition column."""
+    assert database_name(test_database).startswith("undercurrent_test")
+    with db_engine.connect() as conn:
+        indexdef = conn.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname='deriv' "
+                "AND tablename='future_snapshot' AND indexname='ix_future_day_cover'"
+            )
+        ).scalar_one_or_none()
+    assert indexdef is not None
+    assert "(session_date, symbol, exchange_ts) INCLUDE (last_px)" in indexdef

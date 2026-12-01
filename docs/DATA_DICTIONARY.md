@@ -19,6 +19,7 @@ Generated for F002; keep in sync with `docs/schema.sql`.
 | flow.foreign_snapshot | cum_buy_val | VND | foreignBuyValue | NEO | May oscillate |
 | mkt.index_snapshot | ts_source | enum | — | NEO | EXCHANGE when indexTime present |
 | deriv.future_snapshot | open_interest | contracts | openInterest | NEO REST bronze | As-of join |
+| deriv.future_snapshot | session_date | date | derived from exchange_ts (Asia/Ho_Chi_Minh) | NEO | Covering index `ix_future_day_cover` (session_date, symbol, exchange_ts) INCLUDE (last_px) for per-day reads such as `/v1/market/{date}` |
 | ops.dq_issue | issue_type | — | — | — | MALFORMED, STALE_REGRESS, DUPLICATE_SUPPRESSED, … |
 | ops.dq_issue | issue_type = CORPORATE_ACTION_REBASE | — | — | SSI | WARN, source `ssi_daily`; details: status (`applied` \| `held` \| `observed`), factor (new/old close), first_date, last_date, n_rows |
 | ops.dq_issue | source | — | — | — | `pipeline` / `aggregate`; unique with (session_date, issue_type, coalesce(symbol,''), source) — ON CONFLICT DO UPDATE |
