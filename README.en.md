@@ -13,7 +13,6 @@ A market-structure and execution-risk platform for Vietnamese equities.
 
 > **An academic analysis tool, not investment advice.** Undercurrent **never places real orders** and does not forecast prices. Every order in the system is simulated.
 >
-> Individual final project for the course *Financial Application Software 1*, topic "Fintech innovation challenge with the NEO API / SSI".
 
 ---
 

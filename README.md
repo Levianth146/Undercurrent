@@ -13,7 +13,6 @@ Nền tảng cấu trúc thị trường và rủi ro thực thi cho cổ phiế
 
 > **Công cụ phân tích học thuật, không phải khuyến nghị đầu tư.** Undercurrent **không bao giờ đặt lệnh thật** và không dự báo giá. Mọi lệnh trong hệ thống đều là lệnh mô phỏng.
 >
-> Đồ án cá nhân cuối kỳ, học phần *Gói phần mềm ứng dụng cho tài chính 1*, chủ đề "Thử thách đổi mới công nghệ tài chính với NEO API/SSI".
 
 ---
 
