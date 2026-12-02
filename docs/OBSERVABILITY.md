@@ -1,5 +1,12 @@
 # Observability — Sentry (F010 / F010b)
 
+**🇬🇧 At a glance.** Error tracking with Sentry for the collector (EC2), the API, the cycle runner and the web app. It is **off by default** (an empty DSN disables it), is also off in CI and under pytest, never records Session Replay, and scrubs sensitive data (credential and token fields, URL query strings, and any live secret value) before anything leaves the process. Use it to learn about crashes and 5xx errors; it is not a metrics or tracing system. Contents: how to enable/disable per process · what is sent · what is **not** sent · scrubbing rules · an owner self-test · code entry points. Never commit a real DSN.
+
+**🇻🇳 Tóm tắt.** Theo dõi lỗi bằng Sentry cho collector (EC2), API, trình chạy chu trình và ứng dụng web. **Mặc định tắt** (DSN rỗng là tắt), cũng tắt trong CI và khi chạy pytest, không ghi Session Replay, và làm sạch dữ liệu nhạy cảm (trường khoá và token, chuỗi truy vấn trong URL, và mọi giá trị bí mật đang dùng) trước khi bất cứ gì rời tiến trình. Dùng để biết về sự cố và lỗi 5xx; không phải hệ thống đo lường hay truy vết. Nội dung: bật/tắt theo từng tiến trình · cái gì được gửi · cái gì **không** được gửi · quy tắc làm sạch · tự kiểm tra cho chủ dự án · điểm vào trong mã. Không bao giờ commit DSN thật.
+
+> The detailed reference below is in English. / Phần chi tiết bên dưới bằng tiếng Anh.
+
+
 Error tracking for **collector** (EC2), **API** (FastAPI), **cycle runner**, and **web** (React). No Session Replay. No UI redesign.
 
 ## Enable / disable

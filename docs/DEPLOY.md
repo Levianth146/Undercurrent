@@ -1,5 +1,12 @@
 # Public read-only deployment (v0)
 
+**🇬🇧 At a glance.** The runbook for publishing the read-only public site: one EC2 instance (collector + read-only API + database), Cloudflare Tunnel in front, a static web app on Vercel. The **owner performs every step**; never put the instance's public IP, hostname, passwords, tunnel ID or connection strings into the repository, DNS, a screenshot or any published file. Run steps that restart the collector or load the instance **outside trading hours** (after 15:15 on a weekday, or at the weekend). Steps: 0 what the public database holds · 1 disk and RAM budgets · 2 reboot and check the collector · 3 swap · 4 Elastic IP and security group · 5 database · 6 dump, copy, restore · 7 API unit · 8 domain · 9 Cloudflare Tunnel · 10 Vercel · 11 smoke tests and caching · 12 refresh after each re-lock · 13 bronze retention · rollback. Design background: [`ARCHITECTURE.en.md`](ARCHITECTURE.en.md#13-deployment); endpoint audit: [`PUBLIC_API_AUDIT.md`](PUBLIC_API_AUDIT.md). Readers who only want to try the product do **not** need this page; see [`README.en.md`](../README.en.md#8-quick-start).
+
+**🇻🇳 Tóm tắt.** Sổ tay công bố bản công khai chỉ đọc: một máy EC2 (collector + API chỉ đọc + CSDL), Cloudflare Tunnel phía trước, web tĩnh trên Vercel. **Chủ dự án tự thực hiện mọi bước**; không đưa IP công khai của máy, tên miền, mật khẩu, ID tunnel hay chuỗi kết nối vào repo, DNS, ảnh chụp hay bất kỳ tệp công bố nào. Các bước khởi động lại collector hoặc làm nặng máy phải chạy **ngoài giờ giao dịch** (sau 15:15 ngày thường, hoặc cuối tuần). Các bước: 0 CSDL công khai chứa gì · 1 ngân sách đĩa và RAM · 2 khởi động lại và kiểm tra collector · 3 swap · 4 Elastic IP và nhóm bảo mật · 5 CSDL · 6 dump, chép, khôi phục · 7 unit API · 8 tên miền · 9 Cloudflare Tunnel · 10 Vercel · 11 kiểm tra nhanh và cache · 12 làm mới sau mỗi lần khoá lại · 13 lưu giữ bronze · hoàn tác. Nền tảng thiết kế: [`ARCHITECTURE.md`](ARCHITECTURE.md#13-triển-khai); kiểm toán endpoint: [`PUBLIC_API_AUDIT.md`](PUBLIC_API_AUDIT.md). Người chỉ muốn dùng thử sản phẩm **không cần** trang này; xem [`README.md`](../README.md#8-bắt-đầu-nhanh).
+
+> The detailed runbook below is in English. / Phần sổ tay chi tiết bên dưới bằng tiếng Anh.
+
+
 ```
 browser ── Vercel (static web)
    └────── HTTPS ── Cloudflare ══ tunnel (outbound from EC2) ══ cloudflared

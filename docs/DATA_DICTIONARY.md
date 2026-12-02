@@ -1,6 +1,10 @@
-# Data Dictionary
+# Data Dictionary · Từ điển dữ liệu
 
-Generated for F002; keep in sync with `docs/schema.sql`.
+**🇬🇧 At a glance.** This is the column-level dictionary for the tables in [`schema.sql`](schema.sql): for each column it gives the **unit**, the **provider field** it comes from, and notes on quirks. Read it when you need to know *what a stored number means* or *which provider field produced it*. Eight schemas: `ref` (reference, SSI daily history), `mkt` (quotes, index), `flow` (foreign), `deriv` (futures), `analytics` (bars, metrics, alerts, book events), `exec` (simulated orders), `risk` (portfolio), `ops` (operations, data quality). Conventions: prices in whole VND (`NUMERIC(18,2)`), quantities in shares (`BIGINT`), time as `timestamptz`, `session_date` in `Asia/Ho_Chi_Minh`. Keep this file in sync with `docs/schema.sql`. Only columns that need a note are listed; the architecture is in [`ARCHITECTURE.en.md`](ARCHITECTURE.en.md#7-data-model).
+
+**🇻🇳 Tóm tắt.** Đây là từ điển mức cột cho các bảng trong [`schema.sql`](schema.sql): mỗi cột có **đơn vị**, **trường của nhà cung cấp** mà nó lấy từ đó, và ghi chú về các điểm đáng lưu ý. Đọc khi bạn cần biết *một con số đã lưu có nghĩa gì* hoặc *do trường nào của nhà cung cấp tạo ra*. Tám schema: `ref` (tham chiếu, lịch sử ngày SSI), `mkt` (báo giá, chỉ số), `flow` (khối ngoại), `deriv` (phái sinh), `analytics` (bar, chỉ số, cảnh báo, sự kiện sổ lệnh), `exec` (lệnh mô phỏng), `risk` (danh mục), `ops` (vận hành, chất lượng dữ liệu). Quy ước: giá là VND nguyên (`NUMERIC(18,2)`), khối lượng là cổ phiếu (`BIGINT`), thời gian là `timestamptz`, `session_date` theo `Asia/Ho_Chi_Minh`. Giữ file này đồng bộ với `docs/schema.sql`. Chỉ liệt kê các cột cần ghi chú; kiến trúc xem [`ARCHITECTURE.md`](ARCHITECTURE.md#7-mô-hình-dữ-liệu).
+
+**Reading the table / Cách đọc bảng:** `unit` = unit of the stored value / đơn vị giá trị lưu; `source field` = provider field name / tên trường nhà cung cấp; `provider` = NEO or SSI / NEO hoặc SSI; `notes` stay in English (technical identifiers) / ghi chú giữ tiếng Anh (định danh kỹ thuật).
 
 | table | column | unit | source field | provider | notes |
 |-------|--------|------|--------------|----------|-------|

@@ -1,4 +1,9 @@
-# Backlog
+# Backlog · Việc tồn đọng
+
+**🇬🇧 At a glance.** Deferred work, each item with the evidence that motivated it and the feature that should absorb it. This list is the honest "what is not done yet" companion to [`LIMITATIONS.en.md`](LIMITATIONS.en.md). Items are numbered so other documents can cite them (for example item 10, the lock gate's silent input drift, is cited in [`ARCHITECTURE.en.md`](ARCHITECTURE.en.md#11-locking-results-with-hashes)).
+
+**🇻🇳 Tóm tắt.** Các việc hoãn lại, mỗi mục kèm bằng chứng và tính năng sẽ tiếp nhận nó. Danh sách này là phần "chưa làm gì" trung thực đi kèm [`LIMITATIONS.md`](LIMITATIONS.md). Các mục được đánh số để tài liệu khác trích dẫn (ví dụ mục 10, cổng khoá không báo thay đổi đầu vào âm thầm, được trích trong [`ARCHITECTURE.md`](ARCHITECTURE.md#11-khoá-kết-quả-bằng-băm)).
+
 
 Deferred items with evidence. Each item names the feature that should absorb it.
 Move an item into that feature's spec input when running /speckit-specify; delete it here

@@ -1,5 +1,12 @@
 # Undercurrent — Design brief
 
+**🇬🇧 At a glance.** The design brief for the web interface: a dense, trustworthy, desk-style console (reference: institutional front-to-risk platforms), not a marketing page. It fixes the workspace layout (menu bar, module tree, dockable panels, status bar), the single source of design tokens (`web/src/theme/tokens.css`), type (IBM Plex), the two themes (dark default, light), the Vietnamese price-board colour convention (green up, red down, yellow reference, purple ceiling, blue floor) with shapes so colour never stands alone, component rules (grids, forms, charts), terse domain copy, minimal motion, and bilingual Vietnamese/English via catalogues with identical keys. Missing data is never shown as 0. For how to *use* the screens see [`USER_GUIDE.en.md`](USER_GUIDE.en.md).
+
+**🇻🇳 Tóm tắt.** Bản yêu cầu thiết kế cho giao diện web: một bàn làm việc dày thông tin, đáng tin, kiểu phòng giao dịch (tham chiếu: các nền tảng front-to-risk của tổ chức), không phải trang quảng cáo. Tài liệu chốt bố cục (thanh menu, cây module, các panel ghép được, thanh trạng thái), nguồn token thiết kế duy nhất (`web/src/theme/tokens.css`), kiểu chữ (IBM Plex), hai giao diện (tối mặc định, sáng), quy ước màu bảng điện Việt Nam (xanh tăng, đỏ giảm, vàng tham chiếu, tím trần, xanh dương sàn) kèm hình dạng để màu không đứng một mình, quy tắc thành phần (bảng, biểu mẫu, biểu đồ), câu chữ ngắn gọn theo thuật ngữ chuyên ngành, chuyển động tối thiểu, và song ngữ Việt/Anh qua catalog có cùng khoá. Dữ liệu thiếu không bao giờ hiện là 0. Cách *dùng* các màn hình: [`USER_GUIDE.md`](USER_GUIDE.md).
+
+> The detailed brief below is in English. / Phần chi tiết bên dưới bằng tiếng Anh.
+
+
 Reference: institutional front-to-risk platforms (Murex MX.3, Bloomberg/Eikon-class desks).
 The user is an analyst/trader at a desk with large screens. Density, scanability and
 trust beat friendliness. The screen should look like it was designed by people who build

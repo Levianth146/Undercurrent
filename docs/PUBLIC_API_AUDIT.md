@@ -1,5 +1,12 @@
 # Public read-only API — endpoint audit
 
+**🇬🇧 At a glance.** The endpoint-by-endpoint audit of the public build (`PUBLIC_READONLY=true`): 32 routes allowed, 2 write routes refused with 403, 2 Ops routes hidden with 404, no WebSocket. It shows how each request is decided (methods → allowlist → per-IP limits → one compute at a time → cache headers → parameter validation), which database tables each route reads, and the evidence that **no route can reach NEO/SSI credentials or place a real order** (import-closure test, read-only database role, `tests/test_no_trading.py`). Use it to review the public attack surface. Design context: [`ARCHITECTURE.en.md`](ARCHITECTURE.en.md#12-api-and-the-public-read-only-mode).
+
+**🇻🇳 Tóm tắt.** Kiểm toán từng endpoint của bản công khai (`PUBLIC_READONLY=true`): cho phép 32 route, 2 route ghi bị từ chối bằng 403, 2 route Vận hành bị ẩn bằng 404, không có WebSocket. Tài liệu cho thấy mỗi yêu cầu được quyết định thế nào (phương thức → danh sách cho phép → giới hạn theo IP → mỗi lúc một phép tính → header cache → kiểm tra tham số), mỗi route đọc bảng CSDL nào, và bằng chứng rằng **không route nào chạm tới khoá NEO/SSI hay đặt được lệnh thật** (test bao đóng import, vai trò CSDL chỉ đọc, `tests/test_no_trading.py`). Dùng để rà soát bề mặt tấn công công khai. Bối cảnh thiết kế: [`ARCHITECTURE.md`](ARCHITECTURE.md#12-api-và-chế-độ-công-khai-chỉ-đọc).
+
+> The detailed audit below is in English. / Phần kiểm toán chi tiết bên dưới bằng tiếng Anh.
+
+
 Scope: the API with `PUBLIC_READONLY=true`. Code: `src/undercurrent/api/public_mode.py`.
 Totals: 32 routes allowed, 2 write routes refused (403), 2 Ops routes hidden (404).
 `/docs`, `/redoc` and `/openapi.json` are also 404. There is no WebSocket route; any
@@ -16,6 +23,11 @@ WebSocket upgrade is closed.
 4. One compute runs at a time; up to 4 wait at most 15 s → 503.
 5. At most 7 reads run at a time, so the 8-connection pool is never exhausted; others wait
    up to 30 s → 503.
+6. Cache headers: a successful GET with data whose URL names a locked day before today is
+   `public` with an `ETag`; every other response is `no-store` (an unhandled 500 has no
+   `Cache-Control`). Route list: `LOCKED_DAY_ROUTES`; rules: `docs/DEPLOY.md` step 11.
+7. A bad query, path or body value is 422 `BAD_PARAM` with a vi/en message that names the
+   parameter and never repeats the value (`src/undercurrent/api/params.py`; both modes).
 
 ## Routes
 

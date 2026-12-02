@@ -1,5 +1,10 @@
 # FORMULAS — Canonical specification
 
+**🇬🇧 At a glance.** The canonical, exact specification of every metric, alert rule, impact model, TCA and risk calculation. It is deliberately written in English and is the **source of truth**: the code in `analytics/`, `execution/`, `risk/` matches it, and each function cites its section (for example `FORMULAS §B7`). Section map: §0 foundations (tick, phases, bars, robust statistics, baselines) · §A foreign flow · §B book integrity / liquidity trap · §C pre-trade impact and limit gate · §S simulation and TCA · §R portfolio risk · §Q NEO↔SSI reconciliation · §D futures basis. New to the topic? Start with the plain-language, worked-example version: [`FINANCE_LOGIC.en.md`](FINANCE_LOGIC.en.md). If code and this file disagree, fix one of them in the same change.
+
+**🇻🇳 Tóm tắt.** Đặc tả chính xác, chuẩn mực của mọi chỉ số, quy tắc cảnh báo, mô hình tác động, TCA và tính toán rủi ro. Tài liệu cố ý viết bằng tiếng Anh và là **nguồn sự thật**: mã trong `analytics/`, `execution/`, `risk/` khớp với nó, và mỗi hàm trích dẫn mục của mình (ví dụ `FORMULAS §B7`). Bản đồ mục: §0 nền móng (bước giá, pha phiên, bar, thống kê robust, baseline) · §A dòng ngoại · §B toàn vẹn sổ lệnh / bẫy thanh khoản · §C tác động pre-trade và cổng hạn mức · §S mô phỏng và TCA · §R rủi ro danh mục · §Q đối soát NEO↔SSI · §D basis hợp đồng tương lai. Mới làm quen? Đọc trước bản giải thích bằng lời thường, có ví dụ tính tay: [`FINANCE_LOGIC.md`](FINANCE_LOGIC.md). Nếu mã và tệp này lệch nhau, phải sửa một trong hai trong cùng một thay đổi.
+
+
 Single source of truth for every metric. Code in `analytics/`, `execution/`, `risk/` MUST match this file; each function docstring cites the section (e.g. `"""FORMULAS §B3"""`). If code and this file disagree, fix one of them in the same commit.
 
 Conventions
